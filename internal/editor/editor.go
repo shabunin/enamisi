@@ -615,8 +615,16 @@ func (b *Buffer) DuplicateLine() {
 
 // ToggleComment toggles the language-idiomatic line comment prefix (// for Go/C, # for Python/GAS, ; for NASM .asm).
 func (b *Buffer) ToggleComment() {
+	b.ToggleCommentWith("")
+}
+
+// ToggleCommentWith comments or uncomments the current line, or the selected lines, with prefix,
+// or with what the file's kind uses if prefix is "". It returns the prefix.
+func (b *Buffer) ToggleCommentWith(prefix string) string {
 	b.PushUndo()
-	prefix := lineCommentPrefix(b.FilePath)
+	if prefix == "" {
+		prefix = LineCommentPrefix(b.FilePath)
+	}
 	startLine, endLine := b.Cursor.Line, b.Cursor.Line
 	if s, e, ok := b.SelectionBounds(); ok {
 		startLine, endLine = s.Line, e.Line
@@ -642,9 +650,11 @@ func (b *Buffer) ToggleComment() {
 	}
 	b.Dirty = true
 	b.Clamp()
+	return prefix
 }
 
-func lineCommentPrefix(filePath string) string {
+// LineCommentPrefix returns what starts a comment to the end of the line, by the kind of file.
+func LineCommentPrefix(filePath string) string {
 	switch strings.ToLower(filepath.Ext(filePath)) {
 	case ".py", ".s", ".sh", ".bash", ".zsh", ".rb", ".pl", ".yaml", ".yml", ".toml", ".conf", ".mk", ".cmake", ".http":
 		return "#"

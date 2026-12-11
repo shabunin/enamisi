@@ -265,6 +265,10 @@ func (s *Snapshot) References(file string, line, col int) (*Object, []Reference,
 	}
 	target := s.describe(h.view, h.obj, false)
 	refs := s.referencesTo(h.view, h.obj)
+	if !isLocal(h.obj) {
+		refs = append(refs, s.asmReferences(h.obj)...)
+		sortRefs(refs)
+	}
 	return target, refs, nil
 }
 
@@ -398,7 +402,14 @@ func (s *Snapshot) Implementations(file string, line, col int) (*Object, []Imple
 	case *types.Func:
 		sig, _ := obj.Type().(*types.Signature)
 		if sig == nil || sig.Recv() == nil {
-			return s.describe(h.view, h.obj, false), nil, nil
+			// A function without a body has its bodies in assembly, one for each processor.
+			var out []Implementation
+			for _, u := range s.asmUses(obj) {
+				if u.def {
+					out = append(out, Implementation{Loc: u.Loc, Name: obj.Name(), Kind: "asm", Relation: "implemented-by", Detail: u.text})
+				}
+			}
+			return s.describe(h.view, h.obj, false), out, nil
 		}
 		method = obj.Name()
 		tn = namedObject(sig.Recv().Type())

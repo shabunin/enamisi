@@ -505,9 +505,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 			return
 		}
 		if buf != nil {
-			buf.ToggleComment()
-			a.reanalyzeActive()
-			a.StatusMsg = "Toggled // comment"
+			a.StatusMsg = "Toggled " + a.toggleComment(buf) + " comment"
 		}
 	case "dup":
 		if a.isDebugMode() {

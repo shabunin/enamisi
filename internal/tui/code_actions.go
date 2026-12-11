@@ -201,7 +201,7 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 		selStart, selEnd, hasSel := buf.SelectionBounds()
 		if hasSel {
 			buf.PushUndo()
-			prefix := analysis.CommentPrefix(buf.FilePath)
+			prefix := commentPrefixOf(buf.FilePath)
 			allCommented := true
 			for ln := selStart.Line; ln <= selEnd.Line && ln < len(buf.Lines); ln++ {
 				tr := strings.TrimSpace(buf.Lines[ln])
@@ -231,9 +231,7 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 			a.reanalyzeActive()
 			a.StatusMsg = fmt.Sprintf("Toggled %s comments on Ln %d–%d", prefix, selStart.Line+1, selEnd.Line+1)
 		} else {
-			buf.ToggleComment()
-			a.reanalyzeActive()
-			a.StatusMsg = "Toggled line comment"
+			a.StatusMsg = "Toggled " + a.toggleComment(buf) + " comment"
 		}
 
 	case analysis.ActionKindToggleBreakpt:
@@ -714,4 +712,21 @@ func codeActionCategoryColor(cat string) string {
 	default:
 		return "\x1b[38;5;246m"
 	}
+}
+
+// commentPrefixOf returns what starts a line comment in a file: for assembly, as its dialect
+// says.
+func commentPrefixOf(file string) string {
+	if analysis.DetectLang(file) == analysis.LangASM {
+		return analysis.KnownAsmSyntax(file).Comment()
+	}
+	return editor.LineCommentPrefix(file)
+}
+
+// toggleComment comments or uncomments the current line, or the selected lines, of buf, and
+// returns what a comment starts with.
+func (a *App) toggleComment(buf *editor.Buffer) string {
+	prefix := buf.ToggleCommentWith(commentPrefixOf(buf.FilePath))
+	a.reanalyzeActive()
+	return prefix
 }

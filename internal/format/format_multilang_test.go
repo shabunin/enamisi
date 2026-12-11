@@ -77,6 +77,18 @@ func TestAssemblyFormat(t *testing.T) {
 	same(t, FormatASM,
 		".text\n.global _start\n/* one;\n     two */\n_start:\nmov x0, #1 // stdout\nsvc #0\n\n\n",
 		".text\n.global _start\n/* one;\n     two */\n_start:\n    mov     x0, #1                  // stdout\n    svc     #0\n")
+	// In GNU x86 a semicolon separates statements, and a quote takes the next character.
+	same(t, FormatASM,
+		".text\nf:\nmovb $';', %al # semicolon\n.ascii \"a\\\"; b\"\n",
+		".text\nf:\n    movb    $';', %al               # semicolon\n    .ascii  \"a\\\"; b\"\n")
+	// Go's assembler keeps TEXT at the start of the line and indents by a tab.
+	same(t, FormatASM,
+		"#include \"textflag.h\"\n\n  TEXT ·add(SB), NOSPLIT, $0-24\n    MOVQ a+0(FP), AX // a\nMOVQ\tb+8(FP), BX\n\t// sum\n\tRET\n",
+		"#include \"textflag.h\"\n\nTEXT ·add(SB), NOSPLIT, $0-24\n\tMOVQ a+0(FP), AX // a\n\tMOVQ\tb+8(FP), BX\n\t// sum\n\tRET\n")
+	// NASM's comments start with a semicolon, and its strings may be quoted with apostrophes.
+	same(t, FormatASM,
+		"section .text\nglobal _start\n_start:\nmov rax, 60 ; exit\nmsg db 'a;b', 10\n",
+		"section .text\nglobal _start\n_start:\n    mov     rax, 60                 ; exit\n    msg     db 'a;b', 10\n")
 }
 
 func TestGoImports(t *testing.T) {

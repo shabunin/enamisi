@@ -71,10 +71,7 @@ func CommentPrefix(filePath string) string {
 	case LangPython:
 		return "#"
 	case LangASM:
-		if strings.EqualFold(path.Ext(filePath), ".asm") {
-			return ";"
-		}
-		return "#"
+		return KnownAsmSyntax(filePath).Comment()
 	default:
 		return "//"
 	}
@@ -383,62 +380,86 @@ func extractPythonSymbols(filePath, src string) []Symbol {
 	return out
 }
 
+var (
+	reGoAsmText  = regexp.MustCompile(`^\s*TEXT\s+([^\s(,]*)\(SB\)`)
+	reGoAsmGlobl = regexp.MustCompile(`^\s*GLOBL\s+([^\s(,]*)\(SB\)`)
+	reAsmDefine  = regexp.MustCompile(`^\s*(?:#\s*define|%\s*(?:define|xdefine|assign|macro)|\.macro)\s+([A-Za-z_.$][\w.$]*)`)
+	reAsmEquGo   = regexp.MustCompile(`^\s*#\s*define\s+([A-Za-z_]\w*)\s+(.+)$`)
+)
+
+// goAsmSymbol splits a symbol of the Go assembler, such as runtime·memmove or ·add<>, into its
+// package (empty for the file's own) and its name.
+func goAsmSymbol(sym string) (pkg, name string) {
+	sym = strings.TrimSuffix(sym, "<>")
+	if i := strings.LastIndex(sym, "·"); i >= 0 {
+		return sym[:i], sym[i+len("·"):]
+	}
+	return "", sym
+}
+
 func extractAsmSymbols(filePath, src string) []Symbol {
+	syn := AsmSyntaxOf(filePath, src)
+	docMarks := syn.Comment()
+	if syn.Cpp || syn.Dialect == AsmGo || syn.Dialect == AsmGNU {
+		docMarks += "//"
+	}
 	lines := strings.Split(src, "\n")
 	var out []Symbol
+	// from is where the name is looked for in the line: after a keyword before it.
+	add := func(i, from int, name string, kind SymbolKind, sig string) {
+		doc := leadingCommentDoc(lines, i, docMarks)
+		if doc == "" && kind == SymLabel || doc == "" && kind == SymFunc && syn.Dialect != AsmGo {
+			doc = fmt.Sprintf("Assembly label %s: at line %d.", name, i+1)
+		}
+		col := strings.Index(lines[i][from:], name) + from + 1
+		out = append(out, Symbol{
+			Name: name, Kind: kind, Package: "asm", Signature: sig, Doc: doc,
+			FilePath: filePath, Line: i + 1, Col: col,
+		})
+	}
 	for i, line := range lines {
-		lineNum := i + 1
-		code := stripAsmComment(line)
-		trimmed := strings.TrimSpace(code)
-		if trimmed == "" {
+		code := asmCode(line, syn)
+		if strings.TrimSpace(code) == "" {
 			continue
 		}
-		if m := reAsmEqu.FindStringSubmatch(code); len(m) == 3 {
-			out = append(out, Symbol{
-				Name:      m[1],
-				Kind:      SymConst,
-				Package:   "asm",
-				Signature: fmt.Sprintf(".equ %s, %s", m[1], strings.TrimSpace(m[2])),
-				Doc:       leadingCommentDoc(lines, i, ";#"),
-				FilePath:  filePath,
-				Line:      lineNum,
-				Col:       strings.Index(line, m[1]) + 1,
-			})
+		if syn.Dialect == AsmGo {
+			if m := reGoAsmText.FindStringSubmatchIndex(code); m != nil {
+				_, name := goAsmSymbol(code[m[2]:m[3]])
+				add(i, m[2], name, SymFunc, strings.Join(strings.Fields(code), " "))
+				continue
+			}
+			if m := reGoAsmGlobl.FindStringSubmatchIndex(code); m != nil {
+				_, name := goAsmSymbol(code[m[2]:m[3]])
+				add(i, m[2], name, SymVar, strings.Join(strings.Fields(code), " "))
+				continue
+			}
+		}
+		if m := reAsmEquGo.FindStringSubmatchIndex(code); m != nil {
+			name := code[m[2]:m[3]]
+			add(i, m[2], name, SymMacro, "#define "+name+" "+strings.TrimSpace(code[m[4]:m[5]]))
 			continue
 		}
-		if m := reAsmEquInt.FindStringSubmatch(code); len(m) == 3 {
-			out = append(out, Symbol{
-				Name:      m[1],
-				Kind:      SymConst,
-				Package:   "asm",
-				Signature: fmt.Sprintf("%s equ %s", m[1], strings.TrimSpace(m[2])),
-				Doc:       leadingCommentDoc(lines, i, ";#"),
-				FilePath:  filePath,
-				Line:      lineNum,
-				Col:       strings.Index(line, m[1]) + 1,
-			})
+		if m := reAsmDefine.FindStringSubmatchIndex(code); m != nil {
+			add(i, m[2], code[m[2]:m[3]], SymMacro, strings.TrimSpace(code))
 			continue
 		}
-		if m := reAsmLabel.FindStringSubmatch(code); len(m) == 2 {
-			name := m[1]
+		if m := reAsmEqu.FindStringSubmatchIndex(code); m != nil {
+			name := code[m[2]:m[3]]
+			add(i, m[2], name, SymConst, fmt.Sprintf(".equ %s, %s", name, strings.TrimSpace(code[m[4]:m[5]])))
+			continue
+		}
+		if m := reAsmEquInt.FindStringSubmatchIndex(code); m != nil {
+			name := code[m[2]:m[3]]
+			add(i, m[2], name, SymConst, fmt.Sprintf("%s equ %s", name, strings.TrimSpace(code[m[4]:m[5]])))
+			continue
+		}
+		if m := reAsmLabel.FindStringSubmatchIndex(code); m != nil {
+			name := code[m[2]:m[3]]
 			kind := SymLabel
-			if name == "_start" || name == "main" || (!strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "L")) {
+			if syn.Dialect != AsmGo && (name == "_start" || name == "main" || (!strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "L"))) {
 				kind = SymFunc
 			}
-			doc := leadingCommentDoc(lines, i, ";#")
-			if doc == "" {
-				doc = fmt.Sprintf("Assembly label %s: at line %d.", name, lineNum)
-			}
-			out = append(out, Symbol{
-				Name:      name,
-				Kind:      kind,
-				Package:   "asm",
-				Signature: name + ":",
-				Doc:       doc,
-				FilePath:  filePath,
-				Line:      lineNum,
-				Col:       strings.Index(line, name) + 1,
-			})
+			add(i, m[2], name, kind, name+":")
 		}
 	}
 	return out
@@ -490,6 +511,9 @@ func findPythonRunTargets(filePath, src string) []RunTarget {
 }
 
 func findAsmRunTargets(filePath, src string) []RunTarget {
+	if AsmSyntaxOf(filePath, src).Dialect == AsmGo {
+		return nil // it runs as part of its Go package
+	}
 	syms := extractAsmSymbols(filePath, src)
 	var out []RunTarget
 	for _, s := range syms {
@@ -500,17 +524,32 @@ func findAsmRunTargets(filePath, src string) []RunTarget {
 	return out
 }
 
-func stripAsmComment(line string) string {
-	inStr := false
+// asmCode returns a line of assembly without its comment, as its dialect reads comments.
+func asmCode(line string, syn AsmSyntax) string {
+	comment := syn.Comment()
+	nasm := syn.Dialect == AsmNASM || syn.Dialect == AsmMASM
+	trimmed := strings.TrimLeft(line, " \t")
+	if strings.HasPrefix(trimmed, "#") && (syn.Cpp || syn.Dialect == AsmGo) {
+		return line // a line of the preprocessor
+	}
+	inStr := byte(0)
 	for i := 0; i < len(line); i++ {
-		if line[i] == '"' || line[i] == '\'' {
-			inStr = !inStr
-		}
-		if !inStr && (line[i] == ';' || line[i] == '#') {
+		c := line[i]
+		switch {
+		case inStr != 0:
+			if c == '\\' {
+				i++
+			} else if c == inStr {
+				inStr = 0
+			}
+		case c == '"' || c == '\'' && nasm:
+			inStr = c
+		case strings.HasPrefix(line[i:], comment):
 			return line[:i]
-		}
-		if !inStr && line[i] == '/' && i+1 < len(line) && line[i+1] == '/' {
+		case !nasm && (strings.HasPrefix(line[i:], "//") || strings.HasPrefix(line[i:], "/*")):
 			return line[:i]
+		case c == '#' && i == 0 && syn.Dialect == AsmGNU:
+			return "" // a comment, if it starts the line
 		}
 	}
 	return line

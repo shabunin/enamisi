@@ -115,11 +115,7 @@ func LookupCachedNativeDiagnostics(filePath, src string) ([]Diagnostic, bool) {
 		nativeCacheMu.RUnlock()
 		return cached, ok
 	case LangASM:
-		key := contentHashKey("gasdiag", filePath, src)
-		nativeCacheMu.RLock()
-		cached, ok := asmDiagCache[key]
-		nativeCacheMu.RUnlock()
-		return cached, ok
+		return cachedAsmDiagnostics(filePath, src)
 	default:
 		return AnalyzeFile(filePath, src), true
 	}
@@ -390,71 +386,16 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 	return diags
 }
 
-// --- Real GNU Assembler (`as`) Diagnostics ---
-
-var reGASDiag = regexp.MustCompile(`^(?:\{standard input\}|[^:\n]+):(\d+):\s*(Error|Warning):\s*(.+)$`)
-
-// AnalyzeAsmNative runs real GNU `as -o /dev/null` on the buffer with content-hash caching.
-func AnalyzeAsmNative(filePath, src string) []Diagnostic {
-	asBin := ResolveNativeTool("as")
-	if asBin == "" {
-		return nil
-	}
-	key := contentHashKey("gasdiag", filePath, src)
-	nativeCacheMu.RLock()
-	if cached, ok := asmDiagCache[key]; ok {
-		nativeCacheMu.RUnlock()
-		return cached
-	}
-	nativeCacheMu.RUnlock()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, asBin, "-o", os.DevNull, "--")
-	cmd.Stdin = strings.NewReader(src)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	_ = cmd.Run()
-
-	var diags []Diagnostic
-	for _, raw := range strings.Split(stderr.String(), "\n") {
-		m := reGASDiag.FindStringSubmatch(strings.TrimSpace(raw))
-		if len(m) != 4 {
-			continue
-		}
-		ln, _ := strconv.Atoi(m[1])
-		sev := SevWarning
-		code := "AS-WARN"
-		if m[2] == "Error" {
-			sev = SevError
-			code = "AS-ERR"
-		}
-		diags = append(diags, Diagnostic{
-			Code:     code,
-			Severity: sev,
-			Message:  strings.TrimSpace(m[3]),
-			FilePath: filePath,
-			Line:     max(1, ln),
-			Col:      1,
-		})
-	}
-
-	nativeCacheMu.Lock()
-	if len(asmDiagCache) > 512 {
-		asmDiagCache = make(map[string][]Diagnostic)
-	}
-	asmDiagCache[key] = diags
-	nativeCacheMu.Unlock()
-	return diags
-}
-
 // DisassembleNativeFile compiles C or assembles ASM into a temp object and runs real `objdump -d` / `llvm-objdump -d`.
 func DisassembleNativeFile(filePath, src string) ([]string, string) {
 	objdumpBin := ResolveNativeTool("objdump")
-	if objdumpBin == "" {
+	lang := DetectLang(filePath)
+	var objdumpArgs []string
+	if lang == LangASM {
+		objdumpBin, objdumpArgs = "", nil
+	} else if objdumpBin == "" {
 		return []string{"objdump/llvm-objdump not installed — " + platform.InstallHint()}, "objdump missing"
 	}
-	lang := DetectLang(filePath)
 	tmpDir, err := os.MkdirTemp("", "charm-disasm-*")
 	if err != nil {
 		return []string{"temp dir error: " + err.Error()}, "Disassembly failed"
@@ -478,15 +419,12 @@ func DisassembleNativeFile(filePath, src string) ([]string, string) {
 			return strings.Split(strings.TrimSpace(string(out)), "\n"), ccName + " compile failed"
 		}
 	case LangASM:
-		asBin := ResolveNativeTool("as")
-		if asBin == "" {
-			return []string{"Assembler (as) not installed — " + platform.InstallHint()}, "as missing"
+		syn, failure, ok := AssembleAsm(filePath, src, objPath)
+		if !ok {
+			return strings.Split(failure, "\n"), "Refused: the file does not assemble"
 		}
-		srcPath := filepath.Join(tmpDir, filepath.Base(filePath))
-		_ = os.WriteFile(srcPath, []byte(src), 0644)
-		cmd := exec.CommandContext(ctx, asBin, "-g", srcPath, "-o", objPath)
-		if out, aerr := cmd.CombinedOutput(); aerr != nil {
-			return strings.Split(strings.TrimSpace(string(out)), "\n"), "as assemble failed"
+		if objdumpBin, objdumpArgs = AsmDisassembler(syn); objdumpBin == "" {
+			return []string{"objdump/llvm-objdump not installed — " + platform.InstallHint()}, "objdump missing"
 		}
 	default:
 		return []string{"Disassembly is supported for C (.c) and Assembly (.s/.asm) files."}, "Unsupported language"
@@ -494,7 +432,7 @@ func DisassembleNativeFile(filePath, src string) ([]string, string) {
 
 	args := []string{"-d", "-S", objPath}
 	if lang == LangASM {
-		args = []string{"-d", objPath}
+		args = append(objdumpArgs, objPath)
 	}
 	cmd := exec.CommandContext(ctx, objdumpBin, args...)
 	out, oerr := cmd.CombinedOutput()

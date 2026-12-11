@@ -171,8 +171,6 @@ func populateRichMultiLangCodeActions(
 			addPythonSelectionActions(ctx, filePath, src, lines, selStartLine, selEndLine, targets)
 		case LangC:
 			addCSelectionActions(ctx, filePath, src, lines, selStartLine, selEndLine, targets)
-		case LangASM:
-			addAsmSelectionActions(ctx, filePath, src, lines, selStartLine, selEndLine, targets)
 		}
 
 		ctx.Actions = append(ctx.Actions, CodeAction{
@@ -684,15 +682,28 @@ func buildWrapRawLinesEdit(lines []string, startLine, endLine int, top, bottom s
 	return &TextEdit{NewText: strings.Join(out, "\n"), FullFile: true}
 }
 
-// --- AArch64 ASM Label/Procedure Quick Actions ---
+// --- Assembly quick actions ---
 
-func findEnclosingAsmLabel(lines []string, cursorLine int) *NativeASTSpan {
-	start := -1
-	name := ""
-	for i := cursorLine; i >= 0; i-- {
-		if m := reAsmLabel.FindStringSubmatch(lines[i]); len(m) == 2 && !strings.HasPrefix(m[1], ".") {
-			start = i
-			name = m[1]
+// findEnclosingAsmLabel returns the block of code that the cursor is in: from the label above it
+// (TEXT in Go's assembler) to the next one.
+func findEnclosingAsmLabel(lines []string, cursorLine int, syn AsmSyntax) *NativeASTSpan {
+	starts := func(i int) (string, bool) {
+		if syn.Dialect == AsmGo {
+			if m := reGoAsmText.FindStringSubmatch(lines[i]); m != nil {
+				_, name := goAsmSymbol(m[1])
+				return name, true
+			}
+			return "", reGoAsmGlobl.MatchString(lines[i]) || strings.HasPrefix(strings.TrimSpace(lines[i]), "DATA")
+		}
+		if m := reAsmLabel.FindStringSubmatch(asmCode(lines[i], syn)); len(m) == 2 && !strings.HasPrefix(m[1], ".") {
+			return m[1], true
+		}
+		return "", false
+	}
+	start, name := -1, ""
+	for i := min(cursorLine, len(lines)-1); i >= 0; i-- {
+		if n, ok := starts(i); ok && n != "" {
+			start, name = i, n
 			break
 		}
 	}
@@ -701,62 +712,40 @@ func findEnclosingAsmLabel(lines []string, cursorLine int) *NativeASTSpan {
 	}
 	end := len(lines) - 1
 	for i := start + 1; i < len(lines); i++ {
-		if m := reAsmLabel.FindStringSubmatch(lines[i]); len(m) == 2 && !strings.HasPrefix(m[1], ".") {
+		if _, ok := starts(i); ok {
 			end = i - 1
-			for end > start && strings.TrimSpace(lines[end]) == "" {
-				end--
-			}
 			break
 		}
+	}
+	for end > start && strings.TrimSpace(lines[end]) == "" {
+		end--
 	}
 	return &NativeASTSpan{Kind: "label", Name: name, StartLine: start + 1, EndLine: end + 1}
 }
 
 func addAsmCursorActions(ctx *SelectionContext, filePath, src string, lines []string, cursorLine int) {
-	if sp := findEnclosingAsmLabel(lines, cursorLine); sp != nil {
+	syn := AsmSyntaxOf(filePath, src)
+	if sp := findEnclosingAsmLabel(lines, cursorLine, syn); sp != nil {
 		endCol := len(lines[sp.EndLine-1])
 		ctx.Actions = append(ctx.Actions, CodeAction{
 			ID:       "select-asm-label",
-			Title:    fmt.Sprintf("Select enclosing `%s:` block (Ln %d–%d)", sp.Name, sp.StartLine, sp.EndLine),
+			Title:    fmt.Sprintf("Select the block of `%s` (Ln %d–%d)", sp.Name, sp.StartLine, sp.EndLine),
 			Category: "Select",
-			Detail:   "Highlight ASM subroutine/label — press Enter for refactors",
+			Detail:   "From its label to the next one",
 			Kind:     ActionKindSelectRange,
 			SelStart: [2]int{sp.StartLine - 1, 0},
 			SelEnd:   [2]int{sp.EndLine - 1, endCol},
 		})
-		if !strings.Contains(src, ".global "+sp.Name) && !strings.Contains(src, ".globl "+sp.Name) {
+		directive := map[AsmDialect]string{AsmGNU: ".globl", AsmNASM: "global"}[syn.Dialect]
+		exported := regexp.MustCompile(`(?mi)^\s*\.?glob(?:a)?l\s+(?:\w+\s*,\s*)*` + regexp.QuoteMeta(sp.Name) + `\b`)
+		if directive != "" && !exported.MatchString(src) {
 			ctx.Actions = append(ctx.Actions, CodeAction{
 				ID:       "asm-export-global",
-				Title:    fmt.Sprintf("Export `.global %s` linker symbol", sp.Name),
+				Title:    fmt.Sprintf("Export `%s` to the linker (`%s %s`)", sp.Name, directive, sp.Name),
 				Category: "Generate",
-				Detail:   "Insert .global directive above label",
+				Detail:   "So that other files can call it",
 				Kind:     ActionKindInsertLines,
-				Edit:     &TextEdit{StartLine: sp.StartLine - 1, NewText: fmt.Sprintf(".global %s\n", sp.Name)},
-			})
-		}
-		if IsX86AsmSource(src) {
-			ctx.Actions = append(ctx.Actions, CodeAction{
-				ID:       "asm-insert-frame",
-				Title:    fmt.Sprintf("Insert x86-64 frame prologue (`pushq %%rbp`) in `%s`", sp.Name),
-				Category: "Generate",
-				Detail:   "System V AMD64 stack frame setup",
-				Kind:     ActionKindInsertLines,
-				Edit: &TextEdit{
-					StartLine: sp.StartLine,
-					NewText:   "    pushq   %rbp\n    movq    %rsp, %rbp\n",
-				},
-			})
-		} else {
-			ctx.Actions = append(ctx.Actions, CodeAction{
-				ID:       "asm-insert-frame",
-				Title:    fmt.Sprintf("Insert AArch64 frame prologue (`stp x29, x30`) in `%s`", sp.Name),
-				Category: "Generate",
-				Detail:   "16-byte aligned AAPCS64 stack frame setup",
-				Kind:     ActionKindInsertLines,
-				Edit: &TextEdit{
-					StartLine: sp.StartLine,
-					NewText:   "    stp     x29, x30, [sp, #-16]!\n    mov     x29, sp\n",
-				},
+				Edit:     &TextEdit{StartLine: sp.StartLine - 1, NewText: fmt.Sprintf("%s %s\n", directive, sp.Name)},
 			})
 		}
 	}
@@ -764,7 +753,7 @@ func addAsmCursorActions(ctx *SelectionContext, filePath, src string, lines []st
 	ctx.Actions = append(ctx.Actions,
 		CodeAction{
 			ID: "asm-disasm", Title: "Disassemble machine code (objdump -d)",
-			Category: "Debug", Detail: "Run as + objdump -d for opcodes",
+			Category: "Debug", Detail: "Assemble, then show the machine code",
 			Kind: ActionKindDisassemble,
 		},
 		CodeAction{
@@ -773,72 +762,4 @@ func addAsmCursorActions(ctx *SelectionContext, filePath, src string, lines []st
 			Kind: ActionKindFormatFile,
 		},
 	)
-}
-
-func addAsmSelectionActions(ctx *SelectionContext, filePath, src string, lines []string, startLine, endLine int, targets []RunTarget) {
-	isX86 := IsX86AsmSource(src)
-	if edit := buildExtractAsmSubroutineEdit(lines, startLine, endLine, isX86); edit != nil {
-		title := "Extract selection to AArch64 subroutine + `bl helper`"
-		detail := "Wrap in stp/ldp x29, x30 frame + ret"
-		if isX86 {
-			title = "Extract selection to x86-64 subroutine + `call helper`"
-			detail = "Wrap in pushq/popq %rbp frame + retq"
-		}
-		ctx.Actions = append(ctx.Actions, CodeAction{
-			ID: "extract-asm-sub", Title: title,
-			Category: "Refactor", Detail: detail,
-			Kind: ActionKindReplaceRange, Edit: edit,
-		})
-	}
-	top, bottom := "    stp     x29, x30, [sp, #-16]!\n    mov     x29, sp", "    ldp     x29, x30, [sp], #16"
-	wrapTitle := "Wrap selection in AArch64 `stp`/`ldp` frame save/restore"
-	if isX86 {
-		top, bottom = "    pushq   %rbp\n    movq    %rsp, %rbp", "    popq    %rbp"
-		wrapTitle = "Wrap selection in x86-64 `pushq`/`popq %rbp` frame"
-	}
-	if edit := buildWrapRawLinesEdit(lines, startLine, endLine, top, bottom); edit != nil {
-		ctx.Actions = append(ctx.Actions, CodeAction{
-			ID: "wrap-asm-frame", Title: wrapTitle,
-			Category: "Refactor", Detail: "Preserve frame pointer across block",
-			Kind: ActionKindReplaceRange, Edit: edit,
-		})
-	}
-}
-
-func buildExtractAsmSubroutineEdit(lines []string, startLine, endLine int, isX86 bool) *TextEdit {
-	if startLine < 0 || endLine >= len(lines) || endLine < startLine {
-		return nil
-	}
-	out := make([]string, 0, len(lines)+8)
-	out = append(out, lines[:startLine]...)
-	if isX86 {
-		out = append(out, "    call    helper")
-		out = append(out, lines[endLine+1:]...)
-		out = append(out,
-			"",
-			"helper:",
-			"    pushq   %rbp",
-			"    movq    %rsp, %rbp",
-		)
-		out = append(out, lines[startLine:endLine+1]...)
-		out = append(out,
-			"    popq    %rbp",
-			"    retq",
-		)
-	} else {
-		out = append(out, "    bl      helper")
-		out = append(out, lines[endLine+1:]...)
-		out = append(out,
-			"",
-			"helper:",
-			"    stp     x29, x30, [sp, #-16]!",
-			"    mov     x29, sp",
-		)
-		out = append(out, lines[startLine:endLine+1]...)
-		out = append(out,
-			"    ldp     x29, x30, [sp], #16",
-			"    ret",
-		)
-	}
-	return &TextEdit{NewText: strings.Join(out, "\n"), FullFile: true}
 }

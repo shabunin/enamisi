@@ -1,6 +1,6 @@
 # CharmIDE
 
-A modal terminal IDE for **Go**, **C**, **Python**, and **assembly** (x86-64/ARM64), written in pure
+A modal terminal IDE for **Go**, **C**, **Python**, and **assembly** (GNU, Go's and NASM), written in pure
 Go. It builds to one static binary. Go code is understood by a type checker that runs inside the
 editor, C by `clangd` and Python by Jedi if they are installed. The only modules it depends on are
 `golang.org/x/tools` and `golang.org/x/mod`.
@@ -26,7 +26,8 @@ Linux is the main platform. The code also compiles for macOS and Windows, but is
 
 CharmIDE runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
 `gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3` and its Jedi, `git`; `dlv`, `gdb`, or `lldb`
-for debugging; `goimports`, `clang-format`, `ruff` or `black` for formatting.
+for debugging; `goimports`, `clang-format`, `ruff` or `black` for formatting; `nasm` or `yasm` and
+`llvm-objdump` for assembly, if you write it for NASM or for another processor.
 
 ## Keys
 
@@ -109,6 +110,17 @@ and variables not used, a bare `except:`. The checks agree with pyflakes, and ke
 module gives names away (`__all__`, `import x as x`), where it binds them unseen (`globals()`,
 `exec`), and on lines that say `# noqa` or `# pylint: disable=`. Removing an unused import takes
 just that name, also from an import over several lines.
+
+**Assembly** is read as what it is: GNU `as`, Go's assembler or NASM, and for the processor that a
+name such as `_arm64.s`, a `//go:build` line, the folder or the instructions give. Comments, colors,
+completion, `K` and formatting follow that. Each file is checked by its own assembler: `as` for this
+machine, `clang --target` for another processor, `go tool asm` with the `go_asm.h` of its package,
+and `nasm` or `yasm` if one is installed. `:disasm` shows the machine code.
+
+In a Go package, `gd`, `K`, `gr` and `:rename` lead from `·Add`, `const_N` or `Pair_A` in the assembly
+to the Go declaration, and renaming that in Go renames it in the assembly too. `gI` on a function
+without a body lists its `TEXT` for each processor, and after a save the `asmdecl` analyzer compares
+the arguments the assembly reads with the Go declaration.
 
 **C projects**: with a `CMakeLists.txt` or a `Makefile`, `:make [target]` builds, `:run` and `:debug`
 build and start the program that the file belongs to, and `:target` chooses another one. `:cmake

@@ -300,7 +300,7 @@ func ToolVersion(bin string, args ...string) string {
 	}
 	for _, ln := range strings.Split(string(out), "\n") {
 		ln = strings.TrimSpace(ln)
-		if ln != "" {
+		if ln != "" && !strings.HasSuffix(ln, ":") { // LLVM's tools begin with a heading
 			if len(ln) > 72 {
 				ln = ln[:72] + "..."
 			}

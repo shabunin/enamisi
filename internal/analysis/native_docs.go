@@ -700,12 +700,9 @@ func ResolveNativeHover(curFilePath, curSrc string, line, col int) *Symbol {
 	}
 	// Check real AArch64 / x86-64 ISA / directives / syscall docs
 	if lang == LangASM {
-		preferX86 := IsX86AsmSource(curSrc)
-		if sig, doc, ok := LookupAsmDocForArch(word, preferX86); ok {
-			pkg := "aarch64/asm"
-			if preferX86 || strings.HasPrefix(sig, "x86-64") {
-				pkg = "x86-64/asm"
-			}
+		syn := AsmSyntaxOf(curFilePath, curSrc)
+		if sig, doc, ok := LookupAsmDocFor(word, syn); ok {
+			pkg := syn.Arch + "/asm"
 			return &Symbol{
 				Name:      word,
 				Kind:      SymFunc,
@@ -722,6 +719,9 @@ func ResolveNativeHover(curFilePath, curSrc string, line, col int) *Symbol {
 // CompleteNative returns real dot-member and stdlib/header/ISA completions for Python, C, and ASM.
 func CompleteNative(filePath, src string, line, col int, idx *ProjectIndex) []CompletionItem {
 	lang := DetectLang(filePath)
+	if lang == LangASM {
+		return completeAsm(filePath, src, line, col, idx)
+	}
 	lines := strings.Split(src, "\n")
 	if line < 0 || line >= len(lines) {
 		return nil
@@ -874,41 +874,6 @@ func CompleteNative(filePath, src string, line, col int, idx *ProjectIndex) []Co
 					InsertText: ins, Score: scoreMatch(e.Name, prefix) + 25,
 				})
 			}
-		}
-	case LangASM:
-		preferX86 := IsX86AsmSource(src)
-		if preferX86 {
-			for op, doc := range x8664OpcodeDocs {
-				add(CompletionItem{
-					Label: op, Kind: SymFunc, Detail: "x86-64 instruction", Doc: doc,
-					InsertText: op + " ", Score: scoreMatch(op, prefix) + 25,
-				})
-			}
-			for reg, doc := range x8664RegisterDocs {
-				add(CompletionItem{
-					Label: reg, Kind: SymRegister, Detail: "x86-64 register", Doc: doc,
-					InsertText: reg, Score: scoreMatch(reg, prefix) + 20,
-				})
-			}
-		} else {
-			for op, doc := range aarch64OpcodeDocs {
-				add(CompletionItem{
-					Label: op, Kind: SymFunc, Detail: "AArch64 instruction", Doc: doc,
-					InsertText: op + " ", Score: scoreMatch(op, prefix) + 25,
-				})
-			}
-			for reg, doc := range aarch64RegisterDocs {
-				add(CompletionItem{
-					Label: reg, Kind: SymRegister, Detail: "AArch64 register", Doc: doc,
-					InsertText: reg, Score: scoreMatch(reg, prefix) + 20,
-				})
-			}
-		}
-		for dir, doc := range asmDirectiveDocs {
-			add(CompletionItem{
-				Label: dir, Kind: SymMacro, Detail: "GAS directive", Doc: doc,
-				InsertText: dir + " ", Score: scoreMatch(dir, prefix) + 22,
-			})
 		}
 	}
 
@@ -1106,18 +1071,44 @@ func collectCStructFields(filePath, src, structType string, idx *ProjectIndex) [
 
 // --- Complete AArch64 ISA, Register, Directive & Linux Syscall Docs ---
 
-// IsX86AsmSource detects whether an assembly source file targets x86-64 (or defaults to host GOARCH).
-func IsX86AsmSource(src string) bool {
-	low := strings.ToLower(src)
-	if strings.Contains(low, "x29") || strings.Contains(low, "x30") || strings.Contains(low, "svc #0") || strings.Contains(low, "stp ") || strings.Contains(low, "adrp ") {
-		return false
+// LookupAsmDocFor returns the documentation of an instruction, register or directive as the
+// dialect and the processor of a file read it.
+func LookupAsmDocFor(word string, syn AsmSyntax) (string, string, bool) {
+	if syn.Dialect == AsmGo {
+		if doc, ok := goPseudoRegDocs[word]; ok {
+			return "pseudo-register " + word, doc, true
+		}
 	}
-	if strings.Contains(low, "%rax") || strings.Contains(low, "%rsp") || strings.Contains(low, "%rbp") ||
-		strings.Contains(low, "pushq") || strings.Contains(low, "movq") || strings.Contains(low, "syscall") ||
-		strings.Contains(low, ".intel_syntax") {
-		return true
+	lower := strings.ToLower(strings.TrimPrefix(word, "%"))
+	switch {
+	case syn.IsX86():
+		if doc, ok := x8664RegisterDocs[lower]; ok {
+			return "x86 register " + lower, doc, true
+		}
+		if doc, ok := x8664OpcodeDocs[lower]; ok {
+			return "x86 instruction " + lower, doc, true
+		}
+	case syn.Arch == "arm64":
+		if doc, ok := aarch64RegisterDocs[lower]; ok {
+			return "AArch64 register " + lower, doc, true
+		}
+		if doc, ok := aarch64OpcodeDocs[lower]; ok {
+			return "AArch64 instruction " + lower, doc, true
+		}
 	}
-	return runtime.GOARCH == "amd64" || runtime.GOARCH == "386"
+	if syn.Dialect == AsmGNU {
+		for _, d := range []string{lower, "." + lower} {
+			if doc, ok := asmDirectiveDocs[d]; ok {
+				return "directive " + d, doc, true
+			}
+		}
+	}
+	if ch := GetCHeaderIndex(false); ch != nil {
+		if e, ok := ch.ByName[word]; ok {
+			return e.Signature, e.Doc, true
+		}
+	}
+	return "", "", false
 }
 
 // LookupAsmDoc returns real AArch64 or x86-64 instruction, register, GAS directive, or syscall documentation.

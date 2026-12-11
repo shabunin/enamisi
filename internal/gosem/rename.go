@@ -69,6 +69,19 @@ func (s *Snapshot) Rename(file string, line, col int, oldName, newName string) (
 	if err := s.verifyRename(ent, c, found, newName); err != nil {
 		return nil, err
 	}
+	// The assembly of the package names it too, and is linked by that name.
+	if !ent.local {
+		if uses := s.asmUsesOf(obj, newName); len(uses) > 0 {
+			return nil, fmt.Errorf("%s already names %s on line %d", filepath.Base(uses[0].File), newName, uses[0].Line)
+		}
+		for _, u := range s.asmUses(obj) {
+			c.Edits = append(c.Edits, Edit{File: u.File, Start: u.start, End: u.end, New: newName})
+			c.Count++
+		}
+		if fn, ok := obj.(*types.Func); ok {
+			c.Edits = append(c.Edits, s.asmSignatureEdits(fn, newName)...)
+		}
+	}
 	// What is found out at run time is not checked by the compiler.
 	if len(ent.outside) > 0 {
 		c.Notes = append(c.Notes, fmt.Sprintf("%s, which it does not implement any more", ent.outside[0]))

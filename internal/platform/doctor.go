@@ -200,6 +200,26 @@ func RunDoctor() *DoctorReport {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "objdump", Status: StatusOptional, Required: false, Detail: "Disassembler for :disasm & ASM instruction profiler"})
 	}
 
+	for _, tool := range []struct {
+		names  []string
+		detail string
+	}{
+		{[]string{"nasm", "yasm"}, "Checks NASM assembly"},
+		{[]string{"llvm-objdump"}, "Disassembles code for other processors"},
+	} {
+		found := ""
+		for _, name := range tool.names {
+			if found = ResolveTool(name); found != "" {
+				break
+			}
+		}
+		if found != "" {
+			add(DoctorCheck{Category: "Assembly & Binutils", Name: filepath.Base(found), Status: StatusOK, Path: found, Version: ToolVersion(found, "--version")})
+		} else {
+			add(DoctorCheck{Category: "Assembly & Binutils", Name: strings.Join(tool.names, "/"), Status: StatusOptional, Detail: tool.detail})
+		}
+	}
+
 	makeBin := ResolveTool("make")
 	if makeBin != "" {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "make", Status: StatusOK, Required: false, Path: makeBin, Version: ToolVersion(makeBin, "--version")})

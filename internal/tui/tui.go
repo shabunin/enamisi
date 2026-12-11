@@ -740,6 +740,9 @@ func (a *App) reanalyzeActive() {
 		delete(a.CompilerDiagnostics, fp)
 	}
 	lang := analysis.DetectLang(fp)
+	if lang == analysis.LangASM {
+		analysis.AsmSyntaxOf(fp, src) // for colors and comments
+	}
 	isNativeSubproc := lang == analysis.LangC || lang == analysis.LangPython || lang == analysis.LangASM
 	if isNativeSubproc {
 		needsWarm := false

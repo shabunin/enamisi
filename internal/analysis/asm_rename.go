@@ -14,8 +14,15 @@ var reAsmSymbol = regexp.MustCompile(`(?m)//.*|/\*[\s\S]*?\*/|;.*|^\s*#.*|#\s.*|
 var reAsmName = regexp.MustCompile(`^[A-Za-z_.$][\w.$]*$`)
 
 // RenameAssembly renames a symbol of the assembler in all files, as symbols have no scopes there.
-func RenameAssembly(fsys fs.FileSystem, _ string, files []string, overrides map[string]string, filePath string, _, _ int, oldName, newName string) (RenameResult, error) {
+func RenameAssembly(fsys fs.FileSystem, root string, files []string, overrides map[string]string, filePath string, line, col int, oldName, newName string) (RenameResult, error) {
 	var none RenameResult
+	// A name in Go assembly that the Go package declares is renamed in Go, which renames it here.
+	sem := Sem{FS: fsys, Root: root, Unsaved: overrides}
+	if _, o := sem.goAsmDecl(filePath, overrides[filePath], line, col); o != nil {
+		asmName := goAsmName(overrides[filePath], line, col)
+		goName := goAsmNewName(asmName, o.Name, newName)
+		return RenameGo(fsys, root, nil, overrides, o.Decl.File, o.Decl.Line-1, o.Decl.Col-1, o.Name, goName)
+	}
 	if !reAsmName.MatchString(newName) {
 		return none, fmt.Errorf("%q is not a valid symbol", newName)
 	}

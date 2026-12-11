@@ -586,9 +586,7 @@ func (a *App) handleVimNormalOrVisual(buf *editor.Buffer, raw string) {
 				a.NavigateBack()
 			case "c":
 				a.Vim.ClearPending()
-				buf.ToggleComment()
-				a.reanalyzeActive()
-				a.StatusMsg = "Toggled // comment"
+				a.StatusMsg = "Toggled " + a.toggleComment(buf) + " comment"
 			case "f":
 				a.Vim.ClearPending()
 				a.RunGofmt()

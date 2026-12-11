@@ -21,7 +21,7 @@ func FormatFile(filePath, src string) (Result, string) {
 	case analysis.LangC:
 		return FormatC(filePath, src)
 	case analysis.LangASM:
-		return FormatASM(src), "asm-align"
+		return formatAsm(src, analysis.AsmSyntaxOf(filePath, src)), "asm-align"
 	}
 	return Result{Code: src}, "formatter"
 }
@@ -175,13 +175,22 @@ func insertInclude(lines []string, header string) []string {
 	return slices.Insert(lines, at, line)
 }
 
-// FormatASM aligns GNU Assembler / AArch64 files cleanly:
-// labels & top-level section directives at col 0, instructions at col 4 with 8-char opcode column.
+// FormatASM aligns an assembly file as formatAsm does, for the dialect its text suggests.
 func FormatASM(src string) Result {
+	return formatAsm(src, analysis.GuessAsmSyntax("", src))
+}
+
+var reAsmLabelLine = regexp.MustCompile(`^([A-Za-z_.][A-Za-z0-9_.$]*:)(.*)$`)
+
+// formatAsm aligns an assembly file. Labels, sections and the like start the line; instructions
+// are indented, their operands and comments aligned in columns. The Go assembler is written as
+// Go's own is: instructions indented by a tab, the rest left as it is. Only spaces change.
+func formatAsm(src string, syn analysis.AsmSyntax) Result {
 	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	goAsm := syn.Dialect == analysis.AsmGo
+	nasm := syn.Dialect == analysis.AsmNASM || syn.Dialect == analysis.AsmMASM
 	var out []string
 	inComment := false
-	reLabel := regexp.MustCompile(`^([A-Za-z_.][A-Za-z0-9_.$]*:)(.*)$`)
 	for _, raw := range lines {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" && !inComment {
@@ -195,9 +204,17 @@ func FormatASM(src string) Result {
 			inComment = !strings.Contains(trimmed[strings.LastIndex(trimmed, "/*")+1:], "*/")
 			continue
 		}
-		// Full-line comments
-		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
-			out = append(out, trimmed)
+		// Full-line comments, and lines of the preprocessor
+		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "@") {
+			if goAsm && strings.HasPrefix(trimmed, "//") {
+				out = append(out, strings.TrimRight(raw, " \t"))
+			} else {
+				out = append(out, trimmed)
+			}
+			continue
+		}
+		if prev := len(out) - 1; prev >= 0 && strings.HasSuffix(out[prev], "\\") {
+			out = append(out, strings.TrimRight(raw, " \t")) // a macro of the preprocessor goes on
 			continue
 		}
 		// Section / global directives stay at col 0
@@ -205,12 +222,14 @@ func FormatASM(src string) Result {
 		if strings.HasPrefix(lower, ".text") || strings.HasPrefix(lower, ".data") || strings.HasPrefix(lower, ".rodata") ||
 			strings.HasPrefix(lower, ".bss") || strings.HasPrefix(lower, ".section") || strings.HasPrefix(lower, ".global") ||
 			strings.HasPrefix(lower, ".globl") || strings.HasPrefix(lower, ".align") || strings.HasPrefix(lower, ".balign") ||
-			strings.HasPrefix(lower, ".equ") || strings.HasPrefix(lower, ".set") {
+			strings.HasPrefix(lower, ".equ") || strings.HasPrefix(lower, ".set") ||
+			goAsm && (strings.HasPrefix(trimmed, "TEXT") || strings.HasPrefix(trimmed, "DATA") || strings.HasPrefix(trimmed, "GLOBL")) ||
+			nasm && (nasmTopLevel[strings.Fields(lower)[0]] || strings.HasPrefix(trimmed, "%")) {
 			out = append(out, trimmed)
 			continue
 		}
 		// Labels stay at col 0
-		if m := reLabel.FindStringSubmatch(trimmed); len(m) == 3 {
+		if m := reAsmLabelLine.FindStringSubmatch(trimmed); len(m) == 3 {
 			rest := strings.TrimSpace(m[2])
 			if rest == "" {
 				out = append(out, m[1])
@@ -219,8 +238,7 @@ func FormatASM(src string) Result {
 			}
 			continue
 		}
-		// Split code vs inline comment (`//` or `;`)
-		code, comment := splitAsmComment(trimmed)
+		code, comment := splitAsmComment(trimmed, syn)
 		fields := strings.Fields(code)
 		if len(fields) == 0 {
 			out = append(out, trimmed)
@@ -229,20 +247,30 @@ func FormatASM(src string) Result {
 		op := fields[0]
 		operands := strings.TrimSpace(strings.TrimPrefix(code, op))
 		var formatted string
-		if operands == "" {
-			formatted = "    " + op
-		} else {
-			pad := 8 - len(op)
-			if pad < 1 {
-				pad = 1
+		switch {
+		case goAsm:
+			sep := " "
+			if strings.HasPrefix(code[len(op):], "\t") {
+				sep = "\t"
 			}
-			formatted = "    " + op + strings.Repeat(" ", pad) + operands
-		}
-		if comment != "" {
-			if len(formatted) < 36 {
-				formatted += strings.Repeat(" ", 36-len(formatted)) + comment
-			} else {
-				formatted += "  " + comment
+			formatted = "\t" + op
+			if operands != "" {
+				formatted += sep + operands
+			}
+			if comment != "" {
+				formatted += " " + comment
+			}
+		default:
+			formatted = "    " + op
+			if operands != "" {
+				formatted += strings.Repeat(" ", max(1, 8-len(op))) + operands
+			}
+			if comment != "" {
+				if len(formatted) < 36 {
+					formatted += strings.Repeat(" ", 36-len(formatted)) + comment
+				} else {
+					formatted += "  " + comment
+				}
 			}
 		}
 		out = append(out, strings.TrimRight(formatted, " \t"))
@@ -254,20 +282,27 @@ func FormatASM(src string) Result {
 	return Result{Code: res, Changed: res != src}
 }
 
-func splitAsmComment(s string) (string, string) {
-	inStr := false
+// What starts the line in NASM.
+var nasmTopLevel = map[string]bool{"section": true, "segment": true, "global": true, "extern": true, "bits": true,
+	"default": true, "cpu": true, "org": true}
+
+// splitAsmComment splits an instruction from the comment after it, if the dialect has one that
+// can follow code. Strings and GNU character constants such as ';' are not comments.
+func splitAsmComment(s string, syn analysis.AsmSyntax) (string, string) {
+	comment := syn.Comment()
+	nasm := syn.Dialect == analysis.AsmNASM || syn.Dialect == analysis.AsmMASM
 	for i := 0; i < len(s); i++ {
-		if s[i] == '"' {
-			inStr = !inStr
-			continue
-		}
-		if !inStr {
-			if s[i] == ';' {
-				return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i:])
+		switch c := s[i]; {
+		case c == '"' || c == '\'' && nasm:
+			for i++; i < len(s) && s[i] != c; i++ {
+				if s[i] == '\\' {
+					i++
+				}
 			}
-			if s[i] == '/' && i+1 < len(s) && s[i+1] == '/' {
-				return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i:])
-			}
+		case c == '\'':
+			i++ // a GNU character constant: the next character is taken as it is
+		case strings.HasPrefix(s[i:], comment), !nasm && strings.HasPrefix(s[i:], "//"):
+			return strings.TrimSpace(s[:i]), strings.TrimSpace(s[i:])
 		}
 	}
 	return strings.TrimSpace(s), ""

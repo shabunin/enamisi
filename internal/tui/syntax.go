@@ -104,10 +104,10 @@ func highlightLine(filePath, raw string, selStart, selEnd, tokStart, tokEnd int,
 	if lang == analysis.LangOther {
 		return HighlightGoLineWithContext(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints)
 	}
-	return highlightMultiLangLine(lang, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem)
+	return highlightMultiLangLine(lang, filePath, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem)
 }
 
-func highlightMultiLangLine(lang analysis.Lang, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken) string {
+func highlightMultiLangLine(lang analysis.Lang, filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken) string {
 	th := currentTheme()
 	tw := currentTabWidth()
 	expanded := strings.ReplaceAll(raw, "\t", currentTabSpaces())
@@ -152,7 +152,7 @@ func highlightMultiLangLine(lang analysis.Lang, raw string, selStart, selEnd, to
 	case analysis.LangPython:
 		colorizePythonLine(runes, fg)
 	case analysis.LangASM:
-		colorizeAsmLine(runes, fg)
+		colorizeAsmLine(runes, fg, analysis.KnownAsmSyntax(filePath))
 	case langBuild:
 		colorizeBuildLine(runes, fg)
 	}
@@ -352,15 +352,74 @@ func colorizePythonLine(runes []rune, fg []string) {
 	}
 }
 
-func colorizeAsmLine(runes []rune, fg []string) {
+// colorizeAsmLine colors a line of assembly as its dialect reads it: what starts a comment, and
+// whether # is a number (ARM), a line of the C preprocessor (.S files, Go) or a comment.
+func colorizeAsmLine(runes []rune, fg []string, syn analysis.AsmSyntax) {
 	th := currentTheme()
-	i := 0
-	for i < len(runes) {
-		if runes[i] == ';' || runes[i] == '#' || (runes[i] == '/' && i+1 < len(runes) && runes[i+1] == '/') {
-			for j := i; j < len(runes); j++ {
-				fg[j] = th.Comment
+	comment := []rune(syn.Comment())
+	at := func(i int, s []rune) bool {
+		if i+len(s) > len(runes) {
+			return false
+		}
+		for k, r := range s {
+			if runes[i+k] != r {
+				return false
 			}
-			break
+		}
+		return true
+	}
+	paint := func(from, to int, color string) {
+		for j := from; j < to && j < len(fg); j++ {
+			fg[j] = color
+		}
+	}
+	nasm := syn.Dialect == analysis.AsmNASM || syn.Dialect == analysis.AsmMASM
+	first := 0
+	for first < len(runes) && (runes[first] == ' ' || runes[first] == '\t') {
+		first++
+	}
+	i := 0
+	if first < len(runes) && runes[first] == '#' && (syn.Cpp || syn.Dialect == analysis.AsmGo) {
+		j := first + 1
+		for j < len(runes) && runes[j] == ' ' {
+			j++
+		}
+		k := j
+		for k < len(runes) && unicode.IsLetter(runes[k]) {
+			k++
+		}
+		if asmCppDirectives[string(runes[j:k])] {
+			paint(first, k, th.Preproc)
+			i = k
+		}
+	}
+	for i < len(runes) {
+		switch {
+		case at(i, comment) && (comment[0] != '#' || !syn.Cpp || i != first || !asmCppLine(runes[i:])),
+			!nasm && at(i, []rune("//")),
+			runes[i] == '#' && i == 0 && !syn.Cpp && syn.Dialect == analysis.AsmGNU:
+			paint(i, len(runes), th.Comment)
+			return
+		case !nasm && at(i, []rune("/*")):
+			end := len(runes)
+			for k := i + 2; k+1 < len(runes); k++ {
+				if runes[k] == '*' && runes[k+1] == '/' {
+					end = k + 2
+					break
+				}
+			}
+			paint(i, end, th.Comment)
+			i = end
+			continue
+		case runes[i] == '#':
+			// An immediate on ARM: #42, #-1, #:lo12:sym
+			start := i
+			i++
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_' || runes[i] == '-' || runes[i] == ':') {
+				i++
+			}
+			paint(start, i, th.Number)
+			continue
 		}
 		if runes[i] == '"' || runes[i] == '\'' {
 			q := runes[i]
@@ -368,7 +427,10 @@ func colorizeAsmLine(runes []rune, fg []string) {
 			i++
 			for i < len(runes) {
 				fg[i] = th.String
-				if runes[i] == q {
+				if runes[i] == '\\' && i+1 < len(runes) {
+					i++
+					fg[i] = th.String
+				} else if runes[i] == q {
 					i++
 					break
 				}
@@ -376,16 +438,18 @@ func colorizeAsmLine(runes []rune, fg []string) {
 			}
 			continue
 		}
-		// AT&T register (%rax) or immediate ($0x10)
+		// AT&T register (%rax), or a directive of NASM's preprocessor (%define)
 		if runes[i] == '%' {
 			start := i
 			i++
-			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i])) {
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_') {
 				i++
 			}
-			for j := start; j < i; j++ {
-				fg[j] = "\x1b[1m" + th.Type
+			color := "\x1b[1m" + th.Type
+			if nasm {
+				color = th.Preproc
 			}
+			paint(start, i, color)
 			continue
 		}
 		if runes[i] == '$' {
@@ -394,13 +458,11 @@ func colorizeAsmLine(runes []rune, fg []string) {
 			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_' || runes[i] == '-') {
 				i++
 			}
-			for j := start; j < i; j++ {
-				fg[j] = th.Number
-			}
+			paint(start, i, th.Number)
 			continue
 		}
 		// Directives (.text, .globl, .equ) or local labels (.loop:)
-		if runes[i] == '.' {
+		if runes[i] == '.' && syn.Dialect != analysis.AsmGo {
 			start := i
 			i++
 			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_') {
@@ -414,9 +476,7 @@ func colorizeAsmLine(runes []rune, fg []string) {
 			} else if !asmSyntaxDirectives[word] {
 				color = th.Upper
 			}
-			for j := start; j < i; j++ {
-				fg[j] = color
-			}
+			paint(start, i, color)
 			continue
 		}
 		if unicode.IsDigit(runes[i]) && (i == 0 || !unicode.IsLetter(runes[i-1])) {
@@ -426,32 +486,62 @@ func colorizeAsmLine(runes []rune, fg []string) {
 			}
 			continue
 		}
-		if unicode.IsLetter(runes[i]) || runes[i] == '_' {
+		if unicode.IsLetter(runes[i]) || runes[i] == '_' || runes[i] == '·' {
 			start := i
-			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_') {
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_' || runes[i] == '·' || runes[i] == '<' && i+1 < len(runes) && runes[i+1] == '>') {
+				if runes[i] == '<' {
+					i++
+				}
 				i++
 			}
 			word := string(runes[start:i])
 			lower := strings.ToLower(word)
 			color := th.Ident
-			if i < len(runes) && runes[i] == ':' {
+			switch {
+			case i < len(runes) && runes[i] == ':':
 				color = "\x1b[1m" + th.Upper
 				i++
-			} else if asmSyntaxOpcodes[lower] {
-				color = "\x1b[1m" + th.Keyword
-			} else if asmSyntaxRegs[lower] {
+			case syn.Dialect == analysis.AsmGo && goAsmDirectives[word]:
+				color = th.Preproc
+			case syn.Dialect == analysis.AsmGo && goAsmPseudoRegs[word]:
 				color = "\x1b[1m" + th.Type
-			} else if asmSyntaxDirectives[lower] {
+			case asmSyntaxOpcodes[lower]:
+				color = "\x1b[1m" + th.Keyword
+			case asmSyntaxRegs[lower]:
+				color = "\x1b[1m" + th.Type
+			case asmSyntaxDirectives[lower]:
 				color = th.Preproc
 			}
-			for j := start; j < i; j++ {
-				fg[j] = color
-			}
+			paint(start, i, color)
 			continue
 		}
 		i++
 	}
 }
+
+// The directives of the C preprocessor, which .S files and the Go assembler go through.
+var asmCppDirectives = map[string]bool{"include": true, "define": true, "undef": true, "if": true, "ifdef": true,
+	"ifndef": true, "elif": true, "else": true, "endif": true, "error": true, "line": true, "pragma": true}
+
+// asmCppLine reports whether line, which starts with #, is one of the preprocessor.
+func asmCppLine(line []rune) bool {
+	j := 1
+	for j < len(line) && line[j] == ' ' {
+		j++
+	}
+	k := j
+	for k < len(line) && unicode.IsLetter(line[k]) {
+		k++
+	}
+	return asmCppDirectives[string(line[j:k])]
+}
+
+var (
+	goAsmDirectives = map[string]bool{"TEXT": true, "DATA": true, "GLOBL": true, "PCDATA": true, "FUNCDATA": true,
+		"NOSPLIT": true, "NOFRAME": true, "RODATA": true, "NOPTR": true, "DUPOK": true, "WRAPPER": true, "TOPFRAME": true,
+		"ABIInternal": true, "ABI0": true}
+	goAsmPseudoRegs = map[string]bool{"FP": true, "SB": true, "SP": true, "PC": true}
+)
 
 func composeHighlightedRunesEx(
 	expanded string,

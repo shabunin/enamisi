@@ -142,6 +142,9 @@ func (s Sem) Definition(file, src string, line, col int) *Symbol {
 			return sym
 		}
 	}
+	if _, o := s.goAsmDecl(file, src, line, col); o != nil {
+		return objectSymbol(o)
+	}
 	return ResolveDefinition(s.FS, file, src, line, col, s.Index)
 }
 
@@ -181,6 +184,9 @@ func (s Sem) Hover(file, src string, line, col int) *Symbol {
 		if sym := q.hover(); sym != nil {
 			return sym
 		}
+	}
+	if _, o := s.goAsmDecl(file, src, line, col); o != nil {
+		return objectSymbol(o)
 	}
 	return ResolveHover(s.FS, file, src, line, col, s.Index)
 }
@@ -247,7 +253,11 @@ type SemReference struct {
 // Jedi, these are the identifiers that denote the same declaration; otherwise, the occurrences of
 // the name.
 func (s Sem) References(file, src string, line, col int) (name string, refs []SemReference) {
-	if snap := s.goSnap(file, src); snap != nil {
+	snap := s.goSnap(file, src)
+	if asmSnap, o := s.goAsmDecl(file, src, line, col); o != nil {
+		snap, file, line, col = asmSnap, o.Decl.File, o.Decl.Line-1, o.Decl.Col-1 // as at its Go declaration
+	}
+	if snap != nil {
 		if target, found, err := snap.References(file, line, col); err == nil && target != nil {
 			for _, r := range found {
 				refs = append(refs, SemReference{
@@ -286,21 +296,27 @@ func (s Sem) References(file, src string, line, col int) (name string, refs []Se
 // Implementations relates the type or method at the cursor to the interfaces it implements or
 // the types that implement it.
 func (s Sem) Implementations(file, src string, line, col int) (string, []ImplementationMatch) {
-	if snap := s.goSnap(file, src); snap != nil {
+	snap := s.goSnap(file, src)
+	if asmSnap, o := s.goAsmDecl(file, src, line, col); o != nil {
+		snap, file, line, col = asmSnap, o.Decl.File, o.Decl.Line-1, o.Decl.Col-1
+	}
+	if snap != nil {
 		if target, found, err := snap.Implementations(file, line, col); err == nil && target != nil {
 			var out []ImplementationMatch
 			onType := target.Kind == "interface" || target.Kind == "struct" || target.Kind == "type"
 			for _, im := range found {
 				label, detail := im.Name, im.Detail
 				where := fmt.Sprintf("%s:%d", filepath.Base(im.File), im.Line)
-				switch im.Relation {
-				case "implemented-by":
+				switch {
+				case im.Kind == "asm":
+					label, detail = "TEXT ·"+im.Name, "assembly"
+				case im.Relation == "implemented-by":
 					label, detail = fmt.Sprintf("%s %s (implements %s)", im.Kind, im.Name, target.Name), where
-				case "extends":
+				case im.Relation == "extends":
 					label, detail = fmt.Sprintf("interface %s (includes %s)", im.Name, target.Name), where
-				case "implements":
+				case im.Relation == "implements":
 					label, detail = fmt.Sprintf("interface %s", im.Name), where
-				case "method-impl":
+				case im.Relation == "method-impl":
 					recv, name, _ := strings.Cut(im.Name, ".")
 					label = fmt.Sprintf("func (%s) %s", recv, name)
 					if onType {
@@ -453,6 +469,10 @@ func goTypeDiagnostics(list []gosem.Diagnostic) []Diagnostic {
 // it needs, so call it off the UI thread.
 func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[string]string) map[string][]Diagnostic {
 	snap := goSnapshot(fsys, root, file, src, overlays)
+	if snap == nil {
+		// Go assembly is checked with its package, against the Go declarations of its functions.
+		snap = Sem{FS: fsys, Root: root, Unsaved: overlays}.goAsmSnapshot(file, src)
+	}
 	if snap == nil {
 		return nil
 	}
