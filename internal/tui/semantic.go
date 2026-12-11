@@ -58,6 +58,31 @@ func (a *App) UseClangd() {
 	a.reanalyzeActive()
 }
 
+// UseJedi has Jedi, if it is installed, answer questions about Python.
+func (a *App) UseJedi() {
+	analysis.UseJedi()
+	a.jediStarting = false
+	a.reanalyzeActive()
+}
+
+// warmPython starts Jedi, in the background, if it is not running.
+func (a *App) warmPython(fp, src string) {
+	if analysis.JediReady() || a.jediStarting {
+		return
+	}
+	a.jediStarting = true
+	a.jediSeq++
+	seq, fsys, root := a.jediSeq, a.FS, a.ProjectRoot
+	a.background("jedi", func() {
+		analysis.WarmPython(fsys, root, fp, src)
+		a.PostAsync(func() {
+			if seq == a.jediSeq {
+				a.jediStarting = false
+			}
+		})
+	})
+}
+
 // refreshC asks clangd, in the background, about a C file that is being edited. What is wrong with
 // the file it says when it has found out.
 func (a *App) refreshC(fp string) {
@@ -194,7 +219,7 @@ func (a *App) signatureTip() *analysis.SignatureInfo {
 	}
 	if buf == nil || a.Vim == nil || a.Vim.Mode != editor.VimInsert || a.Focus != "editor" ||
 		(a.Overlay != OverlayNone && a.Overlay != OverlayComplete) ||
-		lang != analysis.LangGo && lang != analysis.LangC ||
+		lang != analysis.LangGo && lang != analysis.LangC && lang != analysis.LangPython ||
 		buf.Cursor.Line < 0 || buf.Cursor.Line >= len(buf.Lines) || !insideCall(buf) {
 		a.sigKey, a.sigInfo = "", nil
 		return nil
@@ -202,7 +227,7 @@ func (a *App) signatureTip() *analysis.SignatureInfo {
 	key := fmt.Sprintf("%s|%d|%d|%d|%s", buf.FilePath, buf.Cursor.Line, buf.Cursor.Col, len(buf.Lines), buf.Lines[buf.Cursor.Line])
 	if key != a.sigKey {
 		a.sigKey = key
-		if lang == analysis.LangC {
+		if lang != analysis.LangGo {
 			// Another program answers. Until it has, there is what was known before.
 			sem, fp, src, at := a.sem(), buf.FilePath, buf.Content(), buf.Cursor
 			a.background("signature help", func() {
@@ -432,7 +457,7 @@ func completionKindBadge(kind analysis.SymbolKind) string {
 		letter, color = "f", "117"
 	case analysis.SymMethod:
 		letter, color = "m", "117"
-	case analysis.SymStruct, analysis.SymInterface, analysis.SymType:
+	case analysis.SymStruct, analysis.SymInterface, analysis.SymType, analysis.SymClass:
 		letter, color = "t", "81"
 	case analysis.SymConst:
 		letter, color = "c", "214"
@@ -461,16 +486,19 @@ var refactoringTitles = map[string]struct{ title, detail, cmd string }{
 // refactoringActions returns the Quick Actions for the refactorings that apply at the cursor.
 func (a *App) refactoringActions(buf *editor.Buffer) []analysis.CodeAction {
 	src := buf.Content()
-	switch analysis.DetectLang(buf.FilePath) {
-	case analysis.LangGo:
+	lang := analysis.DetectLang(buf.FilePath)
+	switch lang {
+	case analysis.LangGo, analysis.LangPython:
 	case analysis.LangC:
-		return a.sem().CActions(buf.FilePath, src, selectionOf(buf))
+		return a.sem().CActions(buf.FilePath, src, a.selectionOf(buf))
 	default:
 		return nil
 	}
 	var applicable []string
-	if buf.Anchor != nil {
-		applicable = a.sem().ExtractionsAt(buf.FilePath, src, selectionOf(buf))
+	if lang == analysis.LangPython {
+		applicable = analysis.PythonRefactorings(src, a.selectionOf(buf))
+	} else if buf.Anchor != nil {
+		applicable = a.sem().ExtractionsAt(buf.FilePath, src, a.selectionOf(buf))
 	} else {
 		applicable = a.sem().RefactoringsAt(buf.FilePath, src, buf.Cursor.Line, buf.Cursor.Col)
 	}
@@ -490,7 +518,7 @@ func (a *App) refactoringActions(buf *editor.Buffer) []analysis.CodeAction {
 				title = fmt.Sprintf(title, name)
 			}
 			out = append(out, analysis.CodeAction{
-				ID: "go-" + kind, Title: title, Category: "Refactor", Detail: t.detail,
+				ID: string(lang) + "-" + kind, Title: title, Category: "Refactor", Detail: t.detail,
 				Kind: analysis.ActionKindExCommand, Payload: t.cmd,
 			})
 		}
@@ -498,7 +526,7 @@ func (a *App) refactoringActions(buf *editor.Buffer) []analysis.CodeAction {
 	return out
 }
 
-// runRefactoring applies one of the type-aware Go refactorings at the cursor. The engine
+// runRefactoring applies one of the refactorings at the cursor. The engine
 // refuses a change after which the program would not compile, so nothing is half done.
 func (a *App) runRefactoring(kind, arg string) {
 	buf := a.ActiveBuffer()
@@ -509,7 +537,7 @@ func (a *App) runRefactoring(kind, arg string) {
 		a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
 		return
 	}
-	sem, src, at, sel := a.sem(), buf.Content(), buf.Cursor, selectionOf(buf)
+	sem, src, at, sel := a.sem(), buf.Content(), buf.Cursor, a.selectionOf(buf)
 	var res analysis.RefactorResult
 	a.soon("refactor", "Refactoring", func() (err error) {
 		res, err = sem.Refactor(kind, buf.FilePath, src, at.Line, at.Col, sel, arg)
@@ -519,10 +547,19 @@ func (a *App) runRefactoring(kind, arg string) {
 	})
 }
 
-func selectionOf(buf *editor.Buffer) analysis.Selection {
+// selectionOf returns what is selected in buf. In Visual mode the character under the cursor is
+// selected too, and in Visual Line mode whole lines are.
+func (a *App) selectionOf(buf *editor.Buffer) analysis.Selection {
 	start, end, ok := buf.SelectionBounds()
 	if !ok {
 		start, end = buf.Cursor, buf.Cursor
+	} else if a.Vim != nil && buf == a.ActiveBuffer() && end.Line < len(buf.Lines) {
+		switch a.Vim.Mode {
+		case editor.VimVisual:
+			end.Col = editor.StepColRight(buf.Lines[end.Line], end.Col, 1)
+		case editor.VimVisualLine:
+			start.Col, end.Col = 0, len(buf.Lines[end.Line])
+		}
 	}
 	return analysis.Selection{Line: start.Line, Col: start.Col, EndLine: end.Line, EndCol: end.Col}
 }
@@ -534,8 +571,9 @@ func (a *App) extract(kind, name string) {
 	if buf == nil {
 		return
 	}
-	if lang := analysis.DetectLang(buf.FilePath); lang != analysis.LangGo && (lang != analysis.LangC || kind != "extract-variable") {
-		a.StatusMsg = "Refused: code can be extracted like this in Go files"
+	lang := analysis.DetectLang(buf.FilePath)
+	if lang != analysis.LangGo && lang != analysis.LangPython && (lang != analysis.LangC || kind != "extract-variable") {
+		a.StatusMsg = "Refused: code can be extracted like this in Go and Python files"
 		return
 	}
 	if buf.Anchor == nil {

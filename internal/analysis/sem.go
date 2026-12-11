@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -25,6 +26,8 @@ type Sem struct {
 	Unsaved map[string]string
 	// Wait is how long another program may take for an answer, if not a moment.
 	Wait time.Duration
+	// Ctx, if not nil, ends questions to other programs when it is done.
+	Ctx context.Context
 }
 
 // osFS is the real filesystem, which is the only one the Go engine reads.
@@ -133,6 +136,12 @@ func (s Sem) Definition(file, src string, line, col int) *Symbol {
 			return sym
 		}
 	}
+	if q, cancel := s.jedi(file, src, line, col); q != nil {
+		defer cancel()
+		if sym := q.definition(); sym != nil {
+			return sym
+		}
+	}
 	return ResolveDefinition(s.FS, file, src, line, col, s.Index)
 }
 
@@ -144,6 +153,10 @@ func (s Sem) TypeDefinition(file, src string, line, col int) *Symbol {
 		}
 	}
 	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		return q.typeDefinition()
+	}
+	if q, cancel := s.jedi(file, src, line, col); q != nil {
 		defer cancel()
 		return q.typeDefinition()
 	}
@@ -163,6 +176,12 @@ func (s Sem) Hover(file, src string, line, col int) *Symbol {
 			return sym
 		}
 	}
+	if q, cancel := s.jedi(file, src, line, col); q != nil {
+		defer cancel()
+		if sym := q.hover(); sym != nil {
+			return sym
+		}
+	}
 	return ResolveHover(s.FS, file, src, line, col, s.Index)
 }
 
@@ -170,12 +189,23 @@ func (s Sem) Hover(file, src string, line, col int) *Symbol {
 const maxCompletions = 60
 
 // Complete returns completion candidates for the cursor. ready is false when the Go packages
-// are still loading and the answer came from the name index instead; WarmGo then helps.
+// are still loading and the answer came from the name index instead; WarmGo then helps. For
+// Python it is false when Jedi takes longer than s.Wait: then there is nothing.
 func (s Sem) Complete(file, src string, line, col int) (items []CompletionItem, ready bool) {
 	if q, cancel := s.clangd(file, src, line, col); q != nil {
 		defer cancel()
 		if items, err := q.complete(); err == nil {
 			return items, true
+		}
+	}
+	if q, cancel := s.jedi(file, src, line, col); q != nil {
+		defer cancel()
+		items, err := q.complete()
+		if err == nil {
+			return items, true
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, false // what it would be is better guessed by Jedi, given time
 		}
 	}
 	switch DetectLang(file) {
@@ -213,8 +243,9 @@ type SemReference struct {
 	Func string // the enclosing function
 }
 
-// References finds the uses of the name at the cursor. For Go, and for C with clangd, these are
-// exactly the identifiers that denote the same declaration; otherwise, the occurrences of the name.
+// References finds the uses of the name at the cursor. For Go, for C with clangd and for Python with
+// Jedi, these are the identifiers that denote the same declaration; otherwise, the occurrences of
+// the name.
 func (s Sem) References(file, src string, line, col int) (name string, refs []SemReference) {
 	if snap := s.goSnap(file, src); snap != nil {
 		if target, found, err := snap.References(file, line, col); err == nil && target != nil {
@@ -228,6 +259,12 @@ func (s Sem) References(file, src string, line, col int) (name string, refs []Se
 		}
 	}
 	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		if refs := q.references(); len(refs) > 0 {
+			return NameAt(src, line, col), refs
+		}
+	}
+	if q, cancel := s.jedi(file, src, line, col); q != nil {
 		defer cancel()
 		if refs := q.references(); len(refs) > 0 {
 			return NameAt(src, line, col), refs
@@ -304,6 +341,12 @@ func (s Sem) CallHierarchy(file, src string, line, col int) CallHierarchyResult 
 			return res
 		}
 	}
+	if q, cancel := s.jedi(file, src, line, col); q != nil {
+		defer cancel()
+		if res, ok := q.callHierarchy(); ok {
+			return res
+		}
+	}
 	return BuildCallHierarchy(s.FS, s.Root, s.Index, file, src, line, col)
 }
 
@@ -318,6 +361,10 @@ type SignatureInfo struct {
 // SignatureHelp describes the call around the cursor, or returns nil.
 func (s Sem) SignatureHelp(file, src string, line, col int) *SignatureInfo {
 	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		return q.signature()
+	}
+	if q, cancel := s.jedi(file, src, line, col); q != nil {
 		defer cancel()
 		return q.signature()
 	}
@@ -553,6 +600,9 @@ func (s Sem) Refactor(kind, file, src string, line, col int, sel Selection, arg 
 		}
 		defer cancel()
 		return q.extractVariable(sel, arg)
+	}
+	if DetectLang(file) == LangPython {
+		return refactorPython(kind, file, src, line, col, sel, arg)
 	}
 	snap := s.goSnap(file, src)
 	if snap == nil {

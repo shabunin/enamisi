@@ -482,19 +482,7 @@ func (q *cQuery) signature() *SignatureInfo {
 		}
 		label = result + label + ")"
 	}
-	out := &SignatureInfo{Label: label, Active: sig.Active, Doc: sig.Doc}
-	from := strings.Index(label, "(")
-	for _, prm := range sig.Params {
-		i := strings.Index(label[max(from, 0):], prm)
-		if i < 0 {
-			out.Spans = append(out.Spans, [2]int{})
-			continue
-		}
-		i += max(from, 0)
-		from = i + len(prm)
-		out.Spans = append(out.Spans, [2]int{i, from})
-	}
-	return out
+	return &SignatureInfo{Label: label, Spans: paramSpans(label, sig.Params), Active: sig.Active, Doc: sig.Doc}
 }
 
 func (q *cQuery) tokens() (map[int][]SemToken, bool) {

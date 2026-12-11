@@ -453,28 +453,45 @@ func (a *App) OpenCallHierarchy(targetSymbol string) {
 	if buf == nil {
 		return
 	}
-	sem := a.sem()
-	res := sem.CallHierarchy(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
-	if targetSymbol != "" && targetSymbol != res.TargetName {
-		if a.Index != nil {
+	show := func(res analysis.CallHierarchyResult) {
+		if res.TargetName == "" {
+			a.StatusMsg = "Move cursor onto a function or call to inspect Call Hierarchy"
+			return
+		}
+		a.CallHierarchy = res
+		a.CallHierarchyOutgoing = len(res.Callers) == 0 && len(res.Callees) > 0
+		a.CallHierarchyIdx = 0
+		a.Overlay = OverlayCallHierarchy
+		a.StatusMsg = fmt.Sprintf("Call Hierarchy: %s() — %d callers · %d callees (Tab switch · → drill · Enter jump)", res.TargetName, len(res.Callers), len(res.Callees))
+	}
+	a.findCalls(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col, func(res analysis.CallHierarchyResult) {
+		if targetSymbol != "" && targetSymbol != res.TargetName && a.Index != nil {
 			for _, s := range a.Index.Symbols {
 				if s.Name == targetSymbol {
-					content := a.readCurrentContent(s.FilePath)
-					res = sem.CallHierarchy(s.FilePath, content, maxInt(0, s.Line-1), maxInt(0, s.Col-1))
-					break
+					a.findCalls(s.FilePath, a.readCurrentContent(s.FilePath), maxInt(0, s.Line-1), maxInt(0, s.Col-1), show)
+					return
 				}
 			}
 		}
-	}
-	if res.TargetName == "" {
-		a.StatusMsg = "Move cursor onto a function or call to inspect Call Hierarchy"
-		return
-	}
-	a.CallHierarchy = res
-	a.CallHierarchyOutgoing = len(res.Callers) == 0 && len(res.Callees) > 0
-	a.CallHierarchyIdx = 0
-	a.Overlay = OverlayCallHierarchy
-	a.StatusMsg = fmt.Sprintf("Call Hierarchy: %s() — %d callers · %d callees (Tab switch · → drill · Enter jump)", res.TargetName, len(res.Callers), len(res.Callees))
+		show(res)
+	})
+}
+
+// findCalls finds what calls a function and what it calls, and passes it on.
+func (a *App) findCalls(file, src string, line, col int, done func(analysis.CallHierarchyResult)) {
+	sem := a.sem()
+	sem.Wait = searchWithin
+	var res analysis.CallHierarchyResult
+	a.soon("calls", "call search", func() error {
+		res = sem.CallHierarchy(file, src, line, col)
+		return nil
+	}, func(err error) {
+		if err != nil {
+			a.StatusMsg = "Call Hierarchy: " + err.Error()
+			return
+		}
+		done(res)
+	})
 }
 
 func (a *App) activeCallHierarchyList() []analysis.CallHierarchyEdge {
@@ -508,12 +525,13 @@ func (a *App) handleCallHierarchyKey(raw string) {
 			if !a.CallHierarchyOutgoing && it.FuncLine > 0 {
 				line, col = it.FuncLine, 1 // the function that has the call, not the one that is called
 			}
-			next := a.sem().CallHierarchy(it.FilePath, content, maxInt(0, line-1), maxInt(0, col-1))
-			if next.TargetName != "" {
-				a.CallHierarchy = next
-				a.CallHierarchyIdx = 0
-				a.StatusMsg = fmt.Sprintf("Drilled Call Hierarchy -> %s() (%d callers, %d callees)", next.TargetName, len(next.Callers), len(next.Callees))
-			}
+			a.findCalls(it.FilePath, content, maxInt(0, line-1), maxInt(0, col-1), func(next analysis.CallHierarchyResult) {
+				if next.TargetName != "" {
+					a.CallHierarchy = next
+					a.CallHierarchyIdx = 0
+					a.StatusMsg = fmt.Sprintf("Drilled Call Hierarchy -> %s() (%d callers, %d callees)", next.TargetName, len(next.Callers), len(next.Callees))
+				}
+			})
 		}
 	case "\r", "\n":
 		if a.CallHierarchyIdx >= 0 && a.CallHierarchyIdx < len(list) {

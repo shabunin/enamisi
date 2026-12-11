@@ -122,7 +122,7 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 	switch act.Kind {
 	case analysis.ActionKindChange:
 		var res analysis.RefactorResult
-		sel := selectionOf(buf)
+		sel := a.selectionOf(buf)
 		a.soon("refactor", act.Title, func() (err error) {
 			res, err = act.Do()
 			return err

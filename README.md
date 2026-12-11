@@ -2,8 +2,8 @@
 
 A modal terminal IDE for **Go**, **C**, **Python**, and **assembly** (x86-64/ARM64), written in pure
 Go. It builds to one static binary. Go code is understood by a type checker that runs inside the
-editor, C by `clangd` if it is installed. The only modules it depends on are `golang.org/x/tools`
-and `golang.org/x/mod`.
+editor, C by `clangd` and Python by Jedi if they are installed. The only modules it depends on are
+`golang.org/x/tools` and `golang.org/x/mod`.
 
 ## Install
 
@@ -25,7 +25,7 @@ Linux is the main platform. The code also compiles for macOS and Windows, but is
 [docs/platforms.md](docs/platforms.md) lists what to check.
 
 CharmIDE runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
-`gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3`, `git`; `dlv`, `gdb`, or `lldb`
+`gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3` and its Jedi, `git`; `dlv`, `gdb`, or `lldb`
 for debugging; `goimports`, `clang-format`, `ruff` or `black` for formatting.
 
 ## Keys
@@ -92,6 +92,17 @@ shown as in Go, and `K` on a macro shows what it expands to. `Enter` offers the 
 (a missing `;` or header, an unused `#include`) and its refactorings: `:extract-variable name`,
 expanding a macro, the missing cases of a `switch`. Without `clangd` all of this falls back to an
 index of names.
+
+**Python** is read by Jedi (Fedora: `dnf install python3-jedi`, Debian: `apt install python3-jedi`),
+from the project's `.venv` or `venv` too, and from `src`. It infers what a value is: definitions,
+references and the call hierarchy follow the very method that is called, completion after a dot
+offers what the value has, `K` shows its type and documentation, and calls show their parameters
+while they are typed. Without Jedi this falls back to an index of names.
+
+`:extract-function name`, `:extract-variable name` and `:inline` work in Python without Jedi. They
+find out what the code reads and changes, what it returns and where errors are handled, and refuse
+what would change what the program does: a `break` of a loop outside, a variable that may have no
+value yet, an expression evaluated only sometimes, a function inside that needs the old variable.
 
 **C projects**: with a `CMakeLists.txt` or a `Makefile`, `:make [target]` builds, `:run` and `:debug`
 build and start the program that the file belongs to, and `:target` chooses another one. `:cmake

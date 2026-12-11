@@ -231,6 +231,17 @@ func RunDoctor() *DoctorReport {
 		add(DoctorCheck{Category: "Python Toolchain", Name: "python3", Status: StatusMissing, Required: true, Detail: "Python 3 interpreter for AST, docs, debug, test & profiling"})
 	}
 
+	jedi := ""
+	for _, bin := range []string{pyBin, "/usr/bin/python3"} {
+		if jedi = probeJedi(bin); bin != "" && jedi != "" {
+			add(DoctorCheck{Category: "Python Toolchain", Name: "jedi", Status: StatusOK, Required: false, Path: bin, Version: "jedi " + jedi})
+			break
+		}
+	}
+	if jedi == "" {
+		add(DoctorCheck{Category: "Python Toolchain", Name: "jedi", Status: StatusOptional, Required: false, Detail: "Needed for exact completion, navigation and references in Python (dnf install python3-jedi · apt install python3-jedi)"})
+	}
+
 	if ruffBin := ResolveTool("ruff"); ruffBin != "" {
 		add(DoctorCheck{Category: "Python Toolchain", Name: "ruff", Status: StatusOK, Required: false, Path: ruffBin, Version: ToolVersion(ruffBin, "--version")})
 	} else if blackBin := ResolveTool("black"); blackBin != "" {
@@ -381,8 +392,25 @@ func probeNMMode(nmBin string) string {
 func probePythonStdlib(pyBin string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := exec.CommandContext(ctx, pyBin, "-c", "import ast, inspect, bdb, cProfile, tracemalloc, unittest").Run()
+	err := exec.CommandContext(ctx, pyBin, "-c", pyOwnModules+"import ast, inspect, bdb, cProfile, tracemalloc, unittest").Run()
 	return err == nil
+}
+
+// pyOwnModules has Python import nothing from the current directory, which may be a project.
+const pyOwnModules = "import sys; sys.path[:] = [p for p in sys.path if p.startswith('/') or p[1:2] == ':']; "
+
+// probeJedi returns the version of Jedi that a Python has, or "".
+func probeJedi(pyBin string) string {
+	if pyBin == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, pyBin, "-c", pyOwnModules+"import jedi; print(jedi.__version__)").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func osInstallCommands(osPretty string) []string {

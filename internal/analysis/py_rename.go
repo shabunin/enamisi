@@ -23,10 +23,6 @@ var pythonRename string
 // returned.
 func RenamePython(fsys fs.FileSystem, projectRoot string, files []string, overrides map[string]string, filePath string, line, col int, oldName, newName string) (RenameResult, error) {
 	var none RenameResult
-	bin := platform.ResolveTool("python3")
-	if bin == "" {
-		return none, errors.New("python3 is not installed")
-	}
 	sources := make(map[string]string)
 	for _, fp := range append([]string{filePath}, files...) {
 		if DetectLang(fp) != LangPython {
@@ -41,33 +37,42 @@ func RenamePython(fsys fs.FileSystem, projectRoot string, files []string, overri
 		}
 		sources[fp] = strings.ReplaceAll(src, "\r\n", "\n")
 	}
-	req, err := json.Marshal(map[string]any{
-		"files": sources, "root": projectRoot, "file": filePath, "line": line + 1, "col": col, "old": oldName, "new": newName,
-	})
-	if err != nil {
-		return none, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-I", "-c", pythonRename)
-	cmd.Stdin = bytes.NewReader(req)
-	var out, msgs bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &msgs
-	if err := cmd.Run(); err != nil {
-		text := strings.Split(strings.TrimSpace(msgs.String()), "\n")
-		return none, fmt.Errorf("python3: %s", text[len(text)-1])
-	}
 	var res struct {
 		Files map[string]string
 		Count int
 		Left  []string
 		Error string
 	}
-	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+	if err := runPython(pythonRename, map[string]any{
+		"files": sources, "root": projectRoot, "file": filePath, "line": line + 1, "col": col, "old": oldName, "new": newName,
+	}, &res); err != nil {
 		return none, err
 	}
 	if res.Error != "" {
 		return none, errors.New(res.Error)
 	}
 	return RenameResult{Files: res.Files, Count: res.Count, Left: res.Left}, nil
+}
+
+// runPython runs one of our scripts, which reads JSON and writes JSON.
+func runPython(script string, req, res any) error {
+	bin := platform.ResolveTool("python3")
+	if bin == "" {
+		return errors.New("python3 is not installed")
+	}
+	in, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "-I", "-c", script)
+	cmd.Stdin = bytes.NewReader(in)
+	var out, msgs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &msgs
+	if err := cmd.Run(); err != nil {
+		text := strings.Split(strings.TrimSpace(msgs.String()), "\n")
+		return fmt.Errorf("python3: %s", text[len(text)-1])
+	}
+	return json.Unmarshal(out.Bytes(), res)
 }

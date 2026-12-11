@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -331,13 +330,6 @@ func addPythonSelectionActions(ctx *SelectionContext, filePath, src string, line
 		ctx.Summary = fmt.Sprintf("Python function (Ln %d–%d)", startLine+1, endLine+1)
 	}
 
-	if edit := buildExtractPythonFuncEdit(lines, startLine, endLine); edit != nil {
-		ctx.Actions = append(ctx.Actions, CodeAction{
-			ID: "extract-py-func", Title: "Extract selection to `def helper(...)`",
-			Category: "Refactor", Detail: "Move selected statements into reusable function",
-			Kind: ActionKindReplaceRange, Edit: edit,
-		})
-	}
 	if edit := buildWrapPythonLinesEdit(lines, startLine, endLine, "if cond:"); edit != nil {
 		ctx.Actions = append(ctx.Actions, CodeAction{
 			ID: "wrap-if-py", Title: "Wrap selection in `if cond:`",
@@ -445,64 +437,6 @@ func buildWrapPythonTryEdit(lines []string, startLine, endLine int) *TextEdit {
 	out = append(out, lines[:startLine]...)
 	out = append(out, wrapped...)
 	out = append(out, lines[endLine+1:]...)
-	return &TextEdit{NewText: strings.Join(out, "\n"), FullFile: true}
-}
-
-func buildExtractPythonFuncEdit(lines []string, startLine, endLine int) *TextEdit {
-	if startLine < 0 || endLine >= len(lines) || endLine < startLine {
-		return nil
-	}
-	indent := leadingWS(lines[startLine])
-	var body []string
-	for i := startLine; i <= endLine; i++ {
-		ln := strings.TrimPrefix(lines[i], indent)
-		if strings.TrimSpace(ln) == "" {
-			body = append(body, "")
-		} else {
-			body = append(body, "    "+ln)
-		}
-	}
-	// Collect candidate free variables assigned before startLine and used in selection
-	reAssign := regexp.MustCompile(`\b([a-z_][a-zA-Z0-9_]*)\s*=`)
-	reIdent := regexp.MustCompile(`\b([a-z_][a-zA-Z0-9_]*)\b`)
-	pyKW := map[string]bool{
-		"if": true, "else": true, "elif": true, "for": true, "in": true, "while": true,
-		"def": true, "class": true, "return": true, "import": true, "from": true, "as": true,
-		"with": true, "try": true, "except": true, "finally": true, "pass": true, "break": true,
-		"continue": true, "and": true, "or": true, "not": true, "is": true, "none": true,
-		"print": true, "len": true, "range": true, "str": true, "int": true, "float": true, "list": true, "dict": true,
-	}
-	outerVars := make(map[string]bool)
-	for i := 0; i < startLine; i++ {
-		for _, m := range reAssign.FindAllStringSubmatch(lines[i], -1) {
-			outerVars[m[1]] = true
-		}
-	}
-	selText := strings.Join(lines[startLine:endLine+1], "\n")
-	localAssigned := make(map[string]bool)
-	for _, m := range reAssign.FindAllStringSubmatch(selText, -1) {
-		localAssigned[m[1]] = true
-	}
-	paramSet := make(map[string]bool)
-	for _, m := range reIdent.FindAllStringSubmatch(selText, -1) {
-		v := m[1]
-		if !pyKW[v] && outerVars[v] && !localAssigned[v] {
-			paramSet[v] = true
-		}
-	}
-	var params []string
-	for p := range paramSet {
-		params = append(params, p)
-	}
-	sort.Strings(params)
-	paramStr := strings.Join(params, ", ")
-
-	out := make([]string, 0, len(lines)+len(body)+4)
-	out = append(out, lines[:startLine]...)
-	out = append(out, fmt.Sprintf("%shelper(%s)", indent, paramStr))
-	out = append(out, lines[endLine+1:]...)
-	out = append(out, "", fmt.Sprintf("def helper(%s):", paramStr))
-	out = append(out, body...)
 	return &TextEdit{NewText: strings.Join(out, "\n"), FullFile: true}
 }
 

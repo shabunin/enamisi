@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -155,8 +156,8 @@ func identPrefix(buf *editor.Buffer) string {
 	return before[start:]
 }
 
-// completeWithin is how long clangd may take to complete a name before the index has to do.
-const completeWithin = 250 * time.Millisecond
+// completeWithin is how long clangd or Jedi may take to complete a name before the index has to do.
+var completeWithin = 250 * time.Millisecond
 
 func (a *App) completionsAtCursor() []analysis.CompletionItem {
 	buf := a.ActiveBuffer()
@@ -167,14 +168,50 @@ func (a *App) completionsAtCursor() []analysis.CompletionItem {
 	sem.Wait = completeWithin
 	items, ready := sem.Complete(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	if !ready {
-		// The packages are still loading: these came from the name index. Load, for next time.
-		a.scheduleGoTypeWarm([]string{buf.FilePath})
+		a.completeLater(buf)
 	}
 	// A list holding only what is already typed offers nothing.
 	if len(items) == 1 && items[0].InsertText == identPrefix(buf) && items[0].AddImport == "" {
 		return nil
 	}
 	return items
+}
+
+// completeLater is for when completion did not know in time. For Go the packages are still
+// loading, which are loaded for the next time; Jedi is given time, and what it finds is shown if
+// the cursor has not moved meanwhile.
+func (a *App) completeLater(buf *editor.Buffer) {
+	if analysis.DetectLang(buf.FilePath) != analysis.LangPython {
+		a.scheduleGoTypeWarm([]string{buf.FilePath})
+		return
+	}
+	sem, src, at := a.sem(), buf.Content(), buf.Cursor
+	sem.Wait = 5 * time.Second
+	if a.completeCancel != nil {
+		a.completeCancel() // what was asked before is of no interest any more
+	}
+	sem.Ctx, a.completeCancel = context.WithCancel(context.Background())
+	a.background("completion", func() {
+		items, ready := sem.Complete(buf.FilePath, src, at.Line, at.Col)
+		a.PostAsync(func() {
+			if !ready || a.ActiveBuffer() != buf || a.Vim == nil || a.Vim.Mode != editor.VimInsert ||
+				a.Overlay != OverlayNone && a.Overlay != OverlayComplete {
+				return
+			}
+			if buf.Cursor != at || buf.Content() != src {
+				// More was typed meanwhile: what is there now is to be completed.
+				if buf.Cursor.Line == at.Line && buf.Cursor.Col > at.Col && identPrefix(buf) != "" && a.Overlay == OverlayNone {
+					a.openCompletions()
+					a.Render()
+				}
+				return
+			}
+			if len(items) > 0 {
+				a.Completions, a.Overlay, a.OverlayIdx = items, OverlayComplete, 0
+				a.Render()
+			}
+		})
+	})
 }
 
 // openCompletions shows the completion popup if there is anything to complete.
@@ -197,8 +234,8 @@ func (a *App) TriggerAutocomplete() {
 }
 
 // completeAfterDot opens the list of members as soon as a dot is typed after a Go expression, or
-// a dot or an arrow after one in C. It stays shut while the packages are loading, or without
-// clangd: then there would be only guesses to show.
+// a dot or an arrow after one in C, or a dot in Python. It stays shut while the packages are loading,
+// or without clangd and Jedi: then there would be only guesses to show.
 func (a *App) completeAfterDot(buf *editor.Buffer) {
 	if !a.Settings.AutoComplete || a.Overlay != OverlayNone {
 		return
@@ -211,6 +248,10 @@ func (a *App) completeAfterDot(buf *editor.Buffer) {
 			before, dot = strings.CutSuffix(before, "->")
 		}
 		if !analysis.ClangdReady(a.ProjectRoot) {
+			return
+		}
+	case analysis.LangPython:
+		if !analysis.JediReady() {
 			return
 		}
 	default:
@@ -227,7 +268,7 @@ func (a *App) completeAfterDot(buf *editor.Buffer) {
 	sem.Wait = completeWithin
 	items, ready := sem.Complete(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	if !ready {
-		a.scheduleGoTypeWarm([]string{buf.FilePath})
+		a.completeLater(buf)
 		return
 	}
 	if len(items) == 0 {

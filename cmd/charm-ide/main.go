@@ -109,12 +109,14 @@ func main() {
 	}
 	app.AutoStartShell = true
 	app.UseClangd()
+	app.UseJedi()
 	app.StartStatusTicker()
 	defer func() {
 		app.StopStatusTicker()
 		app.CancelBgJobs()
 		app.CloseTerminals()
 		analysis.StopClangd()
+		analysis.StopJedi()
 		if app.Debug != nil {
 			app.Debug.Close()
 		}

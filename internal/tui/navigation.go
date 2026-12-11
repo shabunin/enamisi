@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (a *App) ShowHoverDocs() {
@@ -385,19 +386,33 @@ func (a *App) executePaletteItem(it PaletteItem) {
 	}
 }
 
-// OpenFindReferences lists the uses of the symbol at the cursor. For Go these are the uses of
-// that very declaration, as the type checker sees them, not of everything with the same name.
+// searchWithin is how long finding all uses of something may take.
+const searchWithin = 30 * time.Second
+
+// OpenFindReferences lists the uses of the symbol at the cursor: of that very declaration, if what
+// understands the language is there, and not of everything with the same name.
 func (a *App) OpenFindReferences() {
 	buf := a.ActiveBuffer()
 	if buf == nil {
 		return
 	}
-	name, refs := a.sem().References(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
-	if name == "" {
-		a.StatusMsg = "Place cursor on a symbol to find references"
-		return
-	}
-	a.showReferences(name, refs)
+	sem, src, at := a.sem(), buf.Content(), buf.Cursor
+	sem.Wait = searchWithin
+	var name string
+	var refs []analysis.SemReference
+	a.soon("references", "reference search", func() error {
+		name, refs = sem.References(buf.FilePath, src, at.Line, at.Col)
+		return nil
+	}, func(err error) {
+		switch {
+		case err != nil:
+			a.StatusMsg = "References: " + err.Error()
+		case name == "":
+			a.StatusMsg = "Place cursor on a symbol to find references"
+		default:
+			a.showReferences(name, refs)
+		}
+	})
 }
 
 func (a *App) showReferences(name string, refs []analysis.SemReference) {

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path"
@@ -107,6 +108,9 @@ type App struct {
 	watching            bool   // the event loop runs, so there is someone to report changes to
 	sigKey              string // what the signature tip was computed for
 	sigInfo             *analysis.SignatureInfo
+	jediStarting        bool
+	jediSeq             int
+	completeCancel      context.CancelFunc
 	nativeDiagSeq       uint64
 	RunTargets          map[string][]analysis.RunTarget
 	JumpBackStack       []struct {
@@ -766,6 +770,9 @@ func (a *App) reanalyzeActive() {
 		}
 		if lang == analysis.LangC {
 			a.refreshC(fp)
+		}
+		if lang == analysis.LangPython {
+			a.warmPython(fp, src)
 		}
 		a.refreshGitSigns(fp)
 		return
