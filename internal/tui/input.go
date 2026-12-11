@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"charm-ide/internal/analysis"
@@ -151,15 +152,13 @@ func (a *App) completionsAtCursor() []analysis.CompletionItem {
 	if buf == nil {
 		return nil
 	}
-	var items []analysis.CompletionItem
-	switch analysis.DetectLang(buf.FilePath) {
-	case analysis.LangASM, analysis.LangC, analysis.LangPython:
-		items = analysis.CompleteNative(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col, a.Index)
-	default:
-		items = analysis.CompleteWithFS(a.FS, buf.Content(), buf.Cursor.Line, buf.Cursor.Col, a.Index)
+	items, ready := a.sem().Complete(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	if !ready {
+		// The packages are still loading: these came from the name index. Load, for next time.
+		a.scheduleGoTypeWarm([]string{buf.FilePath})
 	}
 	// A list holding only what is already typed offers nothing.
-	if len(items) == 1 && items[0].InsertText == identPrefix(buf) {
+	if len(items) == 1 && items[0].InsertText == identPrefix(buf) && items[0].AddImport == "" {
 		return nil
 	}
 	return items
@@ -182,6 +181,30 @@ func (a *App) TriggerAutocomplete() {
 	if !a.openCompletions() {
 		a.StatusMsg = "No completions at cursor"
 	}
+}
+
+// completeAfterDot opens the list of members as soon as a dot is typed after a Go expression.
+// It stays shut while the packages are loading: then there would be only guesses to show.
+func (a *App) completeAfterDot(buf *editor.Buffer) {
+	if !a.Settings.AutoComplete || a.Overlay != OverlayNone || analysis.DetectLang(buf.FilePath) != analysis.LangGo {
+		return
+	}
+	before := strings.TrimSuffix(buf.Lines[buf.Cursor.Line][:buf.Cursor.Col], ".")
+	r, _ := utf8.DecodeLastRuneInString(before)
+	if !(editor.IsWordRune(r) && !unicode.IsDigit(r)) && r != ')' && r != ']' {
+		return
+	}
+	items, ready := a.sem().Complete(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	if !ready {
+		a.scheduleGoTypeWarm([]string{buf.FilePath})
+		return
+	}
+	if len(items) == 0 {
+		return
+	}
+	a.Completions = items
+	a.Overlay = OverlayComplete
+	a.OverlayIdx = 0
 }
 
 // completeOnTab opens completions when Tab is pressed right after an identifier or a dot.
@@ -241,14 +264,21 @@ func (a *App) acceptCompletion(item analysis.CompletionItem) {
 	}
 	prefix := identPrefix(buf)
 	cur := buf.Lines[buf.Cursor.Line]
+	if item.ReplaceLen > 0 && item.ReplaceLen <= buf.Cursor.Col {
+		prefix = cur[buf.Cursor.Col-item.ReplaceLen : buf.Cursor.Col] // an import path, say
+	}
 	start := buf.Cursor.Col - len(prefix)
 	insert := item.InsertText
-	// Do not double the parentheses of an existing call.
-	if strings.HasPrefix(cur[buf.Cursor.Col:], "(") {
+	rest := cur[buf.Cursor.Col:]
+	// Do not double the parentheses of an existing call, or the quote that closes a string.
+	if strings.HasPrefix(rest, "(") {
 		insert = strings.TrimSuffix(insert, "()")
 	}
+	if strings.HasPrefix(rest, `"`) {
+		insert = strings.TrimSuffix(insert, `"`)
+	}
 	buf.PushUndo()
-	buf.Lines[buf.Cursor.Line] = cur[:start] + insert + cur[buf.Cursor.Col:]
+	buf.Lines[buf.Cursor.Line] = cur[:start] + insert + rest
 	buf.Cursor.Col = start + len(insert)
 	if strings.HasSuffix(insert, "()") {
 		buf.Cursor.Col-- // between the parentheses
@@ -259,6 +289,9 @@ func (a *App) acceptCompletion(item analysis.CompletionItem) {
 			a.Vim.RecordInsertKey("\x7f")
 		}
 		a.Vim.RecordInsertKey(insert)
+	}
+	if item.AddImport != "" && a.addImport(buf, item.AddImport) {
+		a.StatusMsg = fmt.Sprintf("Imported %q", item.AddImport)
 	}
 	a.reanalyzeActive()
 	a.ensureBufVisible(buf)

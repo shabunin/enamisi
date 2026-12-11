@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/build"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"io"
@@ -15,6 +14,7 @@ import (
 	"sync"
 
 	"charm-ide/internal/fs"
+	"charm-ide/internal/gosem"
 )
 
 // goFileMatchesBuild reports whether fp takes part in a build for the host platform, honoring
@@ -64,93 +64,41 @@ type goSource struct {
 	test bool
 }
 
-// AnalyzeGoFiles type-checks every package that contains one of files, parsing and checking each
-// package only once. Results are keyed by file; uncached imports are returned for warming.
+// AnalyzeGoFiles type-checks every package that contains one of files and returns the errors by
+// file. A package that did not change since it was last asked about costs nothing. Files whose
+// packages depend on something that is not loaded yet are returned in notLoaded, for WarmGo.
 func AnalyzeGoFiles(fsys fs.FileSystem, projectRoot string, files []string, overrides map[string]string) (map[string][]Diagnostic, []string) {
 	out := make(map[string][]Diagnostic)
-	byDir := make(map[string][]string)
+	byDir := make(map[string]string)
+	want := make(map[string]bool, len(files))
+	var dirs []string
 	for _, fp := range files {
-		byDir[path.Dir(fp)] = append(byDir[path.Dir(fp)], fp)
-	}
-	dirs := make([]string, 0, len(byDir))
-	for d := range byDir {
-		dirs = append(dirs, d)
+		want[fp] = true
+		d := path.Dir(fp)
+		if _, ok := byDir[d]; !ok {
+			byDir[d] = fp
+			dirs = append(dirs, d)
+		}
 	}
 	sort.Strings(dirs)
-
-	var missing []string
-	importers := make(map[string]*packageTypeImporter) // one per module, so local packages are shared
+	var notLoaded []string
 	for _, dir := range dirs {
-		fset := token.NewFileSet()
-		byPkg := make(map[string][]goSource)
-		parseBroken := false
-		for _, fp := range byDir[dir] {
-			src, ok := overrides[fp]
-			if !ok || src == "" {
-				var err error
-				if src, err = fsys.ReadFile(fp); err != nil {
-					continue
-				}
-			}
-			if !goFileMatchesBuild(fp, src) {
-				continue
-			}
-			f, err := parser.ParseFile(fset, fp, src, parser.SkipObjectResolution)
-			if err != nil || f == nil || f.Name == nil {
-				parseBroken = true
-				continue
-			}
-			byPkg[f.Name.Name] = append(byPkg[f.Name.Name], goSource{fp, f, strings.HasSuffix(fp, "_test.go")})
+		snap := goSnapshot(fsys, projectRoot, byDir[dir], overrides[byDir[dir]], overrides)
+		if snap == nil {
+			continue
 		}
-		_, modRoot := findGoModModule(fsys, dir)
-		imp := importers[modRoot]
-		if imp == nil {
-			imp = newPackageImporter(fsys, projectRoot, dir, false)
-			importers[modRoot] = imp
+		found, err := snap.PackageDiagnostics(dir, false)
+		if err == gosem.ErrNotReady {
+			notLoaded = append(notLoaded, byDir[dir])
+			continue
 		}
-		for name, srcs := range byPkg {
-			var prod, all []*ast.File
-			wantProd, wantTest := make(map[string]bool), make(map[string]bool)
-			for _, s := range srcs {
-				all = append(all, s.file)
-				if s.test {
-					wantTest[s.path] = true
-				} else {
-					prod = append(prod, s.file)
-					wantProd[s.path] = true
-				}
-			}
-			check := func(asts []*ast.File, want map[string]bool) {
-				imp.hadBrokenImp = false
-				var errs []types.Error
-				conf := types.Config{Importer: imp, FakeImportC: true, Error: func(err error) {
-					if te, ok := err.(types.Error); ok {
-						errs = append(errs, te)
-					}
-				}}
-				_, _ = conf.Check(name, fset, asts, nil)
-				for _, te := range errs {
-					pos := fset.Position(te.Pos)
-					if !want[pos.Filename] {
-						continue
-					}
-					if d, ok := goDiagnostic(te, pos, imp.hadBrokenImp || parseBroken); ok {
-						out[pos.Filename] = append(out[pos.Filename], d)
-					}
-				}
-			}
-			if len(prod) > 0 {
-				check(prod, wantProd)
-			}
-			if len(wantTest) > 0 {
-				check(all, wantTest)
+		for fp, list := range found {
+			if want[fp] {
+				out[fp] = append(out[fp], goTypeDiagnostics(list)...)
 			}
 		}
 	}
-	for _, imp := range importers {
-		missing = append(missing, imp.missing...)
-	}
-	return out, missing
+	return out, notLoaded
 }
 
 // stripFuncBodies drops function bodies so that type-checking a sibling costs only its declarations.

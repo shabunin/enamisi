@@ -178,6 +178,12 @@ func (o *OSFS) ReadDir(p string) ([]Entry, error) {
 
 // isGenerated reports whether a directory is full of what CMake, Meson, a Python virtual environment
 // or something else that says so has put there.
+// SkippedDir reports whether dir is one that WalkFiles does not enter: dependencies, caches
+// and build output.
+func SkippedDir(dir string) bool {
+	return skippedWalkDirs[filepath.Base(dir)] || isGenerated(dir)
+}
+
 func isGenerated(dir string) bool {
 	for _, mark := range []string{"CMakeCache.txt", "meson-info", "pyvenv.cfg", "CACHEDIR.TAG"} {
 		if _, err := os.Lstat(filepath.Join(dir, mark)); err == nil {

@@ -2,6 +2,8 @@ package tui
 
 import (
 	"path"
+	"sort"
+	"strings"
 	"time"
 
 	"charm-ide/internal/analysis"
@@ -13,17 +15,18 @@ const (
 	syncAnalysisFiles = 30
 	// slowGoCheck is how long a per-keystroke type check may take before its package moves to the background.
 	slowGoCheck = 25 * time.Millisecond
+	// slowScan is how long a workspace scan may take and still run inline.
+	slowScan = 40 * time.Millisecond
 	// goCheckDebounce delays background type checks until typing pauses.
 	goCheckDebounce = 150 * time.Millisecond
 )
 
+// openBufferOverrides returns the unsaved content of the open buffers, except exclude. A buffer
+// that matches its file needs no override: the file is read, and what was derived from it reused.
 func (a *App) openBufferOverrides(exclude string) map[string]string {
-	if exclude != "" && len(a.Buffers) == 1 && a.Buffers[exclude] != nil {
-		return nil
-	}
-	out := make(map[string]string, len(a.Buffers))
+	out := make(map[string]string)
 	for fp, b := range a.Buffers {
-		if fp == exclude || b == nil || b.LoadErr != "" {
+		if fp == exclude || b == nil || !b.Dirty || b.LoadErr != "" {
 			continue
 		}
 		out[fp] = b.Content()
@@ -56,6 +59,8 @@ func (a *App) RefreshWorkspace() {
 	files, _ := a.FS.WalkFiles(a.ProjectRoot)
 	a.Files = files
 	a.refreshSeq++
+	analysis.InvalidateGo(a.ProjectRoot) // files may have been saved, added or removed
+	a.watchProject()
 
 	sources := 0
 	for _, fp := range files {
@@ -68,7 +73,11 @@ func (a *App) RefreshWorkspace() {
 		overrides: a.openBufferOverrides(""), live: a.Settings.LiveDiagnostics,
 	}
 	if sources <= syncAnalysisFiles {
-		a.applyWorkspaceScan(job.run(false))
+		res := job.scan()
+		job.check(&res, false)
+		a.applyWorkspaceScan(res)
+		a.scannedRoot = a.ProjectRoot
+		a.saveIndexCache()
 		return
 	}
 	if a.Index == nil {
@@ -77,9 +86,27 @@ func (a *App) RefreshWorkspace() {
 		a.RunTargets = make(map[string][]analysis.RunTarget)
 	}
 	seq := a.refreshSeq
+	root := a.ProjectRoot
+	// A project that was scanned before costs little to scan again, since only what changed is
+	// read: its index is brought up to date at once, and only the type check is left for later.
+	var res workspaceResult
+	scanned := a.scannedRoot == root && a.lastScanTook < slowScan
+	if scanned {
+		start := time.Now()
+		res = job.scan()
+		a.lastScanTook = time.Since(start)
+		a.Index, a.RunTargets = res.index, res.targets
+	}
 	a.background("workspace analysis", func() {
-		res := job.run(true)
+		if !scanned {
+			res = job.scan()
+		}
+		job.check(&res, true)
+		_ = analysis.WorkspaceFor(root).Save(job.app.FS)
 		a.PostAsync(func() {
+			if !scanned && a.ProjectRoot == root {
+				a.scannedRoot, a.lastScanTook = root, 0
+			}
 			if seq != a.refreshSeq {
 				return // a newer refresh supersedes this one
 			}
@@ -87,6 +114,12 @@ func (a *App) RefreshWorkspace() {
 			a.Render()
 		})
 	})
+}
+
+// saveIndexCache stores the project index on disk, off the UI thread.
+func (a *App) saveIndexCache() {
+	fsys, root := a.FS, a.ProjectRoot
+	a.background("index cache", func() { _ = analysis.WorkspaceFor(root).Save(fsys) })
 }
 
 // workspaceScan is an immutable snapshot of what a full analysis needs, so it can run off the UI thread.
@@ -102,22 +135,30 @@ type workspaceResult struct {
 	index   *analysis.ProjectIndex
 	targets map[string][]analysis.RunTarget
 	diags   map[string][]analysis.Diagnostic
-	missing []string
+	missing []string // Go files whose packages are not loaded yet
+	parsed  int      // files that had changed and were parsed
 	git     *vcs.GitRepoStatus
 	live    bool
 }
 
-func (w workspaceScan) run(withGit bool) workspaceResult {
+// scan brings the index up to date: symbols, run targets and single-file diagnostics.
+func (w workspaceScan) scan() workspaceResult {
 	fsys := w.app.FS
-	res := workspaceResult{
-		targets: make(map[string][]analysis.RunTarget),
-		diags:   make(map[string][]analysis.Diagnostic),
-		live:    w.live,
-	}
+	res := workspaceResult{live: w.live}
 	if fsys.IsOS() && w.root != "" {
 		analysis.DiscoverProjectCIncludeDirs(w.root)
 	}
-	res.index = analysis.IndexFiles(fsys, w.root, w.files)
+	scan := analysis.WorkspaceFor(w.root).Scan(fsys, w.files, w.overrides, w.live)
+	res.index, res.targets, res.parsed, res.diags = scan.Index, scan.Targets, scan.Parsed, scan.Lint
+	if res.diags == nil {
+		res.diags = make(map[string][]analysis.Diagnostic)
+	}
+	return res
+}
+
+// check adds what needs the whole project: the type errors of the Go packages, and Git status.
+func (w workspaceScan) check(res *workspaceResult, withGit bool) {
+	fsys := w.app.FS
 	if w.live {
 		var goFiles []string
 		for _, fp := range w.files {
@@ -125,26 +166,16 @@ func (w workspaceScan) run(withGit bool) workspaceResult {
 				goFiles = append(goFiles, fp)
 			}
 		}
-		res.diags, res.missing = analysis.AnalyzeGoFiles(fsys, w.root, goFiles, w.overrides)
-	}
-	for _, fp := range w.files {
-		if !analysis.IsSupportedSource(fp) && !analysis.IsHTTPFile(fp) {
-			continue
-		}
-		src, open := w.overrides[fp]
-		if !open {
-			src, _ = fsys.ReadFile(fp)
-		}
-		res.targets[fp] = analysis.FindRunTargets(fp, src)
-		if w.live {
-			res.diags[fp] = analysis.MergeDiagnostics(analysis.AnalyzeFile(fp, src), res.diags[fp])
+		typeDiags, missing := analysis.AnalyzeGoFiles(fsys, w.root, goFiles, w.overrides)
+		res.missing = missing
+		for fp, list := range typeDiags {
+			res.diags[fp] = analysis.MergeDiagnostics(res.diags[fp], list)
 		}
 	}
 	if withGit && fsys.IsOS() && w.root != "" {
 		st := vcs.GitStatus(w.root)
 		res.git = &st
 	}
-	return res
 }
 
 func (a *App) applyWorkspaceScan(res workspaceResult) {
@@ -153,7 +184,7 @@ func (a *App) applyWorkspaceScan(res workspaceResult) {
 	a.Diagnostics = make(map[string][]analysis.Diagnostic, len(res.diags))
 	if res.live {
 		for fp, d := range res.diags {
-			a.Diagnostics[fp] = a.withCompilerDiags(fp, d)
+			a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, d))
 		}
 	}
 	if res.git != nil {
@@ -168,30 +199,40 @@ func (a *App) applyWorkspaceScan(res workspaceResult) {
 	}
 }
 
-func (a *App) scheduleGoTypeWarm(imports []string) {
-	if len(imports) == 0 || a.goWarmInFlight {
+// scheduleGoTypeWarm loads, in the background, the packages that files depend on, and then
+// refreshes what waited for them: diagnostics, highlighting, hints.
+func (a *App) scheduleGoTypeWarm(files []string) {
+	if len(files) == 0 || a.goWarmInFlight {
 		return
 	}
-	seen := make(map[string]bool, len(imports))
-	uniq := make([]string, 0, len(imports))
-	for _, imp := range imports {
-		if imp != "" && !seen[imp] {
-			seen[imp] = true
-			uniq = append(uniq, imp)
+	seen := make(map[string]bool, len(files))
+	uniq := make([]string, 0, len(files))
+	for _, fp := range files {
+		if fp != "" && !seen[fp] {
+			seen[fp] = true
+			uniq = append(uniq, fp)
 		}
 	}
-	if len(uniq) == 0 {
+	sort.Strings(uniq)
+	// Packages that could not be loaded a moment ago will not load now either.
+	key := strings.Join(uniq, "\x00")
+	if len(uniq) == 0 || (key == a.goWarmKey && time.Since(a.goWarmAt) < 3*time.Second) {
 		return
 	}
+	a.goWarmKey = key
 	a.goWarmInFlight = true
+	fsys, root, unsaved := a.FS, a.ProjectRoot, a.unsavedBuffers()
 	a.background("type cache warm-up", func() {
-		analysis.WarmGoImportPaths(uniq)
+		analysis.WarmGo(fsys, root, uniq, unsaved)
 		a.PostAsync(func() {
 			a.goWarmInFlight = false
-			if !a.Settings.LiveDiagnostics {
+			a.goWarmAt = time.Now()
+			if a.ProjectRoot != root {
 				return
 			}
-			a.RefreshWorkspace()
+			if a.Settings.LiveDiagnostics {
+				a.RefreshWorkspace()
+			}
 			if a.ActiveFile != "" {
 				a.reanalyzeActive()
 			}
@@ -221,7 +262,8 @@ func (a *App) scheduleGoDiag(fp string) {
 					if seq != a.goDiagSeq || a.readCurrentContent(fp) != src {
 						return
 					}
-					a.Diagnostics[fp] = a.withCompilerDiags(fp, diags)
+					a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, diags))
+					a.refreshSemDecor(fp, src)
 					a.scheduleGoTypeWarm(missing)
 					a.Render()
 				})
@@ -246,6 +288,7 @@ func (a *App) refreshGoDiagnostics(fp, src string) {
 		}
 		a.slowGoDirs[dir] = true
 	}
-	a.Diagnostics[fp] = diags
+	a.Diagnostics[fp] = a.withInspections(fp, diags)
+	a.refreshSemDecor(fp, src)
 	a.scheduleGoTypeWarm(missing)
 }

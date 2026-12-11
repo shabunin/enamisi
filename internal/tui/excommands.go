@@ -600,6 +600,15 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.GotoDefinition()
 	case "refs":
 		a.OpenFindReferences()
+	case "typedef":
+		a.GotoTypeDefinition()
+	case "implement", "extract-interface", "fillstruct", "inline", "safe-delete", "move":
+		a.runRefactoring(head, arg)
+	case "inspect":
+		if buf := a.ActiveBuffer(); buf != nil {
+			a.scheduleGoVet(buf.FilePath)
+			a.StatusMsg = "Running go vet and modernize analyzers on this package…"
+		}
 	case "doc", "hover":
 		a.ShowHoverDocs()
 	case "complete":

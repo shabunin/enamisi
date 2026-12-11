@@ -94,6 +94,18 @@ type App struct {
 	Diagnostics         map[string][]analysis.Diagnostic
 	CompilerDiagnostics map[string][]analysis.Diagnostic
 	goWarmInFlight      bool
+	goWarmKey           string    // the files of the last warm-up
+	goWarmAt            time.Time // when it ended
+	scannedRoot         string    // the project whose facts are in memory
+	lastScanTook        time.Duration
+	SemDecor            map[string]*semDecor // semantic highlighting and type hints, by file
+	VetDiagnostics      map[string]vetResult // findings of the background analyzers, by file
+	vetSeq              uint64
+	watcher             *platform.Watcher // reports changes made by other programs
+	watchedRoot         string
+	watching            bool   // the event loop runs, so there is someone to report changes to
+	sigKey              string // what the signature tip was computed for
+	sigInfo             *analysis.SignatureInfo
 	nativeDiagSeq       uint64
 	RunTargets          map[string][]analysis.RunTarget
 	JumpBackStack       []struct {

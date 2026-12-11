@@ -21,6 +21,9 @@ type Config struct {
 	ShowCodeLenses       bool   `json:"show_code_lenses"`
 	HighlightOccurrences bool   `json:"highlight_occurrences"`
 	HighlightCurrentLine bool   `json:"highlight_current_line"`
+	SemanticHighlight    bool   `json:"semantic_highlight"`
+	AutoComplete         bool   `json:"auto_complete"`
+	InlayHints           bool   `json:"inlay_hints"`
 
 	// Editor & Editing
 	TabWidth               int  `json:"tab_width"` // 2, 4, 8
@@ -38,6 +41,7 @@ type Config struct {
 
 	// Diagnostics & Toolchains
 	LiveDiagnostics bool   `json:"live_diagnostics"`
+	CodeInspections bool   `json:"code_inspections"`
 	AutoSaveOnRun   bool   `json:"auto_save_on_run"`
 	PreferDebugger  string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
 
@@ -72,6 +76,9 @@ func Default() Config {
 		LineNumbers:            "absolute",
 		ShowCodeLenses:         true,
 		HighlightOccurrences:   true,
+		SemanticHighlight:      true,
+		AutoComplete:           true,
+		InlayHints:             true,
 		HighlightCurrentLine:   true,
 		TabWidth:               4,
 		ExpandTabs:             false,
@@ -84,6 +91,7 @@ func Default() Config {
 		SidebarWidth:           0,
 		BottomHeight:           0,
 		LiveDiagnostics:        true,
+		CodeInspections:        true,
 		AutoSaveOnRun:          true,
 		PreferDebugger:         "auto",
 	}
@@ -285,6 +293,8 @@ func Specs() []SettingSpec {
 		{Key: "show_code_lenses", Label: "Code Lenses", Category: "Appearance", Type: "bool", Description: "Inline Run / Debug / Bench badges"},
 		{Key: "highlight_occurrences", Label: "Highlight Occurrences", Category: "Appearance", Type: "bool", Description: "Highlight matching symbol tokens"},
 		{Key: "highlight_current_line", Label: "Highlight Current Line", Category: "Appearance", Type: "bool", Description: "Highlight active cursor line"},
+		{Key: "semantic_highlight", Label: "Semantic Highlighting", Category: "Appearance", Type: "bool", Description: "Color Go names by what they are: types, functions, fields, parameters"},
+		{Key: "inlay_hints", Label: "Inlay Type Hints", Category: "Appearance", Type: "bool", Description: "Show inferred types of Go variables after the line"},
 
 		// Editor
 		{Key: "tab_width", Label: "Tab Width", Category: "Editor", Type: "enum", Options: []string{"2", "4", "8"}, Description: "Tab and indent width"},
@@ -293,6 +303,7 @@ func Specs() []SettingSpec {
 		{Key: "trim_trailing_whitespace", Label: "Trim Trailing Spaces", Category: "Editor", Type: "bool", Description: "Strip trailing spaces on save"},
 		{Key: "ensure_final_newline", Label: "Final Newline", Category: "Editor", Type: "bool", Description: "Ensure saved files end with newline"},
 		{Key: "scroll_off", Label: "Scroll Margin", Category: "Editor", Type: "int", Min: 0, Max: 10, Step: 1, Description: "Context lines kept around cursor"},
+		{Key: "auto_complete", Label: "Completion After a Dot", Category: "Editor", Type: "bool", Description: "Open the list of fields and methods as soon as a dot is typed in Go code"},
 
 		// Layout
 		{Key: "show_sidebar", Label: "Show Sidebar", Category: "Layout", Type: "bool", Description: "Open Explorer & Outline at startup"},
@@ -302,6 +313,7 @@ func Specs() []SettingSpec {
 
 		// Toolchain
 		{Key: "live_diagnostics", Label: "Live Diagnostics", Category: "Toolchain", Type: "bool", Description: "Run go/parser, python3 ast, gcc & as checks"},
+		{Key: "code_inspections", Label: "Code Inspections", Category: "Toolchain", Type: "bool", Description: "Run the go vet and modernize analyzers on the package after saving"},
 		{Key: "auto_save_on_run", Label: "Auto-Save on Run", Category: "Toolchain", Type: "bool", Description: "Save buffer before Run, Debug, or Test"},
 		{Key: "prefer_debugger", Label: "Debugger", Category: "Toolchain", Type: "enum", Options: ValidDebuggers, Description: "auto, dlv, gdb, or lldb"},
 		{Key: "fuzz_seconds", Label: "Fuzzing Time", Category: "Toolchain", Type: "int", Min: 1, Max: maxFuzzSeconds, Step: 5, Description: "Seconds that :fuzz looks for failing inputs"},
@@ -323,7 +335,7 @@ func CanonicalKey(raw string) (key string, negated bool) {
 			"format_on_save", "fos", "show_code_lenses", "lenses", "highlight_occurrences",
 			"highlight_current_line", "cursorline", "cul", "trim_trailing_whitespace",
 			"ensure_final_newline", "show_sidebar", "show_bottom_panel",
-			"live_diagnostics", "auto_save_on_run":
+			"live_diagnostics", "auto_save_on_run", "semantic_highlight", "inlay_hints", "code_inspections", "auto_complete":
 			negated = true
 			k = base
 		}
@@ -385,6 +397,14 @@ func (c *Config) GetString(key string) (string, bool) {
 		return strconv.FormatBool(c.HighlightOccurrences), true
 	case "highlight_current_line":
 		return strconv.FormatBool(c.HighlightCurrentLine), true
+	case "semantic_highlight":
+		return strconv.FormatBool(c.SemanticHighlight), true
+	case "inlay_hints":
+		return strconv.FormatBool(c.InlayHints), true
+	case "auto_complete":
+		return strconv.FormatBool(c.AutoComplete), true
+	case "code_inspections":
+		return strconv.FormatBool(c.CodeInspections), true
 	case "tab_width":
 		return strconv.Itoa(c.TabWidth), true
 	case "expand_tabs":
@@ -501,6 +521,30 @@ func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
 			return key, "", err
 		}
 		c.HighlightOccurrences = b
+	case "semantic_highlight":
+		b, err := parseBoolVal(c.SemanticHighlight)
+		if err != nil {
+			return key, "", err
+		}
+		c.SemanticHighlight = b
+	case "auto_complete":
+		b, err := parseBoolVal(c.AutoComplete)
+		if err != nil {
+			return key, "", err
+		}
+		c.AutoComplete = b
+	case "inlay_hints":
+		b, err := parseBoolVal(c.InlayHints)
+		if err != nil {
+			return key, "", err
+		}
+		c.InlayHints = b
+	case "code_inspections":
+		b, err := parseBoolVal(c.CodeInspections)
+		if err != nil {
+			return key, "", err
+		}
+		c.CodeInspections = b
 	case "highlight_current_line":
 		b, err := parseBoolVal(c.HighlightCurrentLine)
 		if err != nil {

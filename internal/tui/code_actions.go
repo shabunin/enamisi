@@ -51,6 +51,9 @@ func (a *App) OpenCodeActions() {
 		a.Diagnostics[buf.FilePath],
 		a.RunTargets[buf.FilePath],
 	)
+	if !hasSel {
+		ctx.Actions = append(ctx.Actions, a.refactoringActions(buf)...)
+	}
 	if len(ctx.Actions) == 0 {
 		a.StatusMsg = "No quick actions available at cursor"
 		return
@@ -123,33 +126,7 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 		a.ShowHoverDocs()
 
 	case analysis.ActionKindFindRefs:
-		if act.Payload != "" {
-			refs := analysis.FindReferences(a.FS, a.ProjectRoot, act.Payload)
-			if len(refs) == 0 {
-				a.StatusMsg = fmt.Sprintf("No references found for %q", act.Payload)
-				return
-			}
-			a.RefsSymbol = act.Payload
-			a.Overlay = OverlayRefs
-			a.OverlayQuery = ""
-			a.OverlayIdx = 0
-			a.PaletteItems = nil
-			for _, ref := range refs {
-				rel := strings.TrimPrefix(ref.FilePath, a.ProjectRoot+"/")
-				a.PaletteItems = append(a.PaletteItems, PaletteItem{
-					ID:       fmt.Sprintf("%s:%d", ref.FilePath, ref.Line),
-					Label:    fmt.Sprintf("%s:%d:%d", rel, ref.Line, ref.Col),
-					Detail:   ref.Preview,
-					Category: "Ref",
-					FilePath: ref.FilePath,
-					Line:     ref.Line,
-					Col:      ref.Col,
-				})
-			}
-			a.StatusMsg = fmt.Sprintf("%d reference(s) to %q — Enter to jump", len(refs), act.Payload)
-		} else {
-			a.OpenFindReferences()
-		}
+		a.OpenFindReferences()
 
 	case analysis.ActionKindBrowseStdlib:
 		a.OpenStdlibBrowser(act.Payload)
@@ -281,6 +258,17 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 
 	case analysis.ActionKindCreateScratch:
 		a.OpenScratchFile(act.Payload)
+
+	case analysis.ActionKindExCommand:
+		a.clearVisualSelection(buf)
+		if strings.HasSuffix(act.Payload, " ") {
+			// It needs an argument: leave the command line open with the command typed.
+			a.Overlay = OverlayExCmd
+			a.OverlayQuery = act.Payload
+			a.OverlayIdx = 0
+			return
+		}
+		a.executeExCommand(act.Payload)
 
 	case analysis.ActionKindDiagnosticFix:
 		if act.DiagFix != nil {

@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"charm-ide/internal/fs"
+	"charm-ide/internal/gosem"
 	"charm-ide/internal/platform"
 )
 
@@ -212,103 +213,24 @@ func (p *packageTypeImporter) checkWorkspaceDir(importPath, dir string) (*types.
 	return nil, err
 }
 
-// AnalyzeGoPackage type-checks a Go file (along with same-package sibling files in its directory)
-// using Go's real go/types compiler frontend and cached stdlib source importer.
-// When allowWarmSync is false, uncached stdlib imports are returned in missingImports instead of blocking.
-func AnalyzeGoPackage(fsys fs.FileSystem, projectRoot, filePath, src string, overrides map[string]string, allowWarmSync bool) (diags []Diagnostic, missingImports []string) {
-	if DetectLang(filePath) != LangGo {
+// AnalyzeGoPackage type-checks a Go file together with the declarations of the rest of its
+// package, and returns the errors in that file. src and overrides are unsaved buffer contents.
+//
+// When allowWarmSync is false and packages the file depends on are not loaded yet, nothing is
+// loaded: the file is returned in notLoaded, to be passed to WarmGo off the UI thread.
+func AnalyzeGoPackage(fsys fs.FileSystem, projectRoot, filePath, src string, overrides map[string]string, allowWarmSync bool) (diags []Diagnostic, notLoaded []string) {
+	snap := goSnapshot(fsys, projectRoot, filePath, src, overrides)
+	if snap == nil {
 		return nil, nil
 	}
-	fset := token.NewFileSet()
-	activeAST, parseErr := parser.ParseFile(fset, filePath, src, parser.ParseComments)
-	if parseErr != nil || activeAST == nil || activeAST.Name == nil {
+	list, err := snap.Diagnostics(filePath, allowWarmSync)
+	if err == gosem.ErrNotReady {
+		return nil, []string{filePath}
+	}
+	if err != nil {
 		return nil, nil
 	}
-	if !goFileMatchesBuild(filePath, src) {
-		return nil, nil
-	}
-
-	pkgName := activeAST.Name.Name
-	isActiveTest := strings.HasSuffix(filePath, "_test.go")
-	astFiles := []*ast.File{activeAST}
-	fileByName := map[string]bool{filePath: true}
-	siblingBroken := false
-
-	if fsys != nil {
-		dir := path.Dir(filePath)
-		if entries, err := fsys.ReadDir(dir); err == nil {
-			for _, e := range entries {
-				if e.IsDir || !strings.HasSuffix(e.Name, ".go") {
-					continue
-				}
-				sibPath := path.Join(dir, e.Name)
-				if fileByName[sibPath] {
-					continue
-				}
-				if strings.HasSuffix(e.Name, "_test.go") && !isActiveTest {
-					continue
-				}
-				sibSrc := ""
-				if overrides != nil {
-					if ov, ok := overrides[sibPath]; ok {
-						sibSrc = ov
-					}
-				}
-				if sibSrc == "" {
-					var rerr error
-					sibSrc, rerr = fsys.ReadFile(sibPath)
-					if rerr != nil {
-						continue
-					}
-				}
-				if !goFileMatchesBuild(sibPath, sibSrc) {
-					continue
-				}
-				sibAST, serr := parser.ParseFile(fset, sibPath, sibSrc, parser.SkipObjectResolution)
-				if serr != nil || sibAST == nil || sibAST.Name == nil {
-					siblingBroken = true
-					continue
-				}
-				stripFuncBodies(sibAST)
-				if sibAST.Name.Name != pkgName {
-					continue
-				}
-				fileByName[sibPath] = true
-				astFiles = append(astFiles, sibAST)
-			}
-		}
-	}
-
-	imp := newPackageImporter(fsys, projectRoot, path.Dir(filePath), allowWarmSync)
-
-	var typeErrs []types.Error
-	conf := types.Config{
-		Importer:    imp,
-		FakeImportC: true,
-		Error: func(err error) {
-			if te, ok := err.(types.Error); ok {
-				typeErrs = append(typeErrs, te)
-			}
-		},
-	}
-	_, _ = conf.Check(pkgName, fset, astFiles, nil)
-
-	missingImports = imp.missing
-	// If an uncached/external package couldn't be loaded, suppress secondary cascade errors
-	// (such as "undefined: pkg") until warmed.
-	for _, te := range typeErrs {
-		pos := fset.Position(te.Pos)
-		if pos.Filename == "" {
-			pos.Filename = filePath
-		}
-		if pos.Filename != filePath {
-			continue
-		}
-		if d, ok := goDiagnostic(te, pos, imp.hadBrokenImp || siblingBroken); ok {
-			diags = append(diags, d)
-		}
-	}
-	return diags, missingImports
+	return goTypeDiagnostics(list), nil
 }
 
 // MergeDiagnostics merges secondary compiler/typechecker diagnostics onto base AST diagnostics,

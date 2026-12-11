@@ -102,6 +102,11 @@ type CompletionItem struct {
 	Doc        string
 	InsertText string
 	Score      int
+	// AddImport is an import path to add to the file when the item is accepted.
+	AddImport string
+	// ReplaceLen is how many bytes before the cursor InsertText replaces. Zero or less means
+	// the identifier being typed.
+	ReplaceLen int
 }
 
 // ProjectIndex holds the AST-indexed symbols and diagnostics for the active project.
@@ -1881,10 +1886,14 @@ func FindReferences(fsys fs.FileSystem, projectRoot, symbolName string) []Refere
 		return nil
 	}
 	var refs []Reference
+	ws := WorkspaceFor(projectRoot)
 	for _, fp := range files {
 		lang := DetectLang(fp)
 		if lang == LangOther {
 			continue
+		}
+		if has, known := ws.HasWord(fsys, fp, symbolName); known && !has {
+			continue // the word index says the file does not mention it
 		}
 		src, readErr := fsys.ReadFile(fp)
 		if readErr != nil {

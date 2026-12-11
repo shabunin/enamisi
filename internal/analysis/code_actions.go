@@ -39,6 +39,7 @@ const (
 	ActionKindImplementations CodeActionKind = "implementations"
 	ActionKindCreateScratch   CodeActionKind = "create-scratch"
 	ActionKindGenerateTest    CodeActionKind = "generate-test" // Edit.NewText is the test of function Payload
+	ActionKindExCommand       CodeActionKind = "ex-command"    // Payload is the command to run, or to start typing if it ends with a space
 )
 
 // TextEdit describes a line/column replacement or full-source rewrite produced by an AST action.
@@ -506,7 +507,7 @@ func analyzeGoCodeActions(
 				ID:       "find-refs",
 				Title:    fmt.Sprintf("Find all references to `%s` (gr)", tok),
 				Category: "Nav",
-				Detail:   "Scan workspace via go/scanner",
+				Detail:   "Uses of this very declaration, by type",
 				Kind:     ActionKindFindRefs,
 				Payload:  tok,
 			})

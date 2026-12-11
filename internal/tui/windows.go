@@ -706,7 +706,7 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		if codeHintsByLine != nil {
 			lineHints = codeHintsByLine[lineIdx]
 		}
-		codeStyled := HighlightLineWithContext(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, winCursor.Col, showCur, a.FindQuery, lineHints)
+		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, winCursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx))
 		if winScrollLeft > 0 {
 			codeStyled = ui.SliceANSI(codeStyled, winScrollLeft, maxInt(1, innerW-gutterW))
 		}
@@ -767,6 +767,9 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		}
 
 		rowContent := gutter + codeStyled + lensStr
+		if hint := a.inlayHintFor(buf.FilePath, lineIdx, buf.Lines[lineIdx]); hint != "" && winScrollLeft == 0 && !isDebugMode && VisibleWidth(rowContent)+VisibleWidth(hint) < innerW {
+			rowContent += hint
+		}
 		if dbgInline := a.inlineDebugVarsSuffix(buf.FilePath, lineNum, buf.Lines[lineIdx]); dbgInline != "" && VisibleWidth(rowContent)+VisibleWidth(dbgInline) < innerW {
 			rowContent += dbgInline
 		} else if d, ok := diagByLine[lineNum]; ok && VisibleWidth(rowContent)+len(d.Message)+6 < innerW {

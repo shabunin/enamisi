@@ -500,6 +500,9 @@ func (a *App) handleEditorKey(raw string) {
 		if isTypedText(raw) {
 			buf.InsertChar(raw)
 			a.reanalyzeActive()
+			if raw == "." {
+				a.completeAfterDot(buf)
+			}
 		}
 	}
 	a.ensureBufVisible(buf)
@@ -565,6 +568,9 @@ func (a *App) handleVimNormalOrVisual(buf *editor.Buffer, raw string) {
 			case "r":
 				a.Vim.ClearPending()
 				a.OpenFindReferences()
+			case "y":
+				a.Vim.ClearPending()
+				a.GotoTypeDefinition()
 			case "b":
 				a.Vim.ClearPending()
 				a.NavigateBack()

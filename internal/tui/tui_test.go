@@ -2302,10 +2302,12 @@ func TestRealTimeGoUnusedVariableProblemsTUI(t *testing.T) {
 }
 
 func TestRealTimeGoTypeErrorsProblemsTUI(t *testing.T) {
-	analysis.WarmGoImportPaths([]string{"fmt"})
 	osfs, root := newTestWorkspace(t)
 	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, root)
 	mainPath := filepath.Join(root, "go", "main.go")
+	// The packages a file imports are loaded in the background when a project is opened;
+	// here there is no event loop to deliver that, so load them before typing.
+	analysis.WarmGo(osfs, root, []string{mainPath}, nil)
 	app.OpenFile(mainPath)
 
 	buf := app.ActiveBuffer()

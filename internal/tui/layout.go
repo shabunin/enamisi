@@ -5,6 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"charm-ide/internal/analysis"
 	"charm-ide/internal/ui"
 )
 
@@ -241,6 +242,32 @@ func HighlightGoLineWithHints(raw string, selStart, selEnd int, cursorCol int, s
 // HighlightGoLineWithContext renders a Go line with cursor, visual selection, active cursor-token highlight,
 // matching identifier occurrence highlight, find highlight, and jump hints.
 func HighlightGoLineWithContext(raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
+	return highlightGoLine(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, nil)
+}
+
+// semColor returns the color of an identifier the type checker classified, or "" to keep the
+// color its spelling gave it.
+func semColor(th ui.ThemePalette, kind string) string {
+	switch kind {
+	case "type", "interface", "typeparam":
+		return th.Type
+	case "func", "method":
+		return th.Func
+	case "const":
+		return th.Number
+	case "field", "global":
+		return th.Upper
+	case "package":
+		return th.Preproc
+	case "param":
+		return th.Ident
+	}
+	return ""
+}
+
+// highlightGoLine colors a line of Go by its spelling and then, where sem classifies an
+// identifier that is still in its place, by what the identifier denotes.
+func highlightGoLine(raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken) string {
 	th := currentTheme()
 	tw := currentTabWidth()
 	expanded := strings.ReplaceAll(raw, "\t", currentTabSpaces())
@@ -346,6 +373,23 @@ func HighlightGoLineWithContext(raw string, selStart, selEnd, tokStart, tokEnd i
 		i++
 	}
 
+	for _, tok := range sem {
+		end := tok.Col + len(tok.Name)
+		if tok.Col < 0 || end > len(raw) || raw[tok.Col:end] != tok.Name {
+			continue // the line changed since it was classified
+		}
+		if end < len(raw) && (raw[end] == '_' || raw[end] >= 0x80 || unicode.IsLetter(rune(raw[end])) || unicode.IsDigit(rune(raw[end]))) {
+			continue // now part of a longer name
+		}
+		color := semColor(th, tok.Kind)
+		at := mapCol(tok.Col)
+		if color == "" || at < 0 || at >= len(runes) || fg[at] == th.Comment || fg[at] == th.String {
+			continue
+		}
+		for j, n := at, utf8.RuneCountInString(tok.Name); j < at+n && j < len(runes); j++ {
+			fg[j] = color
+		}
+	}
 	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints)
 }
 

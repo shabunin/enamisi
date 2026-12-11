@@ -1,11 +1,13 @@
 # CharmIDE
 
 A modal terminal IDE for **Go**, **C**, **Python**, and **assembly** (x86-64/ARM64), written in pure
-Go with no third-party dependencies. It builds to one static binary.
+Go. It builds to one static binary and talks to no language server: Go code is understood by a type
+checker that runs inside the editor. The only modules it depends on are `golang.org/x/tools` and
+`golang.org/x/mod`.
 
 ## Install
 
-Needs Go 1.24 or newer.
+Needs Go 1.26 or newer.
 
 ```sh
 make build      # ./bin/charm-ide
@@ -34,12 +36,12 @@ counts. No function keys or modifiers are needed. `:` opens the command menu, wh
 | Key | Action |
 |---|---|
 | `Space` | Leader menu: files, symbols, buffers, run, debug, Git, settings… |
-| `g` | Go to: `gd` definition, `gr` references, `gb` back, `gt`/`gT` tabs |
+| `g` | Go to: `gd` definition, `gy` type of the expression, `gr` references, `gI` implementations, `gh` call hierarchy, `gb` back, `gt`/`gT` tabs |
 | `f` / `F` | Jump to any code token / any part of the UI by label |
 | `K` | Documentation under the cursor |
 | `Enter` | Quick actions for the symbol under the cursor: rename, extract, fixes |
 | `u` / `U` | Undo / redo |
-| `Tab`, `Ctrl+Space`, `Ctrl+N` | Autocomplete while inserting (`Tab` only after a word or a dot) |
+| `Tab`, `Ctrl+Space`, `Ctrl+N` | Autocomplete while inserting (`Tab` only after a word or a dot); in Go a dot opens the list by itself (`auto_complete`) |
 
 **Terminal** (`Space T`): your login shell on a pseudo-terminal, so that `vim`, `htop` or `tmux` work
 in it. `Esc` returns to the editor, or `Ctrl+\` when a full-screen program is running; `PgUp` scrolls
@@ -48,6 +50,22 @@ click Output.
 
 **Debugging** (`Space d`): `n` next, `s` step in, `o` step out, `c` continue or pause, `b` breakpoint,
 `p` print, `x` stop. The code is read-only meanwhile, and the program has a terminal in Output.
+
+**Go** is read the way the compiler reads it. Definitions, references, implementations and the call
+hierarchy follow the declaration a name refers to, not its spelling. Completion knows the fields and
+methods of the value before the dot, puts what fits the expected type first, and offers packages that
+are not imported yet, adding the import when you accept. While you type a call its signature is shown
+above the cursor; the types that `:=` leaves out are shown after the line (`inlay_hints`), and names
+are colored by what they are (`semantic_highlight`). After a save the `go vet` and modernize analyzers
+run on the package in the background (`code_inspections`, or `:inspect`); what they can fix, `Enter`
+offers to fix. The packages of a project are loaded in the background when it is opened, which takes
+a second or so; until then these features fall back to an index of names.
+
+**Refactorings for Go** (`Enter` lists those that apply): `:inline` a local variable or constant,
+`:implement io.Reader` to add the methods a type lacks, `:extract-interface Name`, `:fillstruct` for
+the fields a struct literal leaves out, `:move file.go` for a declaration with the imports it needs,
+`:safe-delete` for a declaration that nothing uses (otherwise it shows what does). Each is checked
+before it is applied: a change after which the package would not compile is refused.
 
 **Rename** (`:rename`, or `Enter` on a name) changes what a name refers to and not its namesakes: Go
 with the type checker, Python with its syntax tree, C by scope. A rename that would break the program
@@ -68,7 +86,8 @@ Slow operations run in the background.
 - Saving replaces a file atomically, and a failed save is always reported.
 - `:q` and `:qa` refuse to drop unsaved edits; add `!` to discard them.
 - A file changed by another program is never silently overwritten: `:w!` keeps your version, `:e!`
-  takes theirs.
+  takes theirs. On Linux such changes are noticed at once (inotify), elsewhere within two seconds
+  for open files and at the next save for the rest.
 - Unsaved edits survive a crash or a closed terminal: reopen the file and run `:recover`.
 - Every save is kept in local history (`Space H`).
 
@@ -84,7 +103,8 @@ make race    # tests with the race detector
 | `cmd/charm-ide` | Terminal setup, input decoding, main loop |
 | `internal/tui` | The application: windows, panels, commands, rendering |
 | `internal/editor` | Text buffer and the modal (Vim) engine |
-| `internal/analysis` | Indexing, diagnostics, completion, rename, refactorings |
+| `internal/analysis` | Indexing, diagnostics, completion, rename, refactorings; `Sem` is the one door to all of it |
+| `internal/gosem` | The Go engine: packages type-checked in process, and everything asked of them |
 | `internal/cbuild` | CMake and make projects |
 | `internal/debugger` | Delve, GDB, LLDB, and Python sessions |
 | `internal/platform` | Finding tools, processes, pseudo-terminals |
@@ -93,3 +113,7 @@ make race    # tests with the race detector
 | `internal/vcs` | Git and local history |
 
 All UI state belongs to the main loop. Other goroutines change it only through `App.PostAsync`.
+
+The project index (symbols, run targets, the words of each file) is kept per file and stored in the
+user cache directory, so a save re-reads one file and a restart re-reads none. `go list` is not run:
+imports are resolved from `go.mod`, `go.work`, `vendor/` and the module cache.

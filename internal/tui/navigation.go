@@ -8,6 +8,7 @@ import (
 	"charm-ide/internal/vimperator"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,7 +19,7 @@ func (a *App) ShowHoverDocs() {
 	if buf == nil {
 		return
 	}
-	doc := analysis.ResolveHover(a.FS, buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col, a.Index)
+	doc := a.sem().Hover(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	if doc == nil {
 		word := analysis.WordAt(buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 		a.StatusMsg = fmt.Sprintf("No GoDoc found for %q", word)
@@ -33,19 +34,39 @@ func (a *App) GotoDefinition() {
 	if buf == nil {
 		return
 	}
-	sym := analysis.ResolveDefinition(a.FS, buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col, a.Index)
+	sym := a.sem().Definition(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	if sym == nil {
 		word := analysis.WordAt(buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 		a.StatusMsg = fmt.Sprintf("Definition not found for %q", word)
 		return
 	}
+	a.jumpToSymbol(buf, sym)
+}
+
+// GotoTypeDefinition jumps to the declaration of the type of the expression at the cursor.
+func (a *App) GotoTypeDefinition() {
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
+	sym := a.sem().TypeDefinition(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	if sym == nil {
+		a.StatusMsg = "No type declaration to go to from here"
+		return
+	}
+	a.jumpToSymbol(buf, sym)
+}
+
+// jumpToSymbol opens the declaration of sym, remembering where the jump was made from.
+func (a *App) jumpToSymbol(from *editor.Buffer, sym *analysis.Symbol) {
 	a.JumpBackStack = append(a.JumpBackStack, struct {
 		File string
 		Line int
-	}{buf.FilePath, buf.Cursor.Line + 1})
+	}{from.FilePath, from.Cursor.Line + 1})
 	a.OpenFile(sym.FilePath)
 	if nextBuf := a.ActiveBuffer(); nextBuf != nil {
 		nextBuf.Cursor = editor.Pos{Line: maxInt(0, sym.Line-1), Col: maxInt(0, sym.Col-1)}
+		nextBuf.Clamp()
 		nextBuf.EnsureVisible(a.editorViewportHeight())
 		a.syncActiveWindowFromBuffer()
 	}
@@ -140,21 +161,29 @@ func (a *App) NavigateBack() {
 }
 
 func (a *App) ApplyQuickFix() {
-	diags := a.Diagnostics[a.ActiveFile]
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
+	// The problem on the cursor line comes first, then the others from the top.
+	diags := append([]analysis.Diagnostic(nil), a.Diagnostics[a.ActiveFile]...)
+	sort.SliceStable(diags, func(i, j int) bool {
+		return diags[i].Line == buf.Cursor.Line+1 && diags[j].Line != buf.Cursor.Line+1
+	})
 	for _, d := range diags {
 		if d.Code == "GO-IMPORT" {
 			a.RunGoImports()
 			return
 		}
-		if d.Fix != nil {
-			if buf := a.ActiveBuffer(); buf != nil && d.Fix.Line-1 >= 0 && d.Fix.Line-1 < len(buf.Lines) {
-				buf.PushUndo()
-				buf.Lines[d.Fix.Line-1] = d.Fix.Replacement
-				buf.Dirty = true
-				a.reanalyzeActive()
-				a.StatusMsg = "Applied Quick Fix: " + d.Fix.Title
-				return
-			}
+		if d.Fix != nil && d.Fix.Line-1 >= 0 && d.Fix.Line-1 < len(buf.Lines) {
+			ln := d.Fix.Line - 1
+			buf.PushUndo()
+			buf.Lines = slices.Replace(buf.Lines, ln, ln+1, strings.Split(d.Fix.Replacement, "\n")...)
+			buf.Dirty = true
+			buf.Clamp()
+			a.reanalyzeActive()
+			a.StatusMsg = "Applied Quick Fix: " + d.Fix.Title
+			return
 		}
 	}
 	a.StatusMsg = "No automated quick fix on active file"
@@ -345,30 +374,44 @@ func (a *App) executePaletteItem(it PaletteItem) {
 }
 
 // OpenFindReferences searches every Go file in the project for exact occurrences of the symbol at cursor.
+// OpenFindReferences lists the uses of the symbol at the cursor. For Go these are the uses of
+// that very declaration, as the type checker sees them, not of everything with the same name.
 func (a *App) OpenFindReferences() {
 	buf := a.ActiveBuffer()
 	if buf == nil {
 		return
 	}
-	word := analysis.WordAt(buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
-	if word == "" {
-		a.StatusMsg = "Place cursor on a Go symbol to find references"
+	name, refs := a.sem().References(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	if name == "" {
+		a.StatusMsg = "Place cursor on a symbol to find references"
 		return
 	}
-	refs := analysis.FindReferences(a.FS, a.ProjectRoot, word)
+	a.showReferences(name, refs)
+}
+
+func (a *App) showReferences(name string, refs []analysis.SemReference) {
 	if len(refs) == 0 {
-		a.StatusMsg = fmt.Sprintf("No references found for %q", word)
+		a.StatusMsg = fmt.Sprintf("No references found for %q", name)
 		return
 	}
-	a.RefsSymbol = word
+	a.RefsSymbol = name
 	a.Overlay = OverlayRefs
 	a.OverlayQuery = ""
 	a.OverlayIdx = 0
 	a.PaletteItems = nil
+	files := map[string]bool{}
 	for i, r := range refs {
+		files[r.FilePath] = true
+		label := fmt.Sprintf("%s:%d", path.Base(r.FilePath), r.Line)
+		switch {
+		case r.Decl:
+			label += " · declaration"
+		case r.Func != "":
+			label += " · " + r.Func
+		}
 		a.PaletteItems = append(a.PaletteItems, PaletteItem{
 			ID:       fmt.Sprintf("ref:%d", i),
-			Label:    fmt.Sprintf("%s:%d", path.Base(r.FilePath), r.Line),
+			Label:    label,
 			Detail:   r.Preview,
 			Category: "Ref",
 			FilePath: r.FilePath,
@@ -376,7 +419,7 @@ func (a *App) OpenFindReferences() {
 			Col:      r.Col,
 		})
 	}
-	a.StatusMsg = fmt.Sprintf("Found %d references to %q", len(refs), word)
+	a.StatusMsg = fmt.Sprintf("Found %d references to %q in %d file(s)", len(refs), name, len(files))
 }
 
 // JumpRelativeDeclaration hops to the previous (-1) or next (+1) func/method/type declaration in the active file.
@@ -665,7 +708,7 @@ func (a *App) executeVimperatorTarget(t vimperator.HintTarget) {
 			a.syncActiveWindowFromBuffer()
 			a.Focus = "editor"
 
-			if doc := analysis.ResolveHover(a.FS, buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col, a.Index); doc != nil {
+			if doc := a.sem().Hover(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col); doc != nil {
 				a.StatusMsg = fmt.Sprintf("Selected `%s` · %s  [Enter / Space a: Actions · gd Def · K Docs]", t.Symbol, doc.Signature)
 			} else {
 				a.StatusMsg = fmt.Sprintf("Selected `%s` (Ln %d, Col %d)  [Enter / Space a: Actions · gd Def · K Docs]", t.Symbol, t.Line+1, t.CodeCol+1)

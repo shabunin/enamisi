@@ -163,6 +163,7 @@ func (a *App) saveActive(force bool) bool {
 		return true
 	}
 	a.RefreshWorkspace()
+	a.scheduleGoVet(buf.FilePath)
 	if a.SidebarTab == "git" {
 		a.refreshGitPanelData()
 	}

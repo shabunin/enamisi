@@ -12,6 +12,7 @@ CharmIDE is developed and tested on Linux. For macOS and Windows it is only know
 | A terminal for the debugged program | both | follows from the two above; LLDB and `dlv --tty` then need a check |
 | `:bench` and profiles of assembly programs | both | they count instructions with `ptrace` on Linux (`trace_linux.go`) |
 | Heap and mutex profiles of C programs | both | they wrap functions with the linker's `--wrap` (`native.go`) |
+| Noticing at once what other programs change | both | `platform.Watch` uses inotify (`watch_linux.go`); FSEvents or kqueue, `ReadDirectoryChangesW` |
 
 Until then `platform.PTYSupported` is false there, programs run without input, and the terminal says
 that it works only on Linux.

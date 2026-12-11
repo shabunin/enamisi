@@ -95,6 +95,13 @@ func (a *App) composeTiledCanvas() *ui.Canvas {
 
 	// 4. Bottom Status Bar
 	canvas.BlitRow(0, a.Rows-1, a.Cols, a.renderStatusBar(), "")
+
+	// 5. The signature of the call being typed, next to the cursor
+	if sig := a.signatureTip(); sig != nil {
+		if x, y, w, ok := a.signatureTipPlacement(sig); ok {
+			canvas.BlitRow(x, y, w, renderSignatureTip(sig, w), "")
+		}
+	}
 	return canvas
 }
 
@@ -118,6 +125,12 @@ func (a *App) RenderFrame() string {
 			rows[a.Layout.EditorRect.Y+i] = leftPad + zenRows[i]
 		}
 		rows[a.Rows-1] = a.renderZenStatusBar()
+		zenTip := ""
+		if sig := a.signatureTip(); sig != nil {
+			if x, y, w, ok := a.signatureTipPlacement(sig); ok {
+				zenTip = fmt.Sprintf("\x1b[%d;%dH%s", y+1, x+1, renderSignatureTip(sig, w))
+			}
+		}
 
 		for i, line := range rows {
 			out.WriteString(fmt.Sprintf("\x1b[%d;1H", i+1))
@@ -127,6 +140,7 @@ func (a *App) RenderFrame() string {
 				out.WriteString(FitANSI(line, a.Cols))
 			}
 		}
+		out.WriteString(zenTip)
 	} else {
 		out.WriteString(a.composeTiledCanvas().RenderANSI())
 	}
@@ -473,7 +487,7 @@ func (a *App) renderZenEditor(r Rect) []string {
 		if codeHintsByLine != nil {
 			lineHints = codeHintsByLine[lineIdx]
 		}
-		codeStyled := HighlightLineWithContext(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, buf.Cursor.Col, showCur, a.FindQuery, lineHints)
+		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, buf.Cursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx))
 		if scrollLeft > 0 {
 			codeStyled = ui.SliceANSI(codeStyled, scrollLeft, maxInt(1, r.W-gutterW))
 		}
@@ -528,6 +542,9 @@ func (a *App) renderZenEditor(r Rect) []string {
 			}
 		}
 
+		if scrollLeft == 0 {
+			lensStr += a.inlayHintFor(buf.FilePath, lineIdx, buf.Lines[lineIdx])
+		}
 		lines[i] = FitANSI(gutter+codeStyled+lensStr, r.W)
 	}
 	return lines
@@ -1753,7 +1770,11 @@ func (a *App) renderOverlay() string {
 				if len(rows) >= innerH {
 					break
 				}
-				styled := fmt.Sprintf(" \x1b[38;5;117m%-18s\x1b[0m \x1b[38;5;245m%s\x1b[0m", c.Label, c.Detail)
+				detail := c.Detail
+				if c.AddImport != "" {
+					detail = strings.TrimSpace(detail + "  +import " + strconv.Quote(c.AddImport))
+				}
+				styled := fmt.Sprintf(" %s \x1b[38;5;117m%-18s\x1b[0m \x1b[38;5;245m%s\x1b[0m", completionKindBadge(c.Kind), c.Label, detail)
 				rows = append(rows, ui.ListRow(styled, "", innerW, i == a.OverlayIdx, false, false, ""))
 			}
 			return rows

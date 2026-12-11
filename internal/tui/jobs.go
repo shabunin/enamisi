@@ -199,6 +199,9 @@ func (a *App) StartStatusTicker() {
 	if a.statusTickerStop != nil {
 		return
 	}
+	// The program is running for real, with an event loop to report to: watch the project.
+	a.watching = true
+	a.watchProject()
 	stopCh := make(chan struct{})
 	a.statusTickerStop = stopCh
 	go func() {
@@ -236,6 +239,9 @@ func (a *App) StopStatusTicker() {
 		close(a.statusTickerStop)
 		a.statusTickerStop = nil
 	}
+	a.watching = false
+	a.watcher.Close()
+	a.watcher, a.watchedRoot = nil, ""
 }
 
 func (a *App) currentSysStats() platform.SysStats {

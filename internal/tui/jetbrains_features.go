@@ -455,13 +455,14 @@ func (a *App) OpenCallHierarchy(targetSymbol string) {
 	if buf == nil {
 		return
 	}
-	res := analysis.BuildCallHierarchy(a.FS, a.ProjectRoot, a.Index, buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	sem := a.sem()
+	res := sem.CallHierarchy(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	if targetSymbol != "" && targetSymbol != res.TargetName {
 		if a.Index != nil {
 			for _, s := range a.Index.Symbols {
 				if s.Name == targetSymbol {
 					content := a.readCurrentContent(s.FilePath)
-					res = analysis.BuildCallHierarchy(a.FS, a.ProjectRoot, a.Index, s.FilePath, content, maxInt(0, s.Line-1), 0)
+					res = sem.CallHierarchy(s.FilePath, content, maxInt(0, s.Line-1), maxInt(0, s.Col-1))
 					break
 				}
 			}
@@ -597,7 +598,7 @@ func (a *App) OpenImplementations(targetSymbol string) {
 	if buf == nil {
 		return
 	}
-	target, matches := analysis.FindImplementations(a.FS, a.ProjectRoot, a.Index, buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	target, matches := a.sem().Implementations(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	if targetSymbol != "" && target == "" {
 		target = targetSymbol
 	}
