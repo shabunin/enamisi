@@ -7,14 +7,17 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 
 	"charm-ide/internal/fs"
+	"charm-ide/internal/platform"
 )
 
 var (
@@ -88,6 +91,7 @@ type packageTypeImporter struct {
 	hadBrokenImp  bool
 	localPkgs     map[string]*types.Package
 	localVisiting map[string]bool
+	localBroken   map[string]bool // workspace packages that had an unresolved import themselves
 }
 
 func (p *packageTypeImporter) Import(importPath string) (*types.Package, error) {
@@ -95,10 +99,13 @@ func (p *packageTypeImporter) Import(importPath string) (*types.Package, error) 
 		return types.Unsafe, nil
 	}
 	if pkg, ok := p.localPkgs[importPath]; ok {
+		if p.localBroken[importPath] {
+			p.hadBrokenImp = true
+		}
 		return pkg, nil
 	}
 	// Check workspace module subpackage first if go.mod matches
-	if p.fsys != nil && p.modPath != "" && (importPath == p.modPath || strings.HasPrefix(importPath, p.modPath+"/")) {
+	if p.fsys != nil && p.isWorkspacePath(importPath) {
 		rel := strings.TrimPrefix(importPath, p.modPath)
 		rel = strings.TrimPrefix(rel, "/")
 		subDir := p.modRoot
@@ -147,6 +154,16 @@ func (p *packageTypeImporter) checkWorkspaceDir(importPath, dir string) (*types.
 	p.localVisiting[importPath] = true
 	defer delete(p.localVisiting, importPath)
 
+	stamp, cacheable := dirStamp(p.fsys, dir)
+	if cacheable {
+		if pkg, ok := p.cachedLocalPackage(dir, stamp); ok {
+			return pkg, nil
+		}
+	}
+	outerBroken := p.hadBrokenImp
+	p.hadBrokenImp = false
+	defer func() { p.hadBrokenImp = p.hadBrokenImp || outerBroken }()
+
 	entries, err := p.fsys.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -160,10 +177,10 @@ func (p *packageTypeImporter) checkWorkspaceDir(importPath, dir string) (*types.
 		}
 		fp := path.Join(dir, entry.Name)
 		src, rerr := p.fsys.ReadFile(fp)
-		if rerr != nil || hasBuildIgnoreTag(src) {
+		if rerr != nil || !goFileMatchesBuild(fp, src) {
 			continue
 		}
-		f, perr := parser.ParseFile(fset, fp, src, parser.ParseComments)
+		f, perr := parser.ParseFile(fset, fp, src, parser.SkipObjectResolution)
 		if perr != nil || f == nil || f.Name == nil {
 			continue
 		}
@@ -178,11 +195,18 @@ func (p *packageTypeImporter) checkWorkspaceDir(importPath, dir string) (*types.
 		return nil, fmt.Errorf("no go files in %s", dir)
 	}
 	conf := types.Config{
-		Importer: p,
-		Error:    func(error) {},
+		Importer:         p,
+		Error:            func(error) {},
+		IgnoreFuncBodies: true,
+		FakeImportC:      true,
 	}
 	pkg, err := conf.Check(importPath, fset, astFiles, nil)
 	if pkg != nil {
+		if p.hadBrokenImp {
+			p.localBroken[importPath] = true
+		} else if cacheable {
+			p.storeLocalPackage(dir, stamp, pkg)
+		}
 		return pkg, nil
 	}
 	return nil, err
@@ -200,7 +224,7 @@ func AnalyzeGoPackage(fsys fs.FileSystem, projectRoot, filePath, src string, ove
 	if parseErr != nil || activeAST == nil || activeAST.Name == nil {
 		return nil, nil
 	}
-	if hasBuildIgnoreTag(src) {
+	if !goFileMatchesBuild(filePath, src) {
 		return nil, nil
 	}
 
@@ -208,6 +232,7 @@ func AnalyzeGoPackage(fsys fs.FileSystem, projectRoot, filePath, src string, ove
 	isActiveTest := strings.HasSuffix(filePath, "_test.go")
 	astFiles := []*ast.File{activeAST}
 	fileByName := map[string]bool{filePath: true}
+	siblingBroken := false
 
 	if fsys != nil {
 		dir := path.Dir(filePath)
@@ -236,13 +261,15 @@ func AnalyzeGoPackage(fsys fs.FileSystem, projectRoot, filePath, src string, ove
 						continue
 					}
 				}
-				if hasBuildIgnoreTag(sibSrc) {
+				if !goFileMatchesBuild(sibPath, sibSrc) {
 					continue
 				}
-				sibAST, serr := parser.ParseFile(fset, sibPath, sibSrc, parser.ParseComments)
+				sibAST, serr := parser.ParseFile(fset, sibPath, sibSrc, parser.SkipObjectResolution)
 				if serr != nil || sibAST == nil || sibAST.Name == nil {
+					siblingBroken = true
 					continue
 				}
+				stripFuncBodies(sibAST)
 				if sibAST.Name.Name != pkgName {
 					continue
 				}
@@ -252,20 +279,12 @@ func AnalyzeGoPackage(fsys fs.FileSystem, projectRoot, filePath, src string, ove
 		}
 	}
 
-	modPath, modRoot := findGoModModule(fsys, path.Dir(filePath))
-	imp := &packageTypeImporter{
-		fsys:          fsys,
-		projectRoot:   projectRoot,
-		modPath:       modPath,
-		modRoot:       modRoot,
-		allowWarmSync: allowWarmSync,
-		localPkgs:     make(map[string]*types.Package),
-		localVisiting: make(map[string]bool),
-	}
+	imp := newPackageImporter(fsys, projectRoot, path.Dir(filePath), allowWarmSync)
 
 	var typeErrs []types.Error
 	conf := types.Config{
-		Importer: imp,
+		Importer:    imp,
+		FakeImportC: true,
 		Error: func(err error) {
 			if te, ok := err.(types.Error); ok {
 				typeErrs = append(typeErrs, te)
@@ -279,26 +298,15 @@ func AnalyzeGoPackage(fsys fs.FileSystem, projectRoot, filePath, src string, ove
 	// (such as "undefined: pkg") until warmed.
 	for _, te := range typeErrs {
 		pos := fset.Position(te.Pos)
-		targetFile := pos.Filename
-		if targetFile == "" {
-			targetFile = filePath
+		if pos.Filename == "" {
+			pos.Filename = filePath
 		}
-		if targetFile != filePath {
+		if pos.Filename != filePath {
 			continue
 		}
-		msg := strings.TrimSpace(te.Msg)
-		if imp.hadBrokenImp && (strings.Contains(msg, "could not import") || strings.Contains(msg, "undefined:")) {
-			continue
+		if d, ok := goDiagnostic(te, pos, imp.hadBrokenImp || siblingBroken); ok {
+			diags = append(diags, d)
 		}
-		code := classifyGoTypeError(msg)
-		diags = append(diags, Diagnostic{
-			Code:     code,
-			Severity: SevError,
-			Message:  msg,
-			FilePath: filePath,
-			Line:     max(1, pos.Line),
-			Col:      max(1, pos.Column),
-		})
 	}
 	return diags, missingImports
 }
@@ -345,19 +353,56 @@ func MergeDiagnostics(base []Diagnostic, extra []Diagnostic) []Diagnostic {
 }
 
 var (
-	reGoCompilerErr = regexp.MustCompile(`^([^:\s][^:\n]*\.(?:go|c|h|py|s|asm)):(\d+):(?:(\d+):)?\s*(.+)$`)
+	reGoCompilerErr = regexp.MustCompile(`^([^:\s][^:\n]*(?:\.(?:go|c|h|py|s|S|asm|mk|cmake)|[Mm]akefile|CMakeLists\.txt)):(\d+):(?:(\d+):)?\s*(.+)$`)
+
+	reCMakeMessage = regexp.MustCompile(`^CMake (Error|Warning)(?: \(dev\))? at ([^:]+):(\d+)`)
+	reMakeEnters   = regexp.MustCompile(`: Entering directory '(.*)'$`)
 )
 
 // ParseCompilerOutputDiagnostics extracts file:line:col errors from build/run stderr output.
 func ParseCompilerOutputDiagnostics(projectRoot, activeFile string, lines []string) map[string][]Diagnostic {
 	out := make(map[string][]Diagnostic)
 	seen := make(map[string]bool)
-	baseDir := projectRoot
-	if activeFile != "" {
-		baseDir = path.Dir(activeFile)
+	dirs := []string{projectRoot} // where make is
+	locate := func(file string) string {
+		if path.IsAbs(file) {
+			return path.Clean(file)
+		}
+		tries := append(slices.Clone(dirs), path.Dir(activeFile))
+		slices.Reverse(tries[:len(dirs)])
+		for _, dir := range tries {
+			if _, err := os.Stat(path.Join(dir, file)); err == nil {
+				return path.Join(dir, file)
+			}
+		}
+		return path.Join(projectRoot, file)
 	}
-	for _, raw := range lines {
+	for i, raw := range lines {
 		trimmed := strings.TrimSpace(raw)
+		if m := reMakeEnters.FindStringSubmatch(trimmed); m != nil {
+			dirs = append(dirs, m[1])
+		} else if strings.Contains(trimmed, ": Leaving directory '") && len(dirs) > 1 {
+			dirs = dirs[:len(dirs)-1]
+		}
+		if m := reCMakeMessage.FindStringSubmatch(trimmed); m != nil {
+			msg := "" // the paragraphs below, which are indented
+			for _, next := range lines[i+1:] {
+				if strings.TrimSpace(next) == "" {
+					continue
+				}
+				if !strings.HasPrefix(next, " ") {
+					break
+				}
+				msg = strings.TrimSpace(msg + " " + strings.TrimSpace(next))
+			}
+			d := Diagnostic{Code: "CMAKE", Severity: SevError, Message: msg, FilePath: locate(m[2]), Col: 1}
+			d.Line, _ = strconv.Atoi(m[3])
+			if m[1] == "Warning" {
+				d.Severity = SevWarning
+			}
+			out[d.FilePath] = append(out[d.FilePath], d)
+			continue
+		}
 		m := reGoCompilerErr.FindStringSubmatch(trimmed)
 		if len(m) != 5 {
 			continue
@@ -374,13 +419,17 @@ func ParseCompilerOutputDiagnostics(projectRoot, activeFile string, lines []stri
 		if msg == "" {
 			continue
 		}
-		fp := rawFile
-		if !strings.HasPrefix(fp, "/") {
-			cand := path.Clean(path.Join(baseDir, rawFile))
-			if projectRoot != "" && !strings.HasPrefix(cand, projectRoot) {
-				cand = path.Clean(path.Join(projectRoot, rawFile))
+		severity := SevError
+		if strings.HasPrefix(msg, "note:") {
+			continue
+		} else if strings.HasPrefix(msg, "warning:") {
+			severity = SevWarning
+		}
+		fp := locate(rawFile)
+		if ext := path.Ext(fp); ext == ".c" || ext == ".h" {
+			if cc, _ := platform.ResolveCCompiler(); platform.IsGCC(cc) {
+				col = byteColumn(fp, ln, col)
 			}
-			fp = cand
 		}
 		key := fmt.Sprintf("%s:%d:%d:%s", fp, ln, col, msg)
 		if seen[key] {
@@ -392,10 +441,12 @@ func ParseCompilerOutputDiagnostics(projectRoot, activeFile string, lines []stri
 			code = "GCC-ERR"
 		} else if strings.HasSuffix(fp, ".s") || strings.HasSuffix(fp, ".asm") {
 			code = "AS-ERR"
+		} else if !strings.HasSuffix(fp, ".go") && !strings.HasSuffix(fp, ".py") {
+			code = "MAKE"
 		}
 		out[fp] = append(out[fp], Diagnostic{
 			Code:     code,
-			Severity: SevError,
+			Severity: severity,
 			Message:  msg,
 			FilePath: fp,
 			Line:     max(1, ln),
@@ -403,6 +454,30 @@ func ParseCompilerOutputDiagnostics(projectRoot, activeFile string, lines []stri
 		})
 	}
 	return out
+}
+
+// byteColumn converts a column as it is displayed, with tabs of 8, to one in bytes.
+func byteColumn(file string, line, col int) int {
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return col
+	}
+	lines := strings.Split(string(src), "\n")
+	if line < 1 || line > len(lines) {
+		return col
+	}
+	shown := 1
+	for i, r := range lines[line-1] {
+		if shown >= col {
+			return i + 1
+		}
+		if r == '\t' {
+			shown += 8 - (shown-1)%8
+		} else {
+			shown++
+		}
+	}
+	return col
 }
 
 func classifyGoTypeError(msg string) string {
@@ -424,20 +499,6 @@ func classifyGoTypeError(msg string) string {
 	default:
 		return "GO-TYPE"
 	}
-}
-
-func hasBuildIgnoreTag(src string) bool {
-	lines := strings.SplitN(src, "\n", 15)
-	for _, ln := range lines {
-		t := strings.TrimSpace(ln)
-		if t == "//go:build ignore" || t == "// +build ignore" {
-			return true
-		}
-		if strings.HasPrefix(t, "package ") {
-			break
-		}
-	}
-	return false
 }
 
 func findGoModModule(fsys fs.FileSystem, dir string) (modPath, modRoot string) {

@@ -9,10 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
-	"time"
+	"sync/atomic"
 
 	"charm-ide/internal/analysis"
 	"charm-ide/internal/platform"
@@ -21,6 +20,7 @@ import (
 const lldbMarkerPrefix = "__CHARM_LLDB_DONE_"
 
 type lldbBackend struct {
+	closing atomic.Bool
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	scanner *bufio.Scanner
@@ -37,75 +37,27 @@ func (l *lldbBackend) Name() string {
 
 var reLLDBBreakpointNum = regexp.MustCompile(`Breakpoint\s+(\d+):`)
 
-func startLLDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, targetName string, breakpoints map[string]map[int]bool) (DebugBackend, DebugStep, []string, bool, error) {
+func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (DebugBackend, DebugStep, []string, bool, error) {
+	entryFile, targetName := o.File, o.Target
 	lldbBin := platform.ResolveTool("lldb")
 	if lldbBin == "" {
 		return nil, DebugStep{}, nil, true, fmt.Errorf("lldb not installed (%s)", platform.InstallHint())
 	}
 
-	binFile := filepath.Join(os.TempDir(), fmt.Sprintf("charm_lldb_%d%s", time.Now().UnixNano(), platform.ExeSuffix()))
+	binFile := platform.TempFile("charm_lldb" + platform.ExeSuffix())
 	outFile := binFile + ".out"
-	_ = os.WriteFile(outFile, nil, 0o644)
-
-	timeout := 90 * time.Second
-	if lang == analysis.LangGo {
-		timeout = 5 * time.Minute
-	}
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parentCtx, timeout)
-	defer cancel()
+	_ = os.WriteFile(outFile, nil, 0o600)
 
 	isGoTest := lang == analysis.LangGo && isGoTestTarget(entryFile, targetName)
-	var buildCmd *exec.Cmd
-	switch lang {
-	case analysis.LangASM:
-		asBin := platform.ResolveTool("as")
-		ldBin := platform.ResolveTool("ld")
-		ccBin, _ := platform.ResolveCCompiler()
-		objFile := binFile + ".o"
-		if runtime.GOOS == "darwin" && ccBin != "" {
-			buildCmd = exec.CommandContext(ctx, ccBin, "-g", entryFile, "-o", binFile)
-		} else if asBin != "" && ldBin != "" {
-			if out, aerr := exec.CommandContext(ctx, asBin, "-g", "-o", objFile, entryFile).CombinedOutput(); aerr != nil {
-				_ = os.Remove(outFile)
-				return nil, DebugStep{}, nil, true, fmt.Errorf("as failed: %s", strings.TrimSpace(string(out)))
-			}
-			buildCmd = exec.CommandContext(ctx, ldBin, "-o", binFile, objFile)
-		} else {
-			_ = os.Remove(outFile)
-			return nil, DebugStep{}, nil, true, fmt.Errorf("as/ld not installed (%s)", platform.InstallHint())
-		}
-	case analysis.LangC:
-		ccBin, _ := platform.ResolveCCompiler()
-		if ccBin == "" {
-			_ = os.Remove(outFile)
-			return nil, DebugStep{}, nil, true, fmt.Errorf("C compiler (gcc/clang) not installed (%s)", platform.InstallHint())
-		}
-		buildCmd = exec.CommandContext(ctx, ccBin, "-g", "-O0", entryFile, "-o", binFile)
-	default:
-		goBin := platform.ResolveTool("go")
-		if goBin == "" {
-			_ = os.Remove(outFile)
-			return nil, DebugStep{}, nil, true, fmt.Errorf("go not installed (%s)", platform.InstallHint())
-		}
-		if isGoTest {
-			buildCmd = exec.CommandContext(ctx, goBin, "test", "-c", "-gcflags=all=-N", "-o", binFile, ".")
-		} else {
-			buildCmd = exec.CommandContext(ctx, goBin, "build", "-gcflags=all=-N", "-gcflags=.=-N -l", "-o", binFile, ".")
-		}
-		buildCmd.Dir = filepath.Dir(entryFile)
-	}
-	buildCmd.Env = os.Environ()
-	platform.ConfigureProcessGroup(buildCmd)
-	if buildOut, buildErr := buildCmd.CombinedOutput(); buildErr != nil {
+	program, err := buildForDebugging(parentCtx, lang, o, binFile)
+	if err != nil {
 		_ = os.Remove(outFile)
-		return nil, DebugStep{}, nil, true, fmt.Errorf("build failed: %s", strings.TrimSpace(string(buildOut)))
+		return nil, DebugStep{}, nil, true, err
 	}
 
-	cmd := exec.Command(lldbBin, "--no-lldbinit", "--no-use-colors", binFile)
-	cmd.Env = os.Environ()
+	cmd := exec.Command(lldbBin, "--no-lldbinit", "--no-use-colors", program)
+	cmd.Dir = o.dir()
+	cmd.Env = programEnv(o)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, DebugStep{}, nil, true, err
@@ -119,6 +71,7 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, 
 		return nil, DebugStep{}, nil, true, err
 	}
 
+	defer context.AfterFunc(parentCtx, func() { _ = cmd.Process.Kill() })()
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
@@ -155,7 +108,7 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, 
 	} else {
 		_, _ = l.runCmd("breakpoint set -n " + entrySym)
 	}
-	for fp, lines := range breakpoints {
+	for fp, lines := range o.Breakpoints {
 		for ln, on := range lines {
 			if on && ln > 0 {
 				_ = l.SetBreakpoint(fp, ln, lookupBreakpointCond(fp, ln))
@@ -163,17 +116,21 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, 
 		}
 	}
 
-	launchCmd := fmt.Sprintf("process launch --stdout %q --stderr %q", outFile, outFile)
+	in, out := os.DevNull, outFile
+	if o.TTY != "" {
+		in, out = o.TTY, o.TTY
+	}
+	launchCmd := fmt.Sprintf("process launch --stdin %q --stdout %q --stderr %q", in, out, out)
 	if isGoTest && targetName != "" && targetName != "main" {
-		launchCmd = fmt.Sprintf("process launch --stdout %q --stderr %q -- -test.run=^%s$", outFile, outFile, targetName)
+		launchCmd += fmt.Sprintf(" -- -test.run=^%s$", targetName)
 	}
 	runLines, err := l.runCmd(launchCmd)
 	if err != nil {
 		l.Close()
 		return nil, DebugStep{}, nil, true, err
 	}
-	step, out, exited := l.inspectStop(runLines, "Started "+entrySym)
-	return l, step, out, exited, nil
+	step, output, exited := l.inspectStop(runLines, "Started "+entrySym)
+	return l, step, output, exited, nil
 }
 
 func (l *lldbBackend) SetBreakpoint(filePath string, line int, cond string) error {
@@ -252,8 +209,7 @@ func (l *lldbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *Debug
 	if head == "q" || head == "quit" || head == "exit" {
 		l.Close()
 		exStep := DebugStep{
-			Note:   "lldb: session closed",
-			Frames: []DebugFrame{{Index: 0, FuncName: "<exited>"}},
+			Note: "lldb: session closed",
 		}
 		return []string{"lldb session closed."}, &exStep, true, nil
 	}
@@ -268,6 +224,8 @@ func (l *lldbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *Debug
 	}
 	return lines, &step, exited, nil
 }
+
+func (l *lldbBackend) Interrupt() error { return l.cmd.Process.Signal(os.Interrupt) }
 
 func (l *lldbBackend) runCmd(command string) ([]string, error) {
 	l.seq++
@@ -306,8 +264,7 @@ func (l *lldbBackend) inspectStop(respLines []string, fallbackNote string) (Debu
 		low := strings.ToLower(ln)
 		if strings.Contains(low, "exited with status") || strings.Contains(low, "process has exited") {
 			return DebugStep{
-				Line: 1, Note: "lldb: " + strings.TrimSpace(ln),
-				Frames: []DebugFrame{{Index: 0, FuncName: "<exited>", Line: 1}},
+				Note: "lldb: " + strings.TrimSpace(ln),
 			}, outLines, true
 		}
 	}
@@ -359,7 +316,7 @@ func (l *lldbBackend) inspectStop(respLines []string, fallbackNote string) (Debu
 		}
 	}
 
-	step := DebugStep{Line: 1, Note: fallbackNote, Frames: frames}
+	step := DebugStep{Note: fallbackNote, Frames: frames}
 	if len(frames) > 0 {
 		step.FilePath = frames[0].FilePath
 		step.Line = frames[0].Line
@@ -449,14 +406,13 @@ func (l *lldbBackend) Eval(expr string, frameIdx int) (string, string) {
 }
 
 func (l *lldbBackend) Close() {
-	if l.stdin != nil {
-		_, _ = io.WriteString(l.stdin, "quit\n")
-		_ = l.stdin.Close()
+	if !l.closing.CompareAndSwap(false, true) {
+		return
 	}
-	if l.cmd != nil && l.cmd.Process != nil {
-		_ = l.cmd.Process.Kill()
-		_ = l.cmd.Wait()
-	}
+	_, _ = io.WriteString(l.stdin, "quit\n")
+	_ = l.stdin.Close()
+	_ = l.cmd.Process.Kill()
+	_ = l.cmd.Wait()
 	_ = os.Remove(l.binFile)
 	_ = os.Remove(l.binFile + ".o")
 	_ = os.Remove(l.outFile)

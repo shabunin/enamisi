@@ -38,3 +38,27 @@ func ConfigureProcessGroup(cmd *exec.Cmd) {
 	}
 	cmd.WaitDelay = 2 * time.Second
 }
+
+// ProcessAlive reports whether a process with this pid exists.
+func ProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
+}
+
+// StopGracefully makes a cancelled command receive SIGTERM, so it can clean up, before it is killed.
+// Call it after ConfigureProcessGroup.
+func StopGracefully(cmd *exec.Cmd) {
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 5 * time.Second
+}
+
+// ShellArgv is the command line that has the shell run a script.
+func ShellArgv(script string) []string { return []string{ShellName(), "-c", script} }

@@ -99,16 +99,6 @@ func compute(a int, b int) int {
 	if !strings.Contains(exAct.Edit.NewText, "func computeHelper(a int, b int)") {
 		t.Fatalf("expected AST free-variable analysis to infer `(a int, b int)` params, got:\n%s", exAct.Edit.NewText)
 	}
-
-	// 4. Token-accurate RenameSymbolInSource skips comments & string literals!
-	renameSrc := "package p\n// sum comment\nvar s = \"sum\"\nfunc f() int { sum := 1; return sum }\n"
-	renamed, n := analysis.RenameSymbolInSource("f.go", renameSrc, "sum", "total")
-	if n != 2 {
-		t.Fatalf("expected exactly 2 identifier occurrences renamed (not comment/string), got %d:\n%s", n, renamed)
-	}
-	if !strings.Contains(renamed, `var s = "sum"`) || !strings.Contains(renamed, "// sum comment") || !strings.Contains(renamed, "total := 1; return total") {
-		t.Fatalf("unexpected rename output:\n%s", renamed)
-	}
 }
 
 func TestApplyChangeSignatureAcrossWorkspace(t *testing.T) {

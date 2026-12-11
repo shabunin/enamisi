@@ -4,18 +4,23 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
-	"time"
+	"sync/atomic"
 
 	"charm-ide/internal/analysis"
+	"charm-ide/internal/cbuild"
 	"charm-ide/internal/platform"
+	"charm-ide/internal/term"
 )
 
 type gdbBackend struct {
@@ -28,74 +33,35 @@ type gdbBackend struct {
 	regNames []string
 	bpNums   map[string]int
 	seq      int
+	pid      atomic.Int64 // of the program, while it runs
+	closing  atomic.Bool
 }
 
 func (g *gdbBackend) Name() string {
 	return "gdb"
 }
 
-func startGDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, targetName string, breakpoints map[string]map[int]bool) (DebugBackend, DebugStep, []string, bool, error) {
+func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (DebugBackend, DebugStep, []string, bool, error) {
+	entryFile, targetName := o.File, o.Target
 	gdbBin, err := resolveTool("gdb")
 	if err != nil {
 		return nil, DebugStep{}, nil, true, fmt.Errorf("gdb not installed (%s)", platform.InstallHint())
 	}
 
-	binFile := filepath.Join(os.TempDir(), fmt.Sprintf("charm_gdb_%d%s", time.Now().UnixNano(), platform.ExeSuffix()))
+	binFile := platform.TempFile("charm_gdb" + platform.ExeSuffix())
 	outFile := binFile + ".out"
-	_ = os.WriteFile(outFile, nil, 0o644)
-
-	timeout := 90 * time.Second
-	if lang == analysis.LangGo {
-		timeout = 5 * time.Minute
-	}
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parentCtx, timeout)
-	defer cancel()
+	_ = os.WriteFile(outFile, nil, 0o600)
 
 	isGoTest := lang == analysis.LangGo && isGoTestTarget(entryFile, targetName)
-	var buildCmd *exec.Cmd
-	switch lang {
-	case analysis.LangASM:
-		asBin, err1 := resolveTool("as")
-		ldBin, err2 := resolveTool("ld")
-		if err1 != nil || err2 != nil {
-			return nil, DebugStep{}, nil, true, fmt.Errorf("as/ld not installed (%s)", platform.InstallHint())
-		}
-		objFile := binFile + ".o"
-		if out, aerr := exec.CommandContext(ctx, asBin, "-g", "-o", objFile, entryFile).CombinedOutput(); aerr != nil {
-			_ = os.Remove(outFile)
-			return nil, DebugStep{}, nil, true, fmt.Errorf("as failed: %s", strings.TrimSpace(string(out)))
-		}
-		buildCmd = exec.CommandContext(ctx, ldBin, "-o", binFile, objFile)
-	case analysis.LangC:
-		ccBin, _ := platform.ResolveCCompiler()
-		if ccBin == "" {
-			return nil, DebugStep{}, nil, true, fmt.Errorf("C compiler (gcc/clang) not installed (%s)", platform.InstallHint())
-		}
-		buildCmd = exec.CommandContext(ctx, ccBin, "-g", "-O0", entryFile, "-o", binFile)
-	default: // Go fallback via gdb
-		goBin, err := resolveTool("go")
-		if err != nil {
-			return nil, DebugStep{}, nil, true, fmt.Errorf("go not installed (%s)", platform.InstallHint())
-		}
-		if isGoTest {
-			buildCmd = exec.CommandContext(ctx, goBin, "test", "-c", "-gcflags=all=-N", "-o", binFile, ".")
-		} else {
-			buildCmd = exec.CommandContext(ctx, goBin, "build", "-gcflags=all=-N", "-gcflags=.=-N -l", "-o", binFile, ".")
-		}
-		buildCmd.Dir = filepath.Dir(entryFile)
-	}
-	buildCmd.Env = os.Environ()
-	platform.ConfigureProcessGroup(buildCmd)
-	if buildOut, buildErr := buildCmd.CombinedOutput(); buildErr != nil {
+	program, err := buildForDebugging(parentCtx, lang, o, binFile)
+	if err != nil {
 		_ = os.Remove(outFile)
-		return nil, DebugStep{}, nil, true, fmt.Errorf("build failed: %s", strings.TrimSpace(string(buildOut)))
+		return nil, DebugStep{}, nil, true, err
 	}
 
-	cmd := exec.Command(gdbBin, "-q", "-nx", "-i=mi2", binFile)
-	cmd.Env = os.Environ()
+	cmd := exec.Command(gdbBin, "-q", "-nx", "-i=mi2", program)
+	cmd.Dir = o.dir()
+	cmd.Env = programEnv(o)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, DebugStep{}, nil, true, err
@@ -109,6 +75,7 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, t
 		return nil, DebugStep{}, nil, true, err
 	}
 
+	defer context.AfterFunc(parentCtx, func() { _ = cmd.Process.Kill() })()
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
@@ -135,7 +102,10 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, t
 	entrySym := targetName
 	if entrySym == "" {
 		if lang == analysis.LangASM {
-			entrySym = "_start"
+			entrySym = "main"
+			if src, err := os.ReadFile(entryFile); err == nil && reAsmStart.Match(src) {
+				entrySym = "_start"
+			}
 		} else if lang == analysis.LangGo {
 			entrySym = "main.main"
 		} else {
@@ -154,7 +124,7 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, t
 	} else {
 		_, _ = g.sendCmd("-break-insert " + entrySym)
 	}
-	for fp, lines := range breakpoints {
+	for fp, lines := range o.Breakpoints {
 		for ln, on := range lines {
 			if on && ln > 0 {
 				_ = g.SetBreakpoint(fp, ln, lookupBreakpointCond(fp, ln))
@@ -167,7 +137,15 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, entryFile, t
 	if isGoTest && targetName != "" && targetName != "main" {
 		runArgs = fmt.Sprintf("-test.run=^%s$ ", targetName)
 	}
-	records, err := g.sendExecCmd(fmt.Sprintf(`-interpreter-exec console "run %s> %s 2>&1"`, runArgs, outFile))
+	launch := fmt.Sprintf(`-interpreter-exec console "run %s< %s > %s 2>&1"`, runArgs, os.DevNull, outFile)
+	if o.TTY != "" {
+		_, _ = g.sendCmd("-inferior-tty-set " + o.TTY)
+		if runArgs != "" {
+			_, _ = g.sendCmd("-exec-arguments " + runArgs)
+		}
+		launch = "-exec-run"
+	}
+	records, err := g.sendExecCmd(launch)
 	if err != nil {
 		g.Close()
 		return nil, DebugStep{}, nil, true, err
@@ -185,9 +163,9 @@ func (g *gdbBackend) SetBreakpoint(filePath string, line int, cond string) error
 	if cond != "" {
 		esc := strings.ReplaceAll(cond, `\`, `\\`)
 		esc = strings.ReplaceAll(esc, `"`, `\"`)
-		cmd = fmt.Sprintf(`-break-insert -c "%s" %s:%d`, esc, filePath, line)
+		cmd = fmt.Sprintf(`-break-insert -f -c "%s" --source %q --line %d`, esc, filePath, line)
 	} else {
-		cmd = fmt.Sprintf("-break-insert %s:%d", filePath, line)
+		cmd = fmt.Sprintf("-break-insert -f --source %q --line %d", filePath, line)
 	}
 	recs, err := g.sendCmd(cmd)
 	if err != nil {
@@ -243,8 +221,36 @@ func (g *gdbBackend) SwitchGoroutine(id int) (DebugStep, error) {
 }
 
 func (g *gdbBackend) SetWatchpoint(expr string) error {
-	_, err := g.sendCmd("-break-watch " + strings.TrimSpace(expr))
+	recs, err := g.sendCmd(fmt.Sprintf("-break-watch %q", strings.TrimSpace(expr)))
+	for _, r := range recs {
+		if strings.HasPrefix(r, "^error") {
+			return errors.New(parseMIFields(r)["msg"])
+		}
+	}
 	return err
+}
+
+// Interrupt signals the program, which makes gdb stop it.
+func (g *gdbBackend) Interrupt() error {
+	pid := int(g.pid.Load())
+	if pid <= 0 {
+		return errors.New("the program's process is not known")
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Signal(os.Interrupt)
+}
+
+// notice reads what every record may tell.
+func (g *gdbBackend) notice(record string) {
+	if strings.HasPrefix(record, "=thread-group-started") {
+		pid, _ := strconv.ParseInt(parseMIFields(record)["pid"], 10, 64)
+		g.pid.Store(pid)
+	} else if strings.HasPrefix(record, "=thread-group-exited") {
+		g.pid.Store(0)
+	}
 }
 
 func (g *gdbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *DebugStep, bool, error) {
@@ -257,8 +263,7 @@ func (g *gdbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *DebugS
 	if head == "q" || head == "quit" || head == "exit" {
 		g.Close()
 		exStep := DebugStep{
-			Note:   "gdb: session closed",
-			Frames: []DebugFrame{{Index: 0, FuncName: "<exited>"}},
+			Note: "gdb: session closed",
 		}
 		return []string{"gdb session closed."}, &exStep, true, nil
 	}
@@ -291,6 +296,11 @@ func (g *gdbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *DebugS
 			out = append(out, strings.TrimRight(ln, "\r"))
 		}
 	}
+	for _, r := range recs {
+		if strings.HasPrefix(r, "^error") {
+			return out, nil, false, nil
+		}
+	}
 	step, _, exited := g.inspectStop(recs, "")
 	if len(out) == 0 && step.Note != "" {
 		out = []string{step.Note}
@@ -308,6 +318,7 @@ func (g *gdbBackend) sendConsoleCmd(mi string) ([]string, error) {
 	sawStopped := false
 	for g.scanner.Scan() {
 		ln := g.scanner.Text()
+		g.notice(ln)
 		trimmed := strings.TrimSpace(ln)
 		if strings.HasPrefix(trimmed, "^running") || strings.HasPrefix(trimmed, "*running") {
 			sawRunning = true
@@ -330,6 +341,7 @@ func (g *gdbBackend) readUntilPrompt() []string {
 	var lines []string
 	for g.scanner.Scan() {
 		ln := g.scanner.Text()
+		g.notice(ln)
 		if strings.TrimSpace(ln) == "(gdb)" {
 			break
 		}
@@ -353,6 +365,7 @@ func (g *gdbBackend) sendExecCmd(mi string) ([]string, error) {
 	var all []string
 	for g.scanner.Scan() {
 		ln := g.scanner.Text()
+		g.notice(ln)
 		all = append(all, ln)
 		if strings.HasPrefix(ln, "*stopped") || strings.HasPrefix(ln, "^error") {
 			// Drain up to next (gdb) prompt
@@ -363,13 +376,15 @@ func (g *gdbBackend) sendExecCmd(mi string) ([]string, error) {
 				}
 				all = append(all, next)
 			}
-			break
+			return all, nil
 		}
 	}
-	return all, nil
+	return all, errors.New("gdb has ended")
 }
 
 var (
+	reAsmStart = regexp.MustCompile(`(?m)^\s*_start\s*:`)
+	reMIThread = regexp.MustCompile(`id="(\d+)",target-id="((?:[^"\\]|\\.)*)",(?:details="[^"]*",)?(?:name="[^"]*",)?frame=\{([^}]*)\}`)
 	reMIField  = regexp.MustCompile(`([a-zA-Z0-9_-]+)="((?:[^"\\]|\\.)*)"`)
 	reMIFrame  = regexp.MustCompile(`frame=\{([^}]*)\}`)
 	reMIVar    = regexp.MustCompile(`\{name="((?:[^"\\]|\\.)*)"(?:,arg="1")?(?:,type="((?:[^"\\]|\\.)*)")?(?:,value="((?:[^"\\]|\\.)*)")?\}`)
@@ -439,13 +454,12 @@ func (g *gdbBackend) readOutputLines() []string {
 	return strings.Split(txt, "\n")
 }
 
-var interestingAArch64Regs = map[string]bool{
-	"x0": true, "x1": true, "x2": true, "x3": true, "x4": true,
-	"x5": true, "x6": true, "x8": true, "x19": true, "x29": true,
-	"x30": true, "sp": true, "pc": true, "cpsr": true,
-}
+var asmRegisters = map[string][]string{
+	"amd64": {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rip", "eflags"},
+	"arm64": {"x0", "x1", "x2", "x3", "x4", "x5", "x6", "x8", "x19", "x29", "x30", "sp", "pc", "cpsr"},
+}[runtime.GOARCH]
 
-func (g *gdbBackend) readAArch64Regs() []DebugVariable {
+func (g *gdbBackend) readRegisters() []DebugVariable {
 	if len(g.regNames) == 0 {
 		g.loadRegNames()
 	}
@@ -464,12 +478,12 @@ func (g *gdbBackend) readAArch64Regs() []DebugVariable {
 				continue
 			}
 			name := g.regNames[num]
-			if !interestingAArch64Regs[name] {
+			if !slices.Contains(asmRegisters, name) {
 				continue
 			}
 			vars = append(vars, DebugVariable{
 				Name:  name,
-				Type:  "aarch64",
+				Type:  "register",
 				Value: unescapeMI(m[2]),
 				Scope: "reg",
 			})
@@ -512,7 +526,7 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 		}
 		if strings.HasPrefix(r, "^error") {
 			ef := parseMIFields(r)
-			return DebugStep{Note: "gdb error: " + ef["msg"]}, outLines, true
+			return DebugStep{Note: "gdb: " + ef["msg"]}, outLines, strings.Contains(ef["msg"], "not being run")
 		}
 	}
 	if strings.HasPrefix(reason, "exited") {
@@ -521,9 +535,16 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 			note = fmt.Sprintf("Process exited (code %s)", code)
 		}
 		return DebugStep{
-			Note:   note,
-			Frames: []DebugFrame{{Index: 0, FuncName: "<exited>"}},
+			Note: note,
 		}, outLines, true
+	}
+
+	signal := ""
+	switch {
+	case stopFields["signal-name"] != "":
+		signal = fmt.Sprintf("%s (%s) ", stopFields["signal-name"], stopFields["signal-meaning"])
+	case strings.Contains(reason, "watchpoint"):
+		signal = fmt.Sprintf("%s: %s -> %s ", stopFields["exp"], stopFields["old"], stopFields["new"])
 	}
 
 	// Fetch real stack frames
@@ -554,16 +575,18 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 		}
 	}
 
-	// Fetch real local variables (or live AArch64 registers for ASM) per frame
+	// Fetch real local variables (or registers for assembly) per frame
 	if g.lang == analysis.LangASM {
-		regs := g.readAArch64Regs()
+		regs := g.readRegisters()
 		if len(frames) == 0 {
 			ln, _ := strconv.Atoi(stopFields["line"])
 			fp := stopFields["fullname"]
 			if fp == "" {
 				fp = stopFields["file"]
 			}
-			frames = []DebugFrame{{Index: 0, FuncName: stopFields["func"], FilePath: fp, Line: ln, Vars: regs}}
+			if stopFields["func"] != "" {
+				frames = []DebugFrame{{FuncName: stopFields["func"], FilePath: fp, Line: ln, Vars: regs}}
+			}
 		} else {
 			frames[0].Vars = regs
 		}
@@ -574,7 +597,9 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 			if fp == "" {
 				fp = stopFields["file"]
 			}
-			frames = []DebugFrame{{Index: 0, FuncName: stopFields["func"], FilePath: fp, Line: ln, Vars: g.readFrameVariables(0)}}
+			if stopFields["func"] != "" {
+				frames = []DebugFrame{{FuncName: stopFields["func"], FilePath: fp, Line: ln, Vars: g.readFrameVariables(0)}}
+			}
 		} else {
 			maxFrames := len(frames)
 			if maxFrames > 6 {
@@ -586,10 +611,13 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 		}
 	}
 
+	if len(frames) == 0 {
+		return DebugStep{Note: fallbackNote}, outLines, false
+	}
 	top := frames[0]
 	note := fallbackNote
 	if top.FuncName != "" && top.Line > 0 {
-		note = fmt.Sprintf("gdb stopped at %s (%s:%d)", top.FuncName, filepath.Base(top.FilePath), top.Line)
+		note = fmt.Sprintf("gdb: %sstopped at %s (%s:%d)", signal, top.FuncName, filepath.Base(top.FilePath), top.Line)
 	} else if reason != "" {
 		note = "gdb: " + reason
 	}
@@ -599,10 +627,25 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 		FilePath: top.FilePath,
 		Note:     note,
 		Frames:   frames,
-		Goroutines: []DebugGoroutine{
-			{ID: 1, State: "stopped", FuncName: top.FuncName, FilePath: top.FilePath, Line: top.Line, Current: true},
-		},
+
+		Goroutines: g.threads(),
 	}, outLines, false
+}
+
+// threads lists the program's threads.
+func (g *gdbBackend) threads() []DebugGoroutine {
+	var out []DebugGoroutine
+	recs, _ := g.sendCmd("-thread-info")
+	for _, r := range recs {
+		current := parseMIFields(r)["current-thread-id"]
+		for _, m := range reMIThread.FindAllStringSubmatch(r, -1) {
+			id, _ := strconv.Atoi(m[1])
+			f := parseMIFields(m[3])
+			line, _ := strconv.Atoi(f["line"])
+			out = append(out, DebugGoroutine{ID: id, State: unescapeMI(m[2]), FuncName: f["func"], FilePath: f["fullname"], Line: line, Current: m[1] == current})
+		}
+	}
+	return out
 }
 
 func (g *gdbBackend) StepOver() (DebugStep, []string, bool, error) {
@@ -673,15 +716,85 @@ func (g *gdbBackend) Eval(expr string, frameIdx int) (string, string) {
 }
 
 func (g *gdbBackend) Close() {
-	if g.stdin != nil {
-		_, _ = io.WriteString(g.stdin, "-gdb-exit\n")
-		_ = g.stdin.Close()
+	if !g.closing.CompareAndSwap(false, true) {
+		return
 	}
-	if g.cmd != nil && g.cmd.Process != nil {
-		_ = g.cmd.Process.Kill()
-		_ = g.cmd.Wait()
+	// gdb does not read commands while the program runs, and killing gdb kills what it started.
+	if pid := int(g.pid.Load()); pid > 0 {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
 	}
+	_ = g.cmd.Process.Kill()
+	_ = g.stdin.Close()
+	_ = g.cmd.Wait()
 	_ = os.Remove(g.outFile)
 	_ = os.Remove(g.binFile)
 	_ = os.Remove(g.binFile + ".o")
+}
+
+// buildError is what the compiler had to say.
+type buildError string
+
+func (e buildError) Error() string { return "build failed: " + string(e) }
+
+// buildForDebugging compiles a program without optimizations, as bin, or has its project build it.
+// It returns the program's path.
+func buildForDebugging(ctx context.Context, lang analysis.Lang, o Options, bin string) (string, error) {
+	file := o.File
+	c := Command{Dir: filepath.Dir(file)}
+	switch lang {
+	case analysis.LangASM, analysis.LangC:
+		project, ok, err := projectCommand(ctx, o.dir(), file, o.Program)
+		switch {
+		case err != nil:
+			return "", err
+		case ok:
+			c = project
+		case lang == analysis.LangASM:
+			if c.Steps, err = AsmBuildSteps(file, bin); err != nil {
+				return "", err
+			}
+		default:
+			args, err := CBuildArgs(file, bin, "-O0")
+			if err != nil {
+				return "", err
+			}
+			c.Steps = [][]string{args}
+		}
+	default:
+		goBin, err := needTool("go")
+		if err != nil {
+			return "", err
+		}
+		if isGoTestTarget(file, o.Target) {
+			c.Steps = [][]string{{goBin, "test", "-c", "-gcflags=all=-N", "-o", bin, "."}}
+		} else {
+			c.Steps = [][]string{{goBin, "build", "-buildvcs=false", "-gcflags=all=-N", "-gcflags=.=-N -l", "-o", bin, "."}}
+		}
+	}
+	for _, argv := range c.Steps {
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Dir = c.Dir
+		platform.ConfigureProcessGroup(cmd)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return "", buildError(strings.TrimSpace(string(out)))
+		}
+	}
+	if c.Program == nil {
+		return bin, nil
+	}
+	program, err := c.Program(ctx)
+	if err == nil && !cbuild.HasDebugInfo(program) {
+		err = buildError(filepath.Base(program) + " has no debug information: the project must compile it with -g")
+	}
+	return program, err
+}
+
+// programEnv is the environment for a program that runs in the debugger.
+func programEnv(o Options) []string {
+	if o.TTY == "" {
+		return os.Environ()
+	}
+	return term.Environ()
 }

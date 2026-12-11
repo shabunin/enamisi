@@ -1,17 +1,15 @@
 package debugger
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"charm-ide/internal/analysis"
+	"charm-ide/internal/cbuild"
 	"charm-ide/internal/platform"
 )
 
@@ -85,6 +83,9 @@ type DebugBackend interface {
 	SwitchGoroutine(id int) (DebugStep, error)
 	SetWatchpoint(expr string) error
 	ExecConsole(cmd string, frameIdx int) ([]string, *DebugStep, bool, error)
+	// Interrupt stops the program while one of the calls above waits for it. It may be called from
+	// another goroutine than theirs, as may Close.
+	Interrupt() error
 	Close()
 }
 
@@ -95,6 +96,7 @@ type DebugSession struct {
 	EntryFile      string
 	Active         bool
 	Paused         bool
+	Running        bool // an action is waiting for the program to stop
 	Exited         bool
 	StepIdx        int
 	SelectedFrame  int
@@ -109,6 +111,7 @@ type DebugSession struct {
 	Steps          []DebugStep
 
 	backend DebugBackend
+	pending []func() // what to tell the backend once the program stops
 }
 
 func resolveTool(name string) (string, error) {
@@ -116,258 +119,6 @@ func resolveTool(name string) (string, error) {
 		return p, nil
 	}
 	return "", fmt.Errorf("%s not found in PATH", name)
-}
-
-// RunNativeFile compiles and runs a real ASM, C, Python, or Go file using the native OS toolchains.
-func RunNativeFile(projectRoot, filePath string) ([]string, string) {
-	return RunNativeFileContext(context.Background(), projectRoot, filePath)
-}
-
-// RunNativeFileContext compiles and runs a native file using parentCtx for cancellation.
-func RunNativeFileContext(parentCtx context.Context, projectRoot, filePath string) ([]string, string) {
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	lang := analysis.DetectLang(filePath)
-	timeout := 90 * time.Second
-	if lang == analysis.LangGo {
-		timeout = 5 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(parentCtx, timeout)
-	defer cancel()
-
-	start := time.Now()
-	var cmdLine string
-	var outBuf bytes.Buffer
-	var runErr error
-
-	runExec := func(dir, bin string, args ...string) error {
-		c := exec.CommandContext(ctx, bin, args...)
-		c.Dir = dir
-		c.Env = os.Environ()
-		platform.ConfigureProcessGroup(c)
-		c.Stdout = &outBuf
-		c.Stderr = &outBuf
-		return c.Run()
-	}
-
-	switch lang {
-	case analysis.LangASM:
-		asBin, err1 := resolveTool("as")
-		ldBin, err2 := resolveTool("ld")
-		ccBin, _ := platform.ResolveCCompiler()
-		obj := filepath.Join(os.TempDir(), "charm_run_asm.o")
-		bin := filepath.Join(os.TempDir(), "charm_run_asm"+platform.ExeSuffix())
-		if runtime.GOOS == "darwin" && ccBin != "" {
-			cmdLine = fmt.Sprintf("%s -g %q -o %s && %s", ccBin, filePath, bin, bin)
-			runErr = runExec(projectRoot, ccBin, "-g", filePath, "-o", bin)
-			if runErr == nil {
-				runErr = runExec(projectRoot, bin)
-			}
-		} else {
-			if err1 != nil || err2 != nil {
-				return []string{"Assembler/linker (as/ld) not installed — " + platform.InstallHint()}, "Missing as/ld"
-			}
-			cmdLine = fmt.Sprintf("%s -g -o %s %q && %s -o %s %s && %s", asBin, obj, filePath, ldBin, bin, obj, bin)
-			runErr = runExec(projectRoot, asBin, "-g", "-o", obj, filePath)
-			if runErr == nil {
-				runErr = runExec(projectRoot, ldBin, "-o", bin, obj)
-			}
-			if runErr == nil {
-				runErr = runExec(projectRoot, bin)
-			}
-		}
-
-	case analysis.LangC:
-		ccBin, ccName := platform.ResolveCCompiler()
-		if ccBin == "" {
-			return []string{"C compiler (gcc/clang) not installed — " + platform.InstallHint()}, "Missing gcc/clang"
-		}
-		bin := filepath.Join(os.TempDir(), "charm_run_c"+platform.ExeSuffix())
-		cmdLine = fmt.Sprintf("%s -O2 -Wall -Wextra %q -o %s && %s", ccName, filePath, bin, bin)
-		runErr = runExec(projectRoot, ccBin, "-O2", "-Wall", "-Wextra", filePath, "-lm", "-o", bin)
-		if runErr == nil {
-			runErr = runExec(projectRoot, bin)
-		}
-
-	case analysis.LangPython:
-		pyBin, err := resolveTool("python3")
-		if err != nil {
-			return []string{"python3 not installed — " + platform.InstallHint()}, "Missing python3"
-		}
-		cmdLine = fmt.Sprintf("%s %q", filepath.Base(pyBin), filePath)
-		runErr = runExec(projectRoot, pyBin, filePath)
-
-	default: // Go
-		goBin, err := resolveTool("go")
-		if err != nil {
-			return []string{"go not installed — " + platform.InstallHint()}, "Missing go"
-		}
-		pkgDir := filepath.Dir(filePath)
-		if pkgDir == "" || pkgDir == "." {
-			pkgDir = projectRoot
-		}
-		cmdLine = `go run -gcflags=all=-N .`
-		runErr = runExec(pkgDir, goBin, "run", "-gcflags=all=-N", ".")
-	}
-
-	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
-	lines := []string{"$ " + cmdLine}
-	raw := strings.TrimRight(outBuf.String(), "\n")
-	if raw != "" {
-		lines = append(lines, strings.Split(raw, "\n")...)
-	}
-	if parentCtx.Err() == context.Canceled {
-		return append(lines, "[cancelled]"), fmt.Sprintf("Cancelled (%.1fms)", elapsed)
-	}
-	if ctx.Err() == context.DeadlineExceeded {
-		return append(lines, fmt.Sprintf("[timed out after %v]", timeout)), fmt.Sprintf("Timed out (%.1fms)", elapsed)
-	}
-	if runErr != nil {
-		return lines, fmt.Sprintf("Exited with error (%v) in %.1fms", runErr, elapsed)
-	}
-	return lines, fmt.Sprintf("Executed natively via %s in %.1fms ✓", analysis.LangBadge(lang), elapsed)
-}
-
-// BuildNativeFile compiles the active target using the real native OS compiler (as+ld, gcc, go build, or python3 -m py_compile).
-func BuildNativeFile(projectRoot, filePath string) ([]string, string) {
-	return BuildNativeFileContext(context.Background(), projectRoot, filePath)
-}
-
-// BuildNativeFileContext compiles the active target using parentCtx for cancellation.
-func BuildNativeFileContext(parentCtx context.Context, projectRoot, filePath string) ([]string, string) {
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	lang := analysis.DetectLang(filePath)
-	timeout := 90 * time.Second
-	if lang == analysis.LangGo {
-		timeout = 5 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(parentCtx, timeout)
-	defer cancel()
-
-	start := time.Now()
-	var cmdLine string
-	var outBuf bytes.Buffer
-	var runErr error
-
-	runExec := func(dir, bin string, args ...string) error {
-		c := exec.CommandContext(ctx, bin, args...)
-		c.Dir = dir
-		c.Env = os.Environ()
-		platform.ConfigureProcessGroup(c)
-		c.Stdout = &outBuf
-		c.Stderr = &outBuf
-		return c.Run()
-	}
-
-	var builtArtifact string
-	switch lang {
-	case analysis.LangASM:
-		asBin, err1 := resolveTool("as")
-		ldBin, err2 := resolveTool("ld")
-		ccBin, _ := platform.ResolveCCompiler()
-		obj := filepath.Join(os.TempDir(), "charm_build_asm.o")
-		bin := filepath.Join(os.TempDir(), "charm_build_asm"+platform.ExeSuffix())
-		builtArtifact = bin
-		if runtime.GOOS == "darwin" && ccBin != "" {
-			cmdLine = fmt.Sprintf("%s -g %q -o %s", ccBin, filePath, bin)
-			runErr = runExec(projectRoot, ccBin, "-g", filePath, "-o", bin)
-		} else {
-			if err1 != nil || err2 != nil {
-				return []string{"Assembler/linker (as/ld) not installed — " + platform.InstallHint()}, "Missing as/ld"
-			}
-			cmdLine = fmt.Sprintf("%s -g -o %s %q && %s -o %s %s", asBin, obj, filePath, ldBin, bin, obj)
-			runErr = runExec(projectRoot, asBin, "-g", "-o", obj, filePath)
-			if runErr == nil {
-				runErr = runExec(projectRoot, ldBin, "-o", bin, obj)
-			}
-		}
-	case analysis.LangC:
-		ccBin, ccName := platform.ResolveCCompiler()
-		if ccBin == "" {
-			return []string{"C compiler (gcc/clang) not installed — " + platform.InstallHint()}, "Missing gcc/clang"
-		}
-		bin := filepath.Join(os.TempDir(), "charm_build_c"+platform.ExeSuffix())
-		builtArtifact = bin
-		cmdLine = fmt.Sprintf("%s -O2 -Wall -Wextra -g %q -o %s", ccName, filePath, bin)
-		runErr = runExec(projectRoot, ccBin, "-O2", "-Wall", "-Wextra", "-g", filePath, "-lm", "-o", bin)
-	case analysis.LangPython:
-		pyBin, err := resolveTool("python3")
-		if err != nil {
-			return []string{"python3 not installed — " + platform.InstallHint()}, "Missing python3"
-		}
-		cmdLine = fmt.Sprintf("%s -m py_compile %q", filepath.Base(pyBin), filePath)
-		runErr = runExec(projectRoot, pyBin, "-m", "py_compile", filePath)
-	default:
-		goBin, err := resolveTool("go")
-		if err != nil {
-			return []string{"go not installed — " + platform.InstallHint()}, "Missing go"
-		}
-		pkgDir := filepath.Dir(filePath)
-		if pkgDir == "" || pkgDir == "." {
-			pkgDir = projectRoot
-		}
-		bin := filepath.Join(os.TempDir(), "charm_build_go"+platform.ExeSuffix())
-		builtArtifact = bin
-		cmdLine = fmt.Sprintf(`go build -gcflags=all=-N -o %s .`, bin)
-		runErr = runExec(pkgDir, goBin, "build", "-gcflags=all=-N", "-o", bin, ".")
-	}
-
-	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
-	lines := []string{"$ " + cmdLine}
-	raw := strings.TrimRight(outBuf.String(), "\n")
-	if raw != "" {
-		lines = append(lines, strings.Split(raw, "\n")...)
-	}
-	if runErr == nil && builtArtifact != "" {
-		if st, serr := os.Stat(builtArtifact); serr == nil {
-			lines = append(lines, fmt.Sprintf("artifact: %s (%d bytes)", builtArtifact, st.Size()))
-		}
-	}
-	if ctx.Err() == context.DeadlineExceeded {
-		return append(lines, fmt.Sprintf("[timed out after %v]", timeout)), fmt.Sprintf("Build timed out (%.1fms)", elapsed)
-	}
-	if runErr != nil {
-		return lines, fmt.Sprintf("Build failed (%v) in %.1fms", runErr, elapsed)
-	}
-	return lines, fmt.Sprintf("Built natively via %s in %.1fms ✓", analysis.LangBadge(lang), elapsed)
-}
-
-// RunShellCommand executes an arbitrary real OS command via the native host shell in dir.
-func RunShellCommand(dir, script string) ([]string, string) {
-	return RunShellCommandContext(context.Background(), dir, script)
-}
-
-// RunShellCommandContext executes a shell command with cancellation via parentCtx.
-func RunShellCommandContext(parentCtx context.Context, dir, script string) ([]string, string) {
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
-	defer cancel()
-	start := time.Now()
-	c := platform.ShellCommand(ctx, script)
-	c.Dir = dir
-	c.Env = os.Environ()
-	platform.ConfigureProcessGroup(c)
-	var outBuf bytes.Buffer
-	c.Stdout = &outBuf
-	c.Stderr = &outBuf
-	err := c.Run()
-	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
-	lines := []string{"$ " + script}
-	if raw := strings.TrimRight(outBuf.String(), "\n"); raw != "" {
-		lines = append(lines, strings.Split(raw, "\n")...)
-	}
-	if parentCtx.Err() == context.Canceled {
-		return append(lines, "[cancelled]"), fmt.Sprintf("Shell cancelled (%.1fms)", elapsed)
-	}
-	if err != nil {
-		return lines, fmt.Sprintf("Shell exited (%v) in %.1fms", err, elapsed)
-	}
-	return lines, fmt.Sprintf("Shell command completed in %.1fms ✓", elapsed)
 }
 
 // PreferredBackend allows user settings (`prefer_debugger`) to override automatic debugger selection ("auto", "dlv", "gdb", "lldb").
@@ -403,31 +154,38 @@ func lookupBreakpointCond(filePath string, line int) string {
 			return c
 		}
 	}
-	base := filepath.Base(filePath)
-	for fp, m := range BreakpointConds {
-		if filepath.Base(fp) == base {
-			if c := strings.TrimSpace(m[line]); c != "" {
-				return c
-			}
-		}
-	}
 	return ""
 }
 
-// StartSession launches a real live OS debugger (Delve for Go, GDB MI2 / LLDB for C/ASM/Go-fallback, CPython bdb for Python).
-func StartSession(entryFile, src string, targetName string, breakpoints map[string]map[int]bool) *DebugSession {
-	return StartSessionContext(context.Background(), entryFile, src, targetName, breakpoints)
+// Options says what to debug.
+type Options struct {
+	Root        string // project directory
+	File        string
+	Target      string // function to stop in first
+	Breakpoints map[string]map[int]bool
+	Program     string // target of the C project to debug, if the user chose one
+	TTY         string // terminal for the program; without one its input is empty and its output captured
 }
 
-// StartSessionContext launches a real live OS debugger using parentCtx to allow cancelling compilation/launch.
-func StartSessionContext(parentCtx context.Context, entryFile, _ string, targetName string, breakpoints map[string]map[int]bool) *DebugSession {
-	if parentCtx == nil {
-		parentCtx = context.Background()
+func (o Options) dir() string {
+	if o.Root != "" {
+		return o.Root
 	}
+	return filepath.Dir(o.File)
+}
+
+// Launch builds a program and starts it in a debugger: Delve for Go, GDB or LLDB for C and assembly,
+// Python's own bdb for Python. If that fails the session has exited and its step says why.
+func Launch(parentCtx context.Context, o Options) *DebugSession {
+	entryFile, targetName, breakpoints := o.File, o.Target, o.Breakpoints
 	if breakpoints == nil {
 		breakpoints = make(map[string]map[int]bool)
+		o.Breakpoints = breakpoints
 	}
 	lang := analysis.DetectLang(entryFile)
+	if cbuild.IsBuildFile(entryFile) {
+		lang = analysis.LangC
+	}
 
 	var (
 		backend   DebugBackend
@@ -443,21 +201,21 @@ func StartSessionContext(parentCtx context.Context, entryFile, _ string, targetN
 		}
 		preferLLDB := PreferredBackend == "lldb" || (PreferredBackend == "auto" && runtime.GOOS == "darwin")
 		if preferLLDB {
-			b, st, out, ex, e := startLLDBSession(parentCtx, lang, entryFile, targetName, breakpoints)
-			if e == nil || parentCtx.Err() != nil {
+			b, st, out, ex, e := startLLDBSession(parentCtx, lang, o)
+			if e == nil || parentCtx.Err() != nil || errors.As(e, new(buildError)) {
 				return b, st, out, ex, e
 			}
-			gb, gst, gout, gex, ge := startGDBSession(parentCtx, lang, entryFile, targetName, breakpoints)
+			gb, gst, gout, gex, ge := startGDBSession(parentCtx, lang, o)
 			if ge == nil {
 				return gb, gst, gout, gex, nil
 			}
 			return nil, DebugStep{}, nil, true, fmt.Errorf("lldb: %v | gdb: %v", e, ge)
 		}
-		b, st, out, ex, e := startGDBSession(parentCtx, lang, entryFile, targetName, breakpoints)
-		if e == nil || parentCtx.Err() != nil {
+		b, st, out, ex, e := startGDBSession(parentCtx, lang, o)
+		if e == nil || parentCtx.Err() != nil || errors.As(e, new(buildError)) {
 			return b, st, out, ex, e
 		}
-		lb, lst, lout, lex, le := startLLDBSession(parentCtx, lang, entryFile, targetName, breakpoints)
+		lb, lst, lout, lex, le := startLLDBSession(parentCtx, lang, o)
 		if le == nil {
 			return lb, lst, lout, lex, nil
 		}
@@ -468,12 +226,12 @@ func StartSessionContext(parentCtx context.Context, entryFile, _ string, targetN
 	case analysis.LangASM, analysis.LangC:
 		backend, firstStep, output, exited, err = startNativeCDebug()
 	case analysis.LangPython:
-		backend, firstStep, output, exited, err = startPythonSession(entryFile, breakpoints)
+		backend, firstStep, output, exited, err = startPythonSession(parentCtx, o)
 	default: // Go: honor explicit gdb/lldb override, otherwise try Delve first then fallback
 		if PreferredBackend == "gdb" || PreferredBackend == "lldb" {
 			backend, firstStep, output, exited, err = startNativeCDebug()
 		} else {
-			backend, firstStep, output, exited, err = startDelveSession(parentCtx, entryFile, targetName, breakpoints)
+			backend, firstStep, output, exited, err = startDelveSession(parentCtx, o)
 			if err != nil && parentCtx.Err() == nil {
 				nb, nst, nout, nex, nerr := startNativeCDebug()
 				if nerr == nil {
@@ -486,14 +244,6 @@ func StartSessionContext(parentCtx context.Context, entryFile, _ string, targetN
 	}
 
 	if err != nil {
-		errStep := DebugStep{
-			Line:     1,
-			FilePath: entryFile,
-			Note:     "Debugger error: " + err.Error(),
-			Frames: []DebugFrame{
-				{Index: 0, FuncName: targetName, FilePath: entryFile, Line: 1},
-			},
-		}
 		return &DebugSession{
 			BackendName:   "unavailable",
 			TargetName:    targetName,
@@ -506,14 +256,12 @@ func StartSessionContext(parentCtx context.Context, entryFile, _ string, targetN
 			Breakpoints:   breakpoints,
 			Watchpoints:   make(map[string]string),
 			ExpandedVars:  make(map[string]bool),
-			ConsoleLog:    []string{"Debugger launch error: " + err.Error()},
-			Output:        []string{"Debugger launch error: " + err.Error(), platform.InstallHint()},
-			Steps:         []DebugStep{errStep},
+			ConsoleLog:    strings.Split("Cannot debug: "+err.Error(), "\n"),
+			Steps:         []DebugStep{{Note: "Cannot debug: " + err.Error()}},
 		}
 	}
 
 	enrichStepVariableTrees(&firstStep)
-	watches := defaultWatches(lang)
 	sess := &DebugSession{
 		BackendName:   backend.Name(),
 		TargetName:    targetName,
@@ -525,7 +273,7 @@ func StartSessionContext(parentCtx context.Context, entryFile, _ string, targetN
 		SelectedFrame: 0,
 		ActiveSubView: "stack",
 		Breakpoints:   breakpoints,
-		Watches:       watches,
+		Watches:       defaultWatches(lang),
 		Watchpoints:   make(map[string]string),
 		ExpandedVars:  make(map[string]bool),
 		ConsoleLog: []string{
@@ -549,19 +297,15 @@ func initialConsoleBanner(backendName, stopNote string) string {
 	}
 }
 
+// defaultWatches are the registers assembly is debugged with; other languages start with none.
 func defaultWatches(lang analysis.Lang) []string {
-	switch lang {
-	case analysis.LangASM:
-		if runtime.GOARCH == "amd64" {
-			return []string{"$rax", "$rbx", "$rcx", "$rdx", "$rsp", "$rip"}
-		}
-		return []string{"$x0", "$x1", "$x2", "$x19", "$sp", "$pc"}
-	case analysis.LangC:
-		return []string{"fib(10)", "add(19, 23)"}
-	case analysis.LangPython:
-		return []string{"fib(10)", "add(19, 23)"}
+	switch {
+	case lang != analysis.LangASM:
+		return nil
+	case runtime.GOARCH == "amd64":
+		return []string{"$rax", "$rbx", "$rcx", "$rdx", "$rsp", "$rip"}
 	default:
-		return []string{"sum", "fib10"}
+		return []string{"$x0", "$x1", "$x2", "$x19", "$sp", "$pc"}
 	}
 }
 
@@ -821,7 +565,7 @@ func (s *DebugSession) FlattenFrameVarTree(fr *DebugFrame) []VarTreeRow {
 			}
 		}
 
-		displayVal := v.Value
+		var displayVal string
 		if hasChildren && expanded {
 			if v.Type != "" && v.Type != "field" {
 				displayVal = fmt.Sprintf("\x1b[38;5;244m{%s · %d fields}\x1b[0m", v.Type, len(children))
@@ -924,11 +668,19 @@ func FormatVarFullTree(v DebugVariable) []string {
 	return lines
 }
 
-// RunConsoleCommand executes a raw command inside the active debugger's hacker REPL (`(dlv)>`, `(gdb)>`, `(lldb)>`, `(bdb)>`).
+// RunConsoleCommand executes a command of the debugger itself.
 func (s *DebugSession) RunConsoleCommand(rawCmd string) string {
+	return settle(s.StartConsoleCommand(rawCmd))
+}
+
+// StartConsoleCommand is RunConsoleCommand in the manner of Start.
+func (s *DebugSession) StartConsoleCommand(rawCmd string) (wait Wait, msg string) {
 	cmd := strings.TrimSpace(rawCmd)
 	if s == nil || cmd == "" {
-		return ""
+		return nil, ""
+	}
+	if s.Running {
+		return nil, running
 	}
 	prompt := fmt.Sprintf("\x1b[1;38;5;81m(%s)>\x1b[0m %s", s.BackendName, cmd)
 	s.ConsoleLog = append(s.ConsoleLog, prompt)
@@ -944,7 +696,7 @@ func (s *DebugSession) RunConsoleCommand(rawCmd string) string {
 	switch head {
 	case "cls":
 		s.ConsoleLog = nil
-		return fmt.Sprintf("(%s) console cleared", s.BackendName)
+		return nil, fmt.Sprintf("(%s) console cleared", s.BackendName)
 
 	case "tree":
 		if arg == "" {
@@ -952,37 +704,42 @@ func (s *DebugSession) RunConsoleCommand(rawCmd string) string {
 				for _, v := range fr.Vars {
 					s.ConsoleLog = append(s.ConsoleLog, FormatVarFullTree(v)...)
 				}
-				return fmt.Sprintf("(%s) rendered struct tree for %d frame variables", s.BackendName, len(fr.Vars))
+				return nil, fmt.Sprintf("(%s) rendered struct tree for %d frame variables", s.BackendName, len(fr.Vars))
 			}
 		} else {
 			if fr := s.ActiveFrame(); fr != nil {
 				for _, v := range fr.Vars {
 					if v.Name == arg {
 						s.ConsoleLog = append(s.ConsoleLog, FormatVarFullTree(v)...)
-						return fmt.Sprintf("(%s) tree %s", s.BackendName, arg)
+						return nil, fmt.Sprintf("(%s) tree %s", s.BackendName, arg)
 					}
 				}
 			}
 			val, typ := s.EvaluateWatch(arg)
 			v := DebugVariable{Name: arg, Type: typ, Value: val, Scope: "eval"}
 			s.ConsoleLog = append(s.ConsoleLog, FormatVarFullTree(v)...)
-			return fmt.Sprintf("(%s) tree %s", s.BackendName, arg)
+			return nil, fmt.Sprintf("(%s) tree %s", s.BackendName, arg)
 		}
 	}
 
 	if s.backend == nil {
 		s.ConsoleLog = append(s.ConsoleLog, "Process not running (start debugger with Space d or :debug)")
-		return "Process not running"
+		return nil, "Process not running"
 	}
 
-	outLines, newStep, exited, err := s.backend.ExecConsole(cmd, s.SelectedFrame)
+	backend, frame := s.backend, s.SelectedFrame
+	return s.begin(func() func() string {
+		outLines, newStep, exited, err := backend.ExecConsole(cmd, frame)
+		return func() string { return s.consoleDone(cmd, outLines, newStep, exited, err) }
+	})
+}
+
+func (s *DebugSession) consoleDone(cmd string, outLines []string, newStep *DebugStep, exited bool, err error) string {
 	if err != nil {
 		s.ConsoleLog = append(s.ConsoleLog, fmt.Sprintf("Command failed: %v", err))
 		return fmt.Sprintf("(%s) error: %v", s.BackendName, err)
 	}
-	for _, ln := range outLines {
-		s.ConsoleLog = append(s.ConsoleLog, ln)
-	}
+	s.ConsoleLog = append(s.ConsoleLog, outLines...)
 	if newStep != nil {
 		var prevStep *DebugStep
 		if len(s.Steps) > 0 {
@@ -1094,105 +851,165 @@ func (s *DebugSession) ActiveFrame() *DebugFrame {
 	return &st.Frames[idx]
 }
 
-func (s *DebugSession) advanceLive(action string, fn func() (DebugStep, []string, bool, error)) string {
-	if s == nil {
-		return "No active debugger session"
+// Action is something that lets the program run until it stops again.
+type Action string
+
+const (
+	StepOver    Action = "over"
+	StepInto    Action = "into"
+	StepOut     Action = "out"
+	Continue    Action = "continue"
+	RunToCursor Action = "runtocursor"
+)
+
+// Wait waits for the program to stop. Call it from a goroutine of its own, and what it returns from
+// the goroutine that owns the session.
+type Wait func() (done func() string)
+
+const running = "The program is running"
+
+// settle waits for an action that was started.
+func settle(wait Wait, msg string) string {
+	if wait == nil {
+		return msg
 	}
-	if s.StepIdx < len(s.Steps)-1 {
+	return wait()()
+}
+
+// begin marks the session as running until what wait returns is called.
+func (s *DebugSession) begin(wait Wait) (Wait, string) {
+	s.Running = true
+	s.Paused = false
+	return func() func() string {
+		done := wait()
+		return func() string {
+			s.Running = false
+			if s.backend == nil {
+				return "The debugger was stopped"
+			}
+			s.Paused = !s.Exited
+			msg := done()
+			pending := s.pending
+			s.pending = nil
+			if !s.Exited {
+				for _, f := range pending {
+					f()
+				}
+			}
+			return msg
+		}
+	}, ""
+}
+
+// Start begins an action. If wait is nil, it is already over and msg says what happened. The file
+// and line are those of RunToCursor.
+func (s *DebugSession) Start(act Action, filePath string, line int) (wait Wait, msg string) {
+	switch {
+	case s == nil:
+		return nil, "No active debugger session"
+	case s.Running:
+		return nil, running
+	case act != RunToCursor && s.StepIdx < len(s.Steps)-1:
 		s.StepIdx++
 		s.SelectedFrame = 0
-		return fmt.Sprintf("[%s] %s -> %s", s.BackendName, action, s.CurrentStep().Note)
+		return nil, fmt.Sprintf("[%s] history step %d/%d -> %s", s.BackendName, s.StepIdx+1, len(s.Steps), s.CurrentStep().Note)
+	case s.Exited || s.backend == nil:
+		return nil, "The program has ended (x to close the debugger, Space d to start again)"
 	}
-	if s.Exited || s.backend == nil {
-		return fmt.Sprintf("[%s] Process already exited (press x to stop or Space d to restart)", s.BackendName)
+	backend := s.backend
+	var run func() (DebugStep, []string, bool, error)
+	switch act {
+	case StepOver:
+		run = backend.StepOver
+	case StepInto:
+		run = backend.StepInto
+	case StepOut:
+		run = backend.StepOut
+	case Continue:
+		run = backend.Continue
+	case RunToCursor:
+		if filePath == "" || line <= 0 {
+			return nil, "Invalid cursor location for Run to Cursor"
+		}
+		hadBP := s.Breakpoints[filePath][line]
+		if !hadBP {
+			if err := backend.SetBreakpoint(filePath, line, ""); err != nil {
+				return nil, fmt.Sprintf("[%s] Cannot stop at %s:%d: %v", s.BackendName, filepath.Base(filePath), line, err)
+			}
+		}
+		run = func() (DebugStep, []string, bool, error) {
+			step, out, exited, err := backend.Continue()
+			if !hadBP && !exited && err == nil {
+				_ = backend.ClearBreakpoint(filePath, line)
+			}
+			return step, out, exited, err
+		}
+	default:
+		return nil, "Unknown debugger action"
 	}
-	var prevStep *DebugStep
-	if len(s.Steps) > 0 {
-		prev := s.Steps[len(s.Steps)-1]
-		prevStep = &prev
-	}
-	step, out, exited, err := fn()
-	if err != nil {
-		s.Exited = true
-		s.Paused = false
-		return fmt.Sprintf("[%s] %s error: %v", s.BackendName, action, err)
-	}
+	return s.begin(func() func() string {
+		step, out, exited, err := run()
+		return func() string { return s.stopped(act, step, out, exited, err) }
+	})
+}
+
+// stopped records where the program stopped.
+func (s *DebugSession) stopped(act Action, step DebugStep, out []string, exited bool, err error) string {
 	if len(out) > 0 {
 		s.Output = out
 	}
+	if err != nil {
+		s.Exited, s.Paused = true, false
+		return fmt.Sprintf("[%s] %s failed: %v", s.BackendName, act, err)
+	}
+	var prev *DebugStep
+	if n := len(s.Steps); n > 0 {
+		prev = &s.Steps[n-1]
+	}
 	enrichStepVariableTrees(&step)
-	markChangedVariables(prevStep, &step)
-	s.Exited = exited
-	s.Paused = !exited
+	markChangedVariables(prev, &step)
+	s.Exited, s.Paused = exited, !exited
+	s.SelectedFrame = 0
 	s.Steps = append(s.Steps, step)
 	s.StepIdx = len(s.Steps) - 1
-	s.SelectedFrame = 0
-
-	var wpNotes []string
-	if !exited && len(s.Watchpoints) > 0 {
+	var notes []string
+	if !exited {
 		for expr, oldVal := range s.Watchpoints {
 			newVal, _ := s.EvaluateWatch(expr)
 			if newVal != "" && newVal != "<unavailable>" && newVal != oldVal {
 				s.Watchpoints[expr] = newVal
-				wpNotes = append(wpNotes, fmt.Sprintf("watchpoint %s: %s -> %s", expr, oldVal, newVal))
+				notes = append(notes, fmt.Sprintf("%s: %s -> %s", expr, oldVal, newVal))
 			}
 		}
 	}
-	if len(wpNotes) > 0 {
-		step.Note += " · [" + strings.Join(wpNotes, "; ") + "]"
-		s.Steps[s.StepIdx] = step
+	if len(notes) > 0 {
+		step.Note += " · [" + strings.Join(notes, "; ") + "]"
+		s.Steps[s.StepIdx].Note = step.Note
 	}
-	return fmt.Sprintf("[%s] %s -> %s", s.BackendName, action, step.Note)
+	return fmt.Sprintf("[%s] %s -> %s", s.BackendName, act, step.Note)
 }
 
-func (s *DebugSession) StepOver() string {
-	if s == nil || s.backend == nil {
-		return "No live debugger attached"
+// Interrupt stops a running program where it is.
+func (s *DebugSession) Interrupt() string {
+	if s == nil || !s.Running || s.backend == nil {
+		return "The program is not running"
 	}
-	return s.advanceLive("next", s.backend.StepOver)
+	if err := s.backend.Interrupt(); err != nil {
+		return fmt.Sprintf("[%s] Cannot pause: %v", s.BackendName, err)
+	}
+	return "Pausing…"
 }
 
-func (s *DebugSession) StepInto() string {
-	if s == nil || s.backend == nil {
-		return "No live debugger attached"
-	}
-	return s.advanceLive("step", s.backend.StepInto)
-}
+// The following do an action and wait for it.
 
-func (s *DebugSession) StepOut() string {
-	if s == nil || s.backend == nil {
-		return "No live debugger attached"
-	}
-	return s.advanceLive("finish", s.backend.StepOut)
-}
+func (s *DebugSession) StepOver() string { return settle(s.Start(StepOver, "", 0)) }
+func (s *DebugSession) StepInto() string { return settle(s.Start(StepInto, "", 0)) }
+func (s *DebugSession) StepOut() string  { return settle(s.Start(StepOut, "", 0)) }
+func (s *DebugSession) Continue() string { return settle(s.Start(Continue, "", 0)) }
 
-func (s *DebugSession) Continue() string {
-	if s == nil || s.backend == nil {
-		return "No live debugger attached"
-	}
-	return s.advanceLive("continue", s.backend.Continue)
-}
-
-// RunToCursor sets a temporary one-shot breakpoint at (filePath, line), continues execution,
-// and removes the temporary breakpoint once the target stops.
+// RunToCursor continues to a line.
 func (s *DebugSession) RunToCursor(filePath string, line int) string {
-	if s == nil || s.backend == nil || s.Exited {
-		return "No active debugger session"
-	}
-	if filePath == "" || line <= 0 {
-		return "Invalid cursor location for Run to Cursor"
-	}
-	hadBP := s.Breakpoints != nil && s.Breakpoints[filePath] != nil && s.Breakpoints[filePath][line]
-	if !hadBP {
-		if err := s.backend.SetBreakpoint(filePath, line, ""); err != nil {
-			return fmt.Sprintf("[%s] Run to cursor failed to set temp breakpoint at %s:%d: %v", s.BackendName, filepath.Base(filePath), line, err)
-		}
-	}
-	msg := s.advanceLive(fmt.Sprintf("run-to-cursor (%s:%d)", filepath.Base(filePath), line), s.backend.Continue)
-	if !hadBP && !s.Exited && s.backend != nil {
-		_ = s.backend.ClearBreakpoint(filePath, line)
-	}
-	return msg
+	return settle(s.Start(RunToCursor, filePath, line))
 }
 
 // SyncBreakpoint dynamically adds, updates, or removes a breakpoint in the running debugger session.
@@ -1216,6 +1033,10 @@ func (s *DebugSession) SyncBreakpoint(filePath string, line int, enabled bool, c
 	if s.backend == nil || s.Exited {
 		return nil
 	}
+	if s.Running {
+		s.pending = append(s.pending, func() { _ = s.SyncBreakpoint(filePath, line, enabled, cond) })
+		return nil
+	}
 	if enabled {
 		_ = s.backend.ClearBreakpoint(filePath, line)
 		return s.backend.SetBreakpoint(filePath, line, cond)
@@ -1229,6 +1050,9 @@ func (s *DebugSession) SetVariable(name, expr string) string {
 	expr = strings.TrimSpace(expr)
 	if s == nil || s.backend == nil || s.Exited {
 		return "No live paused debugger session"
+	}
+	if s.Running {
+		return running
 	}
 	if name == "" || expr == "" {
 		return "Usage: :setvar <name>=<value>"
@@ -1274,6 +1098,9 @@ func (s *DebugSession) SwitchGoroutine(id int) string {
 	if s == nil || s.backend == nil || s.Exited {
 		return "No live paused debugger session"
 	}
+	if s.Running {
+		return running
+	}
 	step, err := s.backend.SwitchGoroutine(id)
 	if err != nil {
 		return fmt.Sprintf("[%s] Switch goroutine #%d failed: %v", s.BackendName, id, err)
@@ -1310,12 +1137,14 @@ func (s *DebugSession) AddWatchpoint(expr string) string {
 	if !hasWatch {
 		s.Watches = append(s.Watches, expr)
 	}
-	if s.backend != nil && !s.Exited {
-		if err := s.backend.SetWatchpoint(expr); err == nil {
-			return fmt.Sprintf("[%s] Armed hardware/native watchpoint on `%s` (current=%s)", s.BackendName, expr, initVal)
+	if s.backend != nil && !s.Exited && !s.Running {
+		err := s.backend.SetWatchpoint(expr)
+		if err == nil {
+			return fmt.Sprintf("[%s] Will stop when `%s` changes (now %s)", s.BackendName, expr, initVal)
 		}
+		return fmt.Sprintf("[%s] Cannot stop when `%s` changes (%v); it is compared at each stop (now %s)", s.BackendName, expr, err, initVal)
 	}
-	return fmt.Sprintf("[%s] Armed watchpoint on `%s` (current=%s)", s.BackendName, expr, initVal)
+	return fmt.Sprintf("[%s] `%s` is compared at each stop (now %s)", s.BackendName, expr, initVal)
 }
 
 // ReverseStep replays previously recorded real debugger snapshots backward.
@@ -1352,7 +1181,7 @@ func (s *DebugSession) EvaluateWatch(expr string) (string, string) {
 	if expr == "" {
 		return "<empty>", ""
 	}
-	if s != nil && s.backend != nil && !s.Exited && s.StepIdx == len(s.Steps)-1 {
+	if s != nil && s.backend != nil && !s.Exited && !s.Running && s.StepIdx == len(s.Steps)-1 {
 		if val, typ := s.backend.Eval(expr, s.SelectedFrame); val != "" {
 			return val, typ
 		}

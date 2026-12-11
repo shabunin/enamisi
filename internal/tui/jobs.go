@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -106,7 +107,7 @@ func (a *App) startBgJob(kind, label, bottomTab string, work func(ctx context.Co
 
 	go func() {
 		defer cancel()
-		apply := work(ctx)
+		apply := a.runJob(label, ctx, work)
 		wasCancelled := ctx.Err() == context.Canceled
 		a.PostAsync(func() {
 			removed := a.removeBgJob(id)
@@ -127,6 +128,20 @@ func (a *App) startBgJob(kind, label, bottomTab string, work func(ctx context.Co
 	}()
 
 	return id
+}
+
+// runJob runs a job's worker, converting a panic into an error message so the job still finishes.
+func (a *App) runJob(label string, ctx context.Context, work func(context.Context) func()) (apply func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			logPath := writeCrashLog(label, r, debug.Stack())
+			apply = func() {
+				a.panicCount++
+				a.StatusMsg = fmt.Sprintf("Internal error in %s (log: %s)", label, logPath)
+			}
+		}
+	}()
+	return work(ctx)
 }
 
 func (a *App) removeBgJob(id uint64) *BgJob {
@@ -200,8 +215,13 @@ func (a *App) StartStatusTicker() {
 					}
 					a.sysStats = platform.ReadSysStats(a.StartedAt)
 					a.sysStatsAt = time.Now()
+					a.WriteRecovery()
+					if a.pollDiskChanges() {
+						a.Render()
+						return
+					}
 					// Avoid redundant full-frame redraws if a faster async ticker is already active.
-					if len(a.BgJobs) == 0 && !a.TermRunning && !a.DocScan.Active {
+					if len(a.BgJobs) == 0 && !a.DocScan.Active {
 						a.Render()
 					}
 				})
@@ -282,7 +302,7 @@ func (a *App) cancelBgJobKind(kind string) bool {
 // (background jobs + embedded terminal command + background doc scan).
 func (a *App) ActiveTaskCount() int {
 	n := len(a.BgJobs)
-	if a.TermRunning {
+	if a.terminalBusy() {
 		n++
 	}
 	if a.DocScan.Active {
@@ -306,15 +326,14 @@ func (a *App) collectActiveTasks() []bgTaskViewItem {
 			Cancellable: true,
 		})
 	}
-	if a.TermRunning {
+	if name, since, ok := a.terminalTask(); ok {
 		items = append(items, bgTaskViewItem{
 			Key:         "term",
 			Kind:        "terminal",
-			Label:       strings.TrimSpace(a.TermRunningCmd),
-			Detail:      "embedded shell",
+			Label:       name,
+			Detail:      "in the terminal",
 			BottomTab:   "terminal",
-			StartedAt:   a.TermStartedAt,
-			SpinnerIdx:  a.TermSpinIdx,
+			StartedAt:   since,
 			Pct:         -1,
 			Cancellable: true,
 		})
@@ -360,8 +379,8 @@ func (a *App) cancelTaskByKey(key string) bool {
 		}
 		return false
 	}
-	if key == "term" && a.TermRunning {
-		a.CancelEmbeddedTerm()
+	if key == "term" && a.terminalBusy() {
+		a.InterruptTerminal()
 		return true
 	}
 	return false
@@ -520,7 +539,8 @@ func (a *App) renderBgJobsStatusBadge(row, rightEndCol int) string {
 	var mainChip string
 	mainKind := ""
 	mainPayload := ""
-	canCancel := len(a.BgJobs) > 0 || a.TermRunning
+	termName, termSince, termBusy := a.terminalTask()
+	canCancel := len(a.BgJobs) > 0 || termBusy
 
 	switch {
 	case len(a.BgJobs) > 0:
@@ -556,18 +576,16 @@ func (a *App) renderBgJobsStatusBadge(row, rightEndCol int) string {
 			mainChip = fmt.Sprintf("\x1b[1;48;5;237;38;5;81m %s %d%% \x1b[48;5;237m%s\x1b[48;5;237m \x1b[0m", spin, a.DocScan.OverallPct, bar)
 		}
 		mainKind = "btn-scan-progress"
-	case a.TermRunning:
-		spin := docSpinnerFrames[a.TermSpinIdx%len(docSpinnerFrames)]
-		elapsed := formatElapsedCompact(time.Since(a.TermStartedAt))
-		bar := ui.IndeterminateProgressBar(a.TermSpinIdx, barW, "\x1b[38;5;81m", "\x1b[38;5;239m")
-		lbl := strings.TrimSpace(a.TermRunningCmd)
+	case termBusy:
+		elapsed := formatElapsedCompact(time.Since(termSince))
+		lbl := termName
 		if maxLbl > 0 && len(lbl) > maxLbl {
 			lbl = lbl[:maxLbl-1] + "…"
 		}
 		if maxLbl > 0 && lbl != "" {
-			mainChip = fmt.Sprintf("\x1b[1;48;5;237;38;5;81m %s %s %s \x1b[48;5;237m%s\x1b[48;5;237m \x1b[0m", spin, lbl, elapsed, bar)
+			mainChip = fmt.Sprintf("\x1b[1;48;5;237;38;5;81m ▸ %s %s \x1b[0m", lbl, elapsed)
 		} else {
-			mainChip = fmt.Sprintf("\x1b[1;48;5;237;38;5;81m %s %s \x1b[48;5;237m%s\x1b[48;5;237m \x1b[0m", spin, elapsed, bar)
+			mainChip = fmt.Sprintf("\x1b[1;48;5;237;38;5;81m ▸ %s \x1b[0m", elapsed)
 		}
 		mainKind = "btn-job-focus"
 		mainPayload = "terminal"
@@ -686,8 +704,8 @@ func (a *App) handleTasksPanelKey(raw string) {
 		}
 	case "X":
 		n := a.CancelBgJobs()
-		if a.TermRunning {
-			a.CancelEmbeddedTerm()
+		if a.terminalBusy() {
+			a.InterruptTerminal()
 			n++
 		}
 		if n == 0 {
@@ -738,8 +756,8 @@ func (a *App) handleBgTasksHitbox(hb Hitbox) bool {
 			}
 		case "cancel-all":
 			a.CancelBgJobs()
-			if a.TermRunning {
-				a.CancelEmbeddedTerm()
+			if a.terminalBusy() {
+				a.InterruptTerminal()
 			}
 		case "clear-history":
 			a.BgJobHistory = nil

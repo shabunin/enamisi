@@ -1,6 +1,8 @@
 package analysis
 
 import (
+	"charm-ide/internal/cbuild"
+	"charm-ide/internal/platform"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -82,13 +85,7 @@ func DiscoverProjectCIncludeDirs(projectRoot string) ProjectIncludeDiscovery {
 	}
 
 	// 1. compile_commands.json (CMake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON / Bear / Ninja)
-	ccPaths := []string{
-		filepath.Join(absRoot, "compile_commands.json"),
-		filepath.Join(absRoot, "build", "compile_commands.json"),
-		filepath.Join(absRoot, "cmake-build-debug", "compile_commands.json"),
-		filepath.Join(absRoot, "cmake-build-release", "compile_commands.json"),
-		filepath.Join(absRoot, "out", "compile_commands.json"),
-	}
+	ccPaths := cbuild.Databases(absRoot)
 	for _, ccPath := range ccPaths {
 		data, err := os.ReadFile(ccPath)
 		if err != nil {
@@ -191,8 +188,7 @@ func DiscoverProjectCIncludeDirs(projectRoot string) ProjectIncludeDiscovery {
 		for _, m := range reCMakeFindPackage.FindAllStringSubmatch(text, -1) {
 			pkg := strings.ToLower(m[1])
 			addPkg(pkg)
-			// Also probe standard /usr/include/<pkg> and /usr/local/include/<pkg>
-			for _, base := range []string{"/usr/include", "/usr/local/include", "/opt/homebrew/include"} {
+			for _, base := range platform.SystemCIncludeDirs() {
 				addDir(filepath.Join(base, pkg), absRoot, "CMakeLists.txt")
 				addDir(filepath.Join(base, m[1]), absRoot, "CMakeLists.txt")
 			}
@@ -342,8 +338,7 @@ func extractIncludeFlagsFromArgs(args []string) []string {
 }
 
 func isRawSystemIncludeRoot(dir string) bool {
-	clean := filepath.Clean(dir)
-	return clean == "/usr/include" || clean == "/usr/local/include" || clean == "/include"
+	return slices.Contains(platform.SystemCIncludeDirs(), filepath.Clean(dir))
 }
 
 func isHeaderFile(name string) bool {
@@ -374,7 +369,7 @@ func ScanProjectLibraryHeadersWithProgress(projectRoot string, onProgress DocPro
 
 	for _, dir := range disc.Dirs {
 		if isRawSystemIncludeRoot(dir) {
-			continue // System root `/usr/include` is already scanned by GetCHeaderIndexWithProgress
+			continue // The system's headers are already scanned by GetCHeaderIndexWithProgress
 		}
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {

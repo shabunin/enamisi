@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,72 +18,40 @@ import (
 
 // GoRootSrcDir locates the real Go standard library source directory on disk across Linux, macOS, FreeBSD, and Windows.
 func GoRootSrcDir(fsys fs.FileSystem) string {
-	if gr := os.Getenv("GOROOT"); gr != "" {
-		c := path.Join(gr, "src")
-		if fsys != nil && fsys.IsDir(c) {
-			return c
-		}
+	if root := os.Getenv("GOROOT"); root != "" && fsys != nil && fsys.IsDir(path.Join(root, "src")) {
+		return path.Join(root, "src")
 	}
-	if p := platform.GoRootSrcDir(); p != "" {
-		if fsys == nil || fsys.IsDir(p) {
-			return p
-		}
+	if p := platform.GoRootSrcDir(); p != "" && (fsys == nil || fsys.IsDir(p)) {
+		return p
 	}
-	for _, c := range []string{"/usr/lib/go/src", "/usr/local/go/src"} {
-		if fsys != nil && fsys.IsDir(c) {
-			return c
-		}
-	}
-	return "/usr/lib/go/src"
+	return ""
 }
 
 var (
 	pkgCacheMu sync.RWMutex
 	pkgCache   = map[string][]Symbol{}
+
+	stdlibPackages = map[string][]string{} // of each GOROOT
 )
 
-// commonStdlibImportAliases maps popular Go stdlib package identifiers whose import path has slashes.
-var commonStdlibImportAliases = map[string]string{
-	"atomic":   "sync/atomic",
-	"http":     "net/http",
-	"url":      "net/url",
-	"json":     "encoding/json",
-	"xml":      "encoding/xml",
-	"base64":   "encoding/base64",
-	"hex":      "encoding/hex",
-	"binary":   "encoding/binary",
-	"csv":      "encoding/csv",
-	"filepath": "path/filepath",
-	"rand":     "math/rand",
-	"big":      "math/big",
-	"bits":     "math/bits",
-	"exec":     "os/exec",
-	"signal":   "os/signal",
-	"zip":      "archive/zip",
-	"tar":      "archive/tar",
-	"gzip":     "compress/gzip",
-	"sha256":   "crypto/sha256",
-	"tls":      "crypto/tls",
-	"x509":     "crypto/x509",
-	"elf":      "debug/elf",
-	"ast":      "go/ast",
-	"parser":   "go/parser",
-	"token":    "go/token",
-	"format":   "go/format",
-	"printer":  "go/printer",
-	"scanner":  "go/scanner",
-	"template": "text/template",
-	"sql":      "database/sql",
-	"pprof":    "runtime/pprof",
-	"debug":    "runtime/debug",
-	"slog":     "log/slog",
-	"iofs":     "io/fs",
+// stdlibImportPath returns the standard library package that goes by a name: the one with the shortest
+// path, so rand is math/rand and not math/rand/v2.
+func stdlibImportPath(fsys fs.FileSystem, name string) string {
+	best := ""
+	for _, p := range ListStdlibPackages(fsys) {
+		if path.Base(p) == name && !strings.Contains(p, "internal/") && !strings.HasPrefix(p, "cmd/") && !strings.HasPrefix(p, "vendor/") &&
+			(best == "" || strings.Count(p, "/") < strings.Count(best, "/")) {
+			best = p
+		}
+	}
+	return best
 }
 
 // ClearPackageCache resets the cached stdlib/package AST index (useful in tests).
 func ClearPackageCache() {
 	pkgCacheMu.Lock()
 	pkgCache = map[string][]Symbol{}
+	stdlibPackages = map[string][]string{}
 	pkgCacheMu.Unlock()
 }
 
@@ -169,6 +138,12 @@ func ListStdlibPackages(fsys fs.FileSystem) []string {
 	if fsys == nil || !fsys.IsDir(stdRoot) {
 		return nil
 	}
+	pkgCacheMu.RLock()
+	cached := stdlibPackages[stdRoot]
+	pkgCacheMu.RUnlock()
+	if cached != nil {
+		return slices.Clone(cached)
+	}
 	files, err := fsys.WalkFiles(stdRoot)
 	if err != nil {
 		return nil
@@ -193,6 +168,9 @@ func ListStdlibPackages(fsys fs.FileSystem) []string {
 		out = append(out, pkg)
 	}
 	sort.Strings(out)
+	pkgCacheMu.Lock()
+	stdlibPackages[stdRoot] = slices.Clone(out)
+	pkgCacheMu.Unlock()
 	return out
 }
 
@@ -300,13 +278,7 @@ func resolveImportPath(pkgIdent string, imports map[string]string, fsys fs.FileS
 	if imp, ok := imports[pkgIdent]; ok {
 		return imp
 	}
-	if imp, ok := commonStdlibImportAliases[pkgIdent]; ok {
-		return imp
-	}
-	if fsys != nil && fsys.IsDir(path.Join(GoRootSrcDir(fsys), pkgIdent)) {
-		return pkgIdent
-	}
-	return ""
+	return stdlibImportPath(fsys, pkgIdent)
 }
 
 func findSymbolInList(syms []Symbol, name string) *Symbol {
@@ -330,7 +302,7 @@ func findSymbolInList(syms []Symbol, name string) *Symbol {
 }
 
 // ResolveDefinition resolves Go-to-Definition at (line, col) across both the active project AND
-// the real Go 1.24.2 standard library mounted under /usr/local/go/src.
+// the Go standard library.
 func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col int, idx *ProjectIndex) *Symbol {
 	// 1. Check if cursor is on a Go import path string literal (e.g. "fmt", "net/http", "charm-ide/internal/tui")
 	if DetectLang(curFilePath) == LangGo {

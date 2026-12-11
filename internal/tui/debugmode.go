@@ -50,10 +50,7 @@ func (a *App) ExitDebugMode(stopSession bool) {
 	a.VimMode = editor.VimNormal
 	a.HelixLeader = ""
 	if stopSession {
-		if a.Debug != nil {
-			a.Debug.Close()
-		}
-		a.Debug = nil
+		a.closeDebugger()
 		a.StatusMsg = "Debugger stopped — returned to NORMAL mode"
 	} else {
 		a.StatusMsg = "Exited DEBUG mode -> NORMAL (session paused; :dbg or Space d to re-enter)"
@@ -95,7 +92,7 @@ func (a *App) DebugPrintExpr(expr string) {
 	if a.Debug != nil {
 		val, typ := a.Debug.EvaluateWatch(expr)
 		if val != "<not in scope>" && val != "<no frame>" {
-			a.StatusMsg = fmt.Sprintf("(gdb) p %s = %s  (%s)", expr, val, typ)
+			a.StatusMsg = fmt.Sprintf("(%s) p %s = %s  (%s)", a.Debug.BackendName, expr, val, typ)
 			return
 		}
 		// Also check all frames in the current step for convenient inspection
@@ -103,7 +100,7 @@ func (a *App) DebugPrintExpr(expr string) {
 			for _, fr := range st.Frames {
 				for _, v := range fr.Vars {
 					if v.Name == expr {
-						a.StatusMsg = fmt.Sprintf("(gdb) p %s = %s  (%s · frame #%d %s)", v.Name, v.Value, v.Type, fr.Index, fr.FuncName)
+						a.StatusMsg = fmt.Sprintf("(%s) p %s = %s  (%s · frame #%d %s)", a.Debug.BackendName, v.Name, v.Value, v.Type, fr.Index, fr.FuncName)
 						return
 					}
 				}
@@ -111,10 +108,10 @@ func (a *App) DebugPrintExpr(expr string) {
 		}
 	}
 	if doc := analysis.HoverSymbol(expr, a.Index); doc != nil {
-		a.StatusMsg = fmt.Sprintf("(gdb) p %s :: %s", doc.Name, doc.Signature)
+		a.StatusMsg = fmt.Sprintf("(%s) p %s :: %s", a.Debug.BackendName, doc.Name, doc.Signature)
 		return
 	}
-	a.StatusMsg = fmt.Sprintf("(gdb) p %s = <not in current frame>", expr)
+	a.StatusMsg = fmt.Sprintf("(%s) p %s = <not in current frame>", a.Debug.BackendName, expr)
 }
 
 // handleDebugModeKey handles all keyboard input when VimMode == VimDebug.
@@ -222,7 +219,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			a.Debug.MoveStackFrame(1)
 			a.syncEditorToActiveDebugFrame()
 			if fr := a.Debug.ActiveFrame(); fr != nil {
-				a.StatusMsg = fmt.Sprintf("(gdb) up -> #%d %s (%s:%d)", fr.Index, fr.FuncName, path.Base(fr.FilePath), fr.Line)
+				a.StatusMsg = fmt.Sprintf("(%s) up -> #%d %s (%s:%d)", a.Debug.BackendName, fr.Index, fr.FuncName, path.Base(fr.FilePath), fr.Line)
 			}
 		}
 	case "d": // down call stack frame (callee)
@@ -230,7 +227,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			a.Debug.MoveStackFrame(-1)
 			a.syncEditorToActiveDebugFrame()
 			if fr := a.Debug.ActiveFrame(); fr != nil {
-				a.StatusMsg = fmt.Sprintf("(gdb) down -> #%d %s (%s:%d)", fr.Index, fr.FuncName, path.Base(fr.FilePath), fr.Line)
+				a.StatusMsg = fmt.Sprintf("(%s) down -> #%d %s (%s:%d)", a.Debug.BackendName, fr.Index, fr.FuncName, path.Base(fr.FilePath), fr.Line)
 			}
 		}
 	case "p": // print variable under cursor
@@ -240,7 +237,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			a.BottomVisible = true
 			a.BottomTab = "debugger"
 			a.Debug.ActiveSubView = "watches"
-			a.StatusMsg = "(gdb) Watches view"
+			a.StatusMsg = "Watches"
 		}
 	case "v": // all vars subview (interactive keyboard-selectable tree list)
 		if a.Debug != nil {
@@ -256,14 +253,14 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			a.BottomVisible = true
 			a.BottomTab = "debugger"
 			a.Debug.ActiveSubView = "goroutines"
-			a.StatusMsg = "(gdb) Goroutines / Threads dump"
+			a.StatusMsg = "Goroutines and threads"
 		}
 	case "S": // stack+vars subview
 		if a.Debug != nil {
 			a.BottomVisible = true
 			a.BottomTab = "debugger"
 			a.Debug.ActiveSubView = "stack"
-			a.StatusMsg = "(gdb) Call Stack + Frame Variables view"
+			a.StatusMsg = "Call stack and variables"
 		}
 	case ">", "`": // interactive Delve / GDB / LLDB console REPL
 		a.OpenDebugConsole()

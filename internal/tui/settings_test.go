@@ -19,7 +19,7 @@ func newSettingsTestApp(t *testing.T) (*App, string, string) {
 	root := t.TempDir()
 	osfs := fs.NewOSFS()
 	_ = osfs.WriteFile(filepath.Join(root, "main.go"), "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n")
-	app := NewApp(osfs, 120, 36, OutputCallbacks{}, true, root)
+	app := NewApp(osfs, 120, 36, OutputCallbacks{}, root)
 	return app, cfgPath, root
 }
 
@@ -66,14 +66,14 @@ func TestSettingsModalNavigationPersistenceAndReload(t *testing.T) {
 	}
 
 	// Re-instantiate a fresh App and verify persisted settings load automatically
-	app2 := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{}, true, root)
+	app2 := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{}, root)
 	if app2.Settings.Theme != "tokyo-night" || !app2.Settings.ExpandTabs {
 		t.Fatalf("expected persisted settings to reload, got theme=%q expand_tabs=%v", app2.Settings.Theme, app2.Settings.ExpandTabs)
 	}
 
 	// Verify workspace-local .charm-ide.json overrides global config.json cleanly
 	_ = os.WriteFile(filepath.Join(root, ".charm-ide.json"), []byte(`{"theme":"catppuccin","tab_width":2}`), 0o644)
-	app3 := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{}, true, root)
+	app3 := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{}, root)
 	if !app3.ProjectConfigLoaded || app3.Settings.Theme != "catppuccin" || app3.Settings.TabWidth != 2 || !app3.Settings.ExpandTabs {
 		t.Fatalf("expected .charm-ide.json override merged with global config, got loaded=%v theme=%q tw=%d et=%v",
 			app3.ProjectConfigLoaded, app3.Settings.Theme, app3.Settings.TabWidth, app3.Settings.ExpandTabs)

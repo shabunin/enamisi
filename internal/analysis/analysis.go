@@ -119,6 +119,26 @@ type ProjectIndex struct {
 // IndexProject parses every supported source file in projectRoot using Go's real go/parser and go/ast,
 // and loads or warms the real Go stdlib documentation cache from GOROOT/src.
 func IndexProject(fsys fs.FileSystem, projectRoot string) *ProjectIndex {
+	files, err := fsys.WalkFiles(projectRoot)
+	if err != nil {
+		return EmptyIndex(fsys, projectRoot)
+	}
+	return IndexFiles(fsys, projectRoot, files)
+}
+
+// EmptyIndex returns an index without symbols, used until the first background scan completes.
+func EmptyIndex(fsys fs.FileSystem, projectRoot string) *ProjectIndex {
+	return &ProjectIndex{
+		FS:          fsys,
+		ProjectRoot: projectRoot,
+		ByName:      make(map[string][]Symbol),
+		ByFile:      make(map[string][]Symbol),
+		ByReceiver:  make(map[string][]Symbol),
+	}
+}
+
+// IndexFiles indexes an already-walked list of project files.
+func IndexFiles(fsys fs.FileSystem, projectRoot string, files []string) *ProjectIndex {
 	idx := &ProjectIndex{
 		FS:          fsys,
 		ProjectRoot: projectRoot,
@@ -126,11 +146,6 @@ func IndexProject(fsys fs.FileSystem, projectRoot string) *ProjectIndex {
 		ByFile:      make(map[string][]Symbol),
 		ByReceiver:  make(map[string][]Symbol),
 		StdlibDocs:  WarmStdlibDocs(fsys),
-	}
-
-	files, err := fsys.WalkFiles(projectRoot)
-	if err != nil {
-		return idx
 	}
 
 	for _, filePath := range files {
@@ -476,11 +491,6 @@ func AnalyzeFile(filePath, src string) []Diagnostic {
 									FilePath: filePath,
 									Line:     pos.Line,
 									Col:      pos.Column,
-									Fix: &QuickFix{
-										Title:       "Guard with atomic.AddInt64 or sync.Mutex",
-										Line:        pos.Line,
-										Replacement: "\t\t\t// TODO: protect " + id.Name + " with sync.Mutex or sync/atomic",
-									},
 								})
 							}
 						case *ast.AssignStmt:
@@ -1911,6 +1921,16 @@ func FindReferences(fsys fs.FileSystem, projectRoot, symbolName string) []Refere
 		refs = append(refs, findIdentRefsTokenAware(lang, fp, src, symbolName)...)
 	}
 	return refs
+}
+
+// NameAt returns the identifier under (line, col).
+func NameAt(src string, line, col int) string {
+	lines := strings.Split(src, "\n")
+	if line < 0 || line >= len(lines) {
+		return ""
+	}
+	name, _, _ := identAt(lines[line], col)
+	return name
 }
 
 // WordAt extracts the identifier (or pkg.Ident selector) under (line, col).

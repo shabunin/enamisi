@@ -1,5 +1,3 @@
-//go:build !js
-
 package main
 
 import (
@@ -11,7 +9,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+	"sync"
+	"time"
 
 	"charm-ide/internal/analysis"
 	"charm-ide/internal/config"
@@ -39,6 +38,11 @@ func main() {
 		}
 	}
 
+	// Started by make, the IDE is not a part of that build.
+	for _, k := range []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"} {
+		_ = os.Unsetenv(k)
+	}
+
 	osfs := fs.NewOSFS()
 	cwd, _ := os.Getwd()
 
@@ -56,27 +60,36 @@ func main() {
 	openFile := ""
 	if osfs.Exists(resolved) && !osfs.IsDir(resolved) {
 		openFile = resolved
-		resolved = filepath.Dir(resolved)
+		home, _ := os.UserHomeDir()
+		resolved = projectOf(filepath.Dir(resolved), home, os.TempDir())
+	}
+	newFile := ""
+	if !osfs.Exists(resolved) {
+		if !osfs.IsDir(filepath.Dir(resolved)) {
+			fmt.Fprintf(os.Stderr, "charm-ide: %s: no such file or directory\n", target)
+			os.Exit(1)
+		}
+		newFile = resolved
+		home, _ := os.UserHomeDir()
+		resolved = projectOf(filepath.Dir(resolved), home, os.TempDir())
 	}
 
 	cols, rows := terminalSize()
 	restore := enableRawMode()
+	var cleanupOnce sync.Once
 	cleanup := func() {
-		_, _ = os.Stdout.WriteString("\x1b[?2004l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l")
-		restore()
+		cleanupOnce.Do(func() {
+			_, _ = os.Stdout.WriteString("\x1b[?2004l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l")
+			restore()
+			platform.CleanupTemp()
+		})
 	}
 	defer cleanup()
 
 	// Enter alternate screen buffer, enable SGR button-event mouse tracking + bracketed paste mode, and hide cursor cleanly
 	_, _ = os.Stdout.WriteString("\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?25l")
 
-	loadedCfg := config.Load(resolved)
-	fontSize := loadedCfg.Config.FontSize
-	if fontSize < 9 || fontSize > 32 {
-		fontSize = 14
-	}
-
-	app := tui.NewApp(osfs, cols, rows, tui.OutputCallbacks{
+	callbacks := tui.OutputCallbacks{
 		Write: func(ansi string) {
 			_, _ = os.Stdout.WriteString(ansi)
 		},
@@ -87,104 +100,115 @@ func main() {
 			encoded := base64.StdEncoding.EncodeToString([]byte(text))
 			_, _ = os.Stdout.WriteString("\x1b]52;c;" + encoded + "\x07")
 		},
-		SetFontSize: func(action string, size int) int {
-			switch action {
-			case "inc":
-				fontSize++
-			case "dec":
-				fontSize--
-			case "reset":
-				fontSize = 14
-			case "set":
-				fontSize = size
-			}
-			if fontSize < 9 {
-				fontSize = 9
-			}
-			if fontSize > 32 {
-				fontSize = 32
-			}
-			_, _ = os.Stdout.WriteString(fmt.Sprintf("\x1b]9999;font:%s:%d\x07", action, fontSize))
-			return fontSize
-		},
-	}, true, resolved)
-	if app.FontSize != fontSize {
-		fontSize = app.FontSize
 	}
-	if loadedCfg.GlobalLoaded || loadedCfg.ProjectLoaded {
-		_, _ = os.Stdout.WriteString(fmt.Sprintf("\x1b]9999;font:set:%d\x07", fontSize))
+	var app *tui.App
+	if file := openFile + newFile; file != "" {
+		app = tui.NewProjectApp(osfs, cols, rows, callbacks, resolved, file)
+	} else {
+		app = tui.NewApp(osfs, cols, rows, callbacks, resolved)
 	}
+	app.AutoStartShell = true
 	app.StartStatusTicker()
 	defer func() {
 		app.StopStatusTicker()
 		app.CancelBgJobs()
-		app.CancelEmbeddedTerm()
+		app.CloseTerminals()
 		if app.Debug != nil {
 			app.Debug.Close()
 		}
+		if app.FatalMsg != "" {
+			cleanup()
+			fmt.Fprintln(os.Stderr, app.FatalMsg)
+		}
 	}()
-	if openFile != "" {
-		app.OpenFile(openFile)
-	}
-	if app.CheckFirstStartDocScan() || openFile != "" {
-		app.Render()
-	}
+	app.CheckFirstStartDocScan()
+	app.Render()
 
 	// Listen for terminal resize events and graceful shutdown signals across Unix & Windows
 	stopSignals := watchResizeAndSignals(func(c, r int) {
 		app.PostAsync(func() {
 			app.Resize(c, r)
 		})
-	}, cleanup)
+	}, func() {
+		// Buffers belong to the UI goroutine: let it store unsaved work, but do not wait for a hung one.
+		stored := make(chan struct{})
+		app.PostAsync(func() {
+			app.WriteRecovery()
+			close(stored)
+		})
+		select {
+		case <-stored:
+		case <-time.After(2 * time.Second):
+		}
+		cleanup()
+	})
 	defer stopSignals()
 
-	// Read stdin asynchronously so background indexing/scanning events stream smoothly into the UI loop
-	stdinCh := make(chan string, 64)
+	runLoop(app)
+}
+
+const (
+	escTimeout   = 30 * time.Millisecond // how long a lone Esc may still become an escape sequence
+	pasteTimeout = 3 * time.Second       // how long a paste may stall before it is taken as complete
+)
+
+// runLoop feeds terminal input and background events to the app until it exits.
+func runLoop(app *tui.App) {
+	stdinCh := make(chan []byte, 64)
 	go func() {
 		defer close(stdinCh)
-		buf := make([]byte, 1024)
+		buf := make([]byte, 32*1024)
 		for {
 			n, err := os.Stdin.Read(buf)
-			if err != nil || n <= 0 {
+			if n > 0 {
+				stdinCh <- append([]byte(nil), buf[:n]...)
+			}
+			if err != nil || n == 0 {
 				return
 			}
-			stdinCh <- string(buf[:n])
 		}
 	}()
 
-	var pendingInput string
+	handle := func(tokens []string) {
+		for _, raw := range tokens {
+			if !app.InIDE {
+				return
+			}
+			if strings.HasPrefix(raw, "\x1b[<") {
+				if button, col, row, press, ok := parseSGRMouse(raw); ok {
+					if !app.HandleTerminalMouse(button, col, row, press) {
+						if kind, shift, ok := mouseKind(button, press); ok {
+							app.Guard("mouse handling", func() { app.HandleMouse(kind, col, row, shift) })
+						}
+					}
+					continue
+				}
+			}
+			app.HandleKey(raw)
+		}
+	}
+
+	var dec inputDecoder
 	for app.InIDE {
+		var timeout <-chan time.Time
+		if dec.Pasting() {
+			timeout = time.After(pasteTimeout)
+		} else if dec.Waiting() {
+			timeout = time.After(escTimeout)
+		}
 		select {
 		case chunk, ok := <-stdinCh:
 			if !ok {
+				// The terminal is gone: keep unsaved work for the next start.
+				app.WriteRecovery()
 				return
 			}
-			pendingInput += chunk
-			// Drain any immediately queued chunks so multi-chunk pastes or fast mouse drags are coalesced
-			for len(stdinCh) > 0 {
-				nextChunk, more := <-stdinCh
-				if !more {
-					break
-				}
-				pendingInput += nextChunk
-			}
-			var tokens []string
-			tokens, pendingInput = splitTermStream(pendingInput, false)
-			for _, raw := range tokens {
-				if !app.InIDE {
-					break
-				}
-				if strings.HasPrefix(raw, "\x1b[<") {
-					if kind, col, row, shift, ok := parseSGRMouse(raw); ok {
-						app.HandleMouse(kind, col, row, shift)
-						continue
-					}
-				}
-				app.HandleKey(raw)
-			}
+			handle(dec.Feed(chunk))
+		case <-timeout:
+			handle(dec.Flush())
 		case ev := <-app.Events:
 			if ev != nil {
-				ev()
+				app.Guard("background task", ev)
 			}
 		}
 	}
@@ -297,121 +321,42 @@ Usage:
 `, platform.HostSummary(), config.GlobalPath())
 }
 
-// splitTermTokens splits a raw PTY read chunk into atomic ANSI escape sequences, bracketed paste tokens, or individual UTF-8 runes.
-func splitTermTokens(s string) []string {
-	tokens, rem := splitTermStream(s, true)
-	if rem != "" {
-		tokens = append(tokens, rem)
+// parseSGRMouse decodes a mouse report into its button code and 0-based cell.
+func parseSGRMouse(seq string) (button, col, row int, press, ok bool) {
+	body, found := strings.CutPrefix(seq, "\x1b[<")
+	if !found || body == "" {
+		return 0, 0, 0, false, false
 	}
-	return tokens
+	final := body[len(body)-1]
+	parts := strings.Split(body[:len(body)-1], ";")
+	if len(parts) != 3 || final != 'M' && final != 'm' {
+		return 0, 0, 0, false, false
+	}
+	var n [3]int
+	for i, p := range parts {
+		v, err := strconv.Atoi(p)
+		if err != nil {
+			return 0, 0, 0, false, false
+		}
+		n[i] = v
+	}
+	return n[0], n[1] - 1, n[2] - 1, final == 'M', true
 }
 
-// splitTermStream parses s into complete terminal tokens and returns any trailing incomplete CSI or bracketed-paste sequence in remainder when flush==false.
-func splitTermStream(s string, flush bool) (tokens []string, remainder string) {
-	for i := 0; i < len(s); {
-		if s[i] == 0x1b {
-			// Check for bracketed paste start: \x1b[200~ ... \x1b[201~
-			if strings.HasPrefix(s[i:], "\x1b[200~") {
-				endIdx := strings.Index(s[i+6:], "\x1b[201~")
-				if endIdx < 0 {
-					if !flush && len(s)-i < 65536 {
-						return tokens, s[i:]
-					}
-					// Flush unclosed paste as a single bracketed paste token
-					tokens = append(tokens, s[i:]+"\x1b[201~")
-					return tokens, ""
-				}
-				totalLen := 6 + endIdx + 6
-				tokens = append(tokens, s[i:i+totalLen])
-				i += totalLen
-				continue
-			}
-			if i+1 >= len(s) {
-				// Bare ESC at end of chunk is emitted immediately so Esc key feels instantaneous
-				tokens = append(tokens, "\x1b")
-				i++
-				continue
-			}
-			if s[i+1] == '[' {
-				j := i + 2
-				complete := false
-				for j < len(s) {
-					b := s[j]
-					j++
-					if b >= 0x40 && b <= 0x7e {
-						complete = true
-						break
-					}
-				}
-				if !complete && !flush && len(s)-i < 64 {
-					return tokens, s[i:]
-				}
-				tokens = append(tokens, s[i:j])
-				i = j
-				continue
-			}
-			if s[i+1] == 'O' {
-				if i+2 >= len(s) && !flush {
-					return tokens, s[i:]
-				}
-				if i+2 < len(s) {
-					tokens = append(tokens, s[i:i+3])
-					i += 3
-					continue
-				}
-			}
-			tokens = append(tokens, "\x1b")
-			i++
-			continue
-		}
-		_, size := utf8.DecodeRuneInString(s[i:])
-		if size <= 0 {
-			size = 1
-		}
-		tokens = append(tokens, s[i:i+size])
-		i += size
+// mouseKind names the mouse events the IDE itself uses.
+func mouseKind(button int, press bool) (kind string, shift, ok bool) {
+	shift = button&4 != 0
+	switch motion := button&32 != 0; {
+	case button&64 != 0 && button&1 == 0:
+		return "wheel-up", shift, true
+	case button&64 != 0:
+		return "wheel-down", shift, true
+	case button&3 != 0:
+		return "", false, false
+	case !press:
+		return "release", shift, true
+	case motion:
+		return "drag", shift, true
 	}
-	return tokens, ""
-}
-
-func parseSGRMouse(seq string) (kind string, col, row int, shift bool, ok bool) {
-	if !strings.HasPrefix(seq, "\x1b[<") {
-		return "", 0, 0, false, false
-	}
-	body := seq[3:]
-	endIdx := strings.IndexAny(body, "Mm")
-	if endIdx < 0 {
-		return "", 0, 0, false, false
-	}
-	pressed := body[endIdx] == 'M'
-	parts := strings.Split(body[:endIdx], ";")
-	if len(parts) != 3 {
-		return "", 0, 0, false, false
-	}
-	btn, err1 := strconv.Atoi(parts[0])
-	c, err2 := strconv.Atoi(parts[1])
-	r, err3 := strconv.Atoi(parts[2])
-	if err1 != nil || err2 != nil || err3 != nil {
-		return "", 0, 0, false, false
-	}
-	shift = (btn & 4) != 0
-	if (btn & 64) != 0 {
-		if (btn & 1) == 0 {
-			return "wheel-up", c - 1, r - 1, shift, true
-		}
-		return "wheel-down", c - 1, r - 1, shift, true
-	}
-	// Left-button drag motion (bit 32 = motion flag, bits 0..1 = 0 for left button)
-	if pressed && (btn&32) != 0 && (btn&3) == 0 {
-		return "drag", c - 1, r - 1, shift, true
-	}
-	// Left-button press
-	if pressed && (btn&32) == 0 && (btn&3) == 0 {
-		return "click", c - 1, r - 1, shift, true
-	}
-	// Left-button release
-	if !pressed && (btn&3) == 0 {
-		return "release", c - 1, r - 1, shift, true
-	}
-	return "", 0, 0, false, false
+	return "click", shift, true
 }

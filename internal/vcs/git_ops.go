@@ -95,6 +95,10 @@ type GitDiffHunk struct {
 	StartLine int      // line index inside full diff output
 }
 
+// gitWriteTimeout bounds operations that change the repository or use the network. It is generous
+// because hooks and large transfers are slow, and an interrupted write can leave stale locks.
+const gitWriteTimeout = 10 * time.Minute
+
 func runGit(dir string, timeout time.Duration, stdin string, args ...string) (string, string, error) {
 	gitBin := platform.ResolveTool("git")
 	if gitBin == "" {
@@ -106,12 +110,19 @@ func runGit(dir string, timeout time.Duration, stdin string, args ...string) (st
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, gitBin, args...)
+	cmd := exec.CommandContext(ctx, gitBin, append([]string{"-c", "core.quotepath=off"}, args...)...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "LC_ALL=C.UTF-8")
+	if os.Getenv("GIT_SSH_COMMAND") == "" {
+		// ssh would otherwise ask for a passphrase on the terminal the UI is drawn on.
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	}
 	platform.ConfigureProcessGroup(cmd)
+	if timeout >= gitWriteTimeout {
+		platform.StopGracefully(cmd) // let Git release its lock files
+	}
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -140,12 +151,16 @@ func GitStatus(projectRoot string) GitRepoStatus {
 	st.InRepo = true
 	st.RepoRoot = strings.TrimSpace(topOut)
 
-	out, _, err := runGit(st.RepoRoot, 3*time.Second, "", "status", "--porcelain=v2", "--branch", "--untracked-files=all")
+	out, _, err := runGit(st.RepoRoot, 5*time.Second, "", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z")
 	if err != nil {
 		return st
 	}
 
-	for _, line := range strings.Split(strings.TrimRight(out, "\r\n"), "\n") {
+	// -z keeps file names verbatim: no quoting of spaces, tabs, or non-ASCII characters.
+	records := strings.Split(out, "\x00")
+	oid := ""
+	for i := 0; i < len(records); i++ {
+		line := records[i]
 		if line == "" {
 			continue
 		}
@@ -155,16 +170,14 @@ func GitStatus(projectRoot string) GitRepoStatus {
 			if head == "(detached)" {
 				st.Detached = true
 				st.Branch = "HEAD (detached)"
+				if len(oid) >= 8 {
+					st.Branch = "HEAD@" + oid[:8]
+				}
 			} else {
 				st.Branch = head
 			}
 		case strings.HasPrefix(line, "# branch.oid "):
-			if st.Detached {
-				oid := strings.TrimSpace(strings.TrimPrefix(line, "# branch.oid "))
-				if len(oid) >= 8 {
-					st.Branch = "HEAD@" + oid[:8]
-				}
-			}
+			oid = strings.TrimSpace(strings.TrimPrefix(line, "# branch.oid "))
 		case strings.HasPrefix(line, "# branch.upstream "):
 			st.Upstream = strings.TrimSpace(strings.TrimPrefix(line, "# branch.upstream "))
 		case strings.HasPrefix(line, "# branch.ab "):
@@ -193,11 +206,11 @@ func GitStatus(projectRoot string) GitRepoStatus {
 			parts := strings.SplitN(line, " ", 10)
 			if len(parts) == 10 && len(parts[1]) == 2 {
 				xy := parts[1]
-				pathPair := strings.SplitN(parts[9], "\t", 2)
-				rel := pathPair[0]
+				rel := parts[9]
 				orig := ""
-				if len(pathPair) == 2 {
-					orig = pathPair[1]
+				if i+1 < len(records) { // the original path is a record of its own
+					i++
+					orig = records[i]
 				}
 				st.Files = append(st.Files, GitFileStatus{
 					RelPath:     rel,
@@ -224,7 +237,7 @@ func GitStatus(projectRoot string) GitRepoStatus {
 				})
 			}
 		case strings.HasPrefix(line, "? "):
-			rel := strings.TrimSpace(strings.TrimPrefix(line, "? "))
+			rel := strings.TrimPrefix(line, "? ")
 			st.Files = append(st.Files, GitFileStatus{
 				RelPath:     rel,
 				AbsPath:     filepath.Join(st.RepoRoot, filepath.FromSlash(rel)),
@@ -239,7 +252,7 @@ func GitStatus(projectRoot string) GitRepoStatus {
 
 // GitInit initializes a brand new Git repository at dir.
 func GitInit(dir string) (string, error) {
-	out, errOut, err := runGit(dir, 5*time.Second, "", "init")
+	out, errOut, err := runGit(dir, gitWriteTimeout, "", "init")
 	if err != nil {
 		return strings.TrimSpace(errOut + " " + out), err
 	}
@@ -249,7 +262,7 @@ func GitInit(dir string) (string, error) {
 
 // GitStageFile stages a single file (`git add -- <relPath>`).
 func GitStageFile(repoRoot, relPath string) error {
-	_, errOut, err := runGit(repoRoot, 5*time.Second, "", "add", "--", relPath)
+	_, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "add", "--", relPath)
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(errOut))
 	}
@@ -258,7 +271,7 @@ func GitStageFile(repoRoot, relPath string) error {
 
 // GitStageAll stages all modified, deleted, and untracked files (`git add -A`).
 func GitStageAll(repoRoot string) error {
-	_, errOut, err := runGit(repoRoot, 5*time.Second, "", "add", "-A")
+	_, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "add", "-A")
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(errOut))
 	}
@@ -269,13 +282,13 @@ func GitStageAll(repoRoot string) error {
 func GitUnstageFile(repoRoot, relPath string) error {
 	// Check whether HEAD exists yet (unborn branch requires `git rm --cached`)
 	if _, _, headErr := runGit(repoRoot, 2*time.Second, "", "rev-parse", "--verify", "HEAD"); headErr != nil {
-		_, errOut, err := runGit(repoRoot, 5*time.Second, "", "rm", "--cached", "--", relPath)
+		_, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "rm", "--cached", "--", relPath)
 		if err != nil {
 			return fmt.Errorf("%s", strings.TrimSpace(errOut))
 		}
 		return nil
 	}
-	_, errOut, err := runGit(repoRoot, 5*time.Second, "", "reset", "HEAD", "--", relPath)
+	_, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "reset", "HEAD", "--", relPath)
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(errOut))
 	}
@@ -285,13 +298,13 @@ func GitUnstageFile(repoRoot, relPath string) error {
 // GitUnstageAll clears the entire staging index while keeping working-tree edits intact.
 func GitUnstageAll(repoRoot string) error {
 	if _, _, headErr := runGit(repoRoot, 2*time.Second, "", "rev-parse", "--verify", "HEAD"); headErr != nil {
-		_, errOut, err := runGit(repoRoot, 5*time.Second, "", "rm", "-r", "--cached", ".")
+		_, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "rm", "-r", "--cached", ".")
 		if err != nil {
 			return fmt.Errorf("%s", strings.TrimSpace(errOut))
 		}
 		return nil
 	}
-	_, errOut, err := runGit(repoRoot, 5*time.Second, "", "reset", "HEAD")
+	_, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "reset", "HEAD")
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(errOut))
 	}
@@ -303,7 +316,7 @@ func GitDiscardFile(repoRoot, relPath string, untracked bool) error {
 	if untracked {
 		return os.Remove(filepath.Join(repoRoot, filepath.FromSlash(relPath)))
 	}
-	_, errOut, err := runGit(repoRoot, 5*time.Second, "", "checkout", "--", relPath)
+	_, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "checkout", "--", relPath)
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(errOut))
 	}
@@ -404,7 +417,7 @@ func GitApplyHunk(repoRoot string, hunk GitDiffHunk, reverse bool) error {
 	if reverse {
 		args = append(args, "-R")
 	}
-	_, errOut, err := runGit(repoRoot, 5*time.Second, patch.String(), args...)
+	_, errOut, err := runGit(repoRoot, gitWriteTimeout, patch.String(), args...)
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(errOut))
 	}
@@ -428,7 +441,7 @@ func GitCommit(repoRoot, message string, amend bool) (string, error) {
 	} else {
 		args = append(args, "-m", msg)
 	}
-	out, errOut, err := runGit(repoRoot, 8*time.Second, "", args...)
+	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", args...)
 	if err != nil {
 		detail := strings.TrimSpace(errOut)
 		if detail == "" {
@@ -477,7 +490,7 @@ func GitBranches(repoRoot string) []GitBranch {
 
 // GitCheckoutBranch switches to an existing branch (`git checkout <name>`).
 func GitCheckoutBranch(repoRoot, name string) (string, error) {
-	out, errOut, err := runGit(repoRoot, 6*time.Second, "", "checkout", name)
+	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "checkout", name)
 	if err != nil {
 		return "", fmt.Errorf("%s", strings.TrimSpace(errOut+" "+out))
 	}
@@ -491,7 +504,7 @@ func GitCreateBranch(repoRoot, name string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("branch name cannot be empty")
 	}
-	out, errOut, err := runGit(repoRoot, 6*time.Second, "", "checkout", "-b", name)
+	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "checkout", "-b", name)
 	if err != nil {
 		return "", fmt.Errorf("%s", strings.TrimSpace(errOut+" "+out))
 	}
@@ -501,7 +514,7 @@ func GitCreateBranch(repoRoot, name string) (string, error) {
 
 // GitDeleteBranch deletes a merged local branch (`git branch -d <name>`).
 func GitDeleteBranch(repoRoot, name string) (string, error) {
-	out, errOut, err := runGit(repoRoot, 5*time.Second, "", "branch", "-d", name)
+	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "branch", "-d", name)
 	if err != nil {
 		return "", fmt.Errorf("%s", strings.TrimSpace(errOut+" "+out))
 	}
@@ -576,7 +589,7 @@ func GitStashPush(repoRoot, msg string) (string, error) {
 	if strings.TrimSpace(msg) != "" {
 		args = append(args, "-m", strings.TrimSpace(msg))
 	}
-	out, errOut, err := runGit(repoRoot, 6*time.Second, "", args...)
+	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", args...)
 	if err != nil {
 		return "", fmt.Errorf("%s", strings.TrimSpace(errOut+" "+out))
 	}
@@ -590,7 +603,7 @@ func GitStashAction(repoRoot, action, ref string) (string, error) {
 	if ref != "" {
 		args = append(args, ref)
 	}
-	out, errOut, err := runGit(repoRoot, 6*time.Second, "", args...)
+	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", args...)
 	if err != nil {
 		return "", fmt.Errorf("%s", strings.TrimSpace(errOut+" "+out))
 	}
@@ -628,7 +641,7 @@ func GitSync(repoRoot, op string) ([]string, string, error) {
 	default:
 		return nil, "", fmt.Errorf("unknown git sync op: %s", op)
 	}
-	out, errOut, err := runGit(repoRoot, 20*time.Second, "", args...)
+	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", args...)
 	combined := strings.TrimSpace(strings.TrimSpace(out) + "\n" + strings.TrimSpace(errOut))
 	if combined == "" {
 		combined = fmt.Sprintf("git %s completed cleanly ✓", op)

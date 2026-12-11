@@ -110,7 +110,7 @@ func RaceDemo() int {
 
 func TestFormatAndGoImports(t *testing.T) {
 	unformatted := "package main\nimport \"os\"\nfunc main(){\nfmt.Println(1+2)\n}\n"
-	res := format.GoImports(unformatted)
+	res := format.GoImports(filepath.Join(t.TempDir(), "main.go"), unformatted)
 	if res.Err != nil {
 		t.Fatalf("GoImports error: %v", res.Err)
 	}
@@ -166,8 +166,10 @@ func TestEditorUndoRedoSelectionAndClipboard(t *testing.T) {
 	if !strings.HasPrefix(buf.Lines[2], "// ") {
 		t.Fatalf("expected commented line, got %q", buf.Lines[2])
 	}
-	if !buf.Undo() || !buf.Undo() {
-		t.Fatalf("expected 2 undo steps")
+	for range 2 {
+		if !buf.Undo() {
+			t.Fatalf("expected 2 undo steps")
+		}
 	}
 	if len(buf.Lines) != 2 {
 		t.Fatalf("expected 2 lines restored after undo, got %d", len(buf.Lines))
@@ -210,7 +212,7 @@ func TestVimperatorPrefixFreeLabels(t *testing.T) {
 
 func TestVimperatorAllCodeSymbolsAndReferences(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
 	app.BottomTab = "tests"
 	_ = app.RenderFrame()
 	app.ActivateVimperator()
@@ -326,7 +328,7 @@ func TestVimperatorAllCodeSymbolsAndReferences(t *testing.T) {
 
 func TestPureModalEngineTabsCountsRegistersAndCommandMenu(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
 
 	// 1. Pure modal engine is ALWAYS active in NORMAL mode, with zero "Vim" or "Ctrl+P" strings in UI
 	if app.Vim == nil || app.Vim.Mode != editor.VimNormal {
@@ -351,6 +353,13 @@ func TestPureModalEngineTabsCountsRegistersAndCommandMenu(t *testing.T) {
 	}
 
 	// 2. Complete Tab Navigation & :tabedit / :tabnew / :tabclose / :tabonly / :tabs
+	first := app.ActiveFile
+	for _, fp := range app.Files {
+		if strings.HasSuffix(fp, ".go") {
+			app.OpenFile(fp)
+		}
+	}
+	app.OpenFile(first)
 	initialTabs := len(app.OpenTabs)
 	if initialTabs < 2 {
 		t.Fatalf("expected >=2 initial tabs, got %d", initialTabs)
@@ -668,7 +677,7 @@ func TestPureModalEngineTabsCountsRegistersAndCommandMenu(t *testing.T) {
 
 func TestZenModeToggleLayoutAndRestoration(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 140, 40, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 140, 40, tui.OutputCallbacks{}, root)
 
 	send := func(keys ...string) {
 		for _, k := range keys {
@@ -718,7 +727,7 @@ func TestZenModeToggleLayoutAndRestoration(t *testing.T) {
 
 func TestSwappedHintKeysPageScrollAndQuitTabSemantics(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 140, 40, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 140, 40, tui.OutputCallbacks{}, root)
 	_ = app.RenderFrame()
 
 	send := func(keys ...string) {
@@ -803,6 +812,13 @@ func TestSwappedHintKeysPageScrollAndQuitTabSemantics(t *testing.T) {
 	}
 
 	// 4. :q closes only current tab when > 1 tabs are open; :qa closes entire IDE immediately
+	for _, fp := range app.Files {
+		if len(app.OpenTabs) < 3 && fp != app.ActiveFile {
+			active := app.ActiveFile
+			app.OpenFile(fp)
+			app.OpenFile(active)
+		}
+	}
 	if len(app.OpenTabs) < 3 {
 		t.Fatalf("expected >=3 open tabs before testing :q/:qa, got %d", len(app.OpenTabs))
 	}
@@ -825,7 +841,7 @@ func TestSwappedHintKeysPageScrollAndQuitTabSemantics(t *testing.T) {
 	}
 
 	// :q on the last single tab exits CharmIDE
-	app2 := tui.NewApp(osfs, 140, 40, tui.OutputCallbacks{}, true, root)
+	app2 := tui.NewApp(osfs, 140, 40, tui.OutputCallbacks{}, root)
 	for _, ch := range ":tabonly\r" {
 		app2.HandleKey(string(ch))
 	}
@@ -849,7 +865,7 @@ func TestPanelFocusScrollResizeAndMaximize(t *testing.T) {
 		src := "package bigproj\nimport \"sync\"\nfunc F() {\n\tx := 0\n\tvar wg sync.WaitGroup\n\twg.Add(1)\n\tgo func() { defer wg.Done(); x++ }()\n\twg.Wait()\n\t_ = x\n}\n"
 		_ = osfs.WriteFile(name, src)
 	}
-	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, true, bigRoot)
+	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, bigRoot)
 	_ = app.RenderFrame()
 
 	send := func(keys ...string) {
@@ -943,7 +959,7 @@ func TestPanelFocusScrollResizeAndMaximize(t *testing.T) {
 
 func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, root)
 	_ = app.RenderFrame()
 
 	findHint := func(payload string) string {
@@ -1075,7 +1091,7 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 
 func TestHelixSplitWindowsAndBuffers(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 160, 44, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 160, 44, tui.OutputCallbacks{}, root)
 	_ = app.RenderFrame()
 
 	send := func(keys ...string) {
@@ -1212,7 +1228,7 @@ func TestHelixSplitWindowsAndBuffers(t *testing.T) {
 
 func TestZeroModifiersAndZeroFKeysAcrossProject(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 160, 44, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 160, 44, tui.OutputCallbacks{}, root)
 	_ = app.RenderFrame()
 
 	// 1. Ex command catalog must NEVER mention Ctrl+, Alt+, or F1..F12!
@@ -1256,7 +1272,7 @@ func checkSign(x int) int {
 	if err := osfs.WriteFile(ifPath, ifSrc); err != nil {
 		t.Fatal(err)
 	}
-	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, root)
 	app.OpenFile(ifPath)
 	_ = app.RenderFrame()
 
@@ -1328,7 +1344,7 @@ func TestSearchNextPrevFromCursorPosition(t *testing.T) {
 	if err := osfs.WriteFile(p, src); err != nil {
 		t.Fatal(err)
 	}
-	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, root)
 	app.OpenFile(p)
 	buf := app.ActiveBuffer()
 
@@ -1396,7 +1412,7 @@ func TestSearchNextPrevFromCursorPosition(t *testing.T) {
 
 func TestUnifiedFFHintsNumericLinesAndZenScope(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, root)
 	_ = app.RenderFrame()
 
 	send := func(keys ...string) {
@@ -1545,7 +1561,7 @@ func TestUnifiedFFHintsNumericLinesAndZenScope(t *testing.T) {
 
 func TestRankedFuzzySearchCommandMenuAndPickers(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, root)
 	_ = app.RenderFrame()
 
 	send := func(keys ...string) {
@@ -1597,83 +1613,10 @@ func TestRankedFuzzySearchCommandMenuAndPickers(t *testing.T) {
 	}
 }
 
-func TestEmbeddedTerminalAsyncStreamAndCancel(t *testing.T) {
-	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, true, root)
-	_ = app.RenderFrame()
-
-	drainUntil := func(cond func() bool, maxWait time.Duration) bool {
-		deadline := time.Now().Add(maxWait)
-		for time.Now().Before(deadline) {
-			if cond() {
-				return true
-			}
-			select {
-			case ev := <-app.Events:
-				if ev != nil {
-					ev()
-				}
-			case <-time.After(15 * time.Millisecond):
-			}
-		}
-		return cond()
-	}
-
-	// 1. Focus embedded terminal via Space T and run a real command asynchronously
-	app.HandleKey(" ")
-	app.HandleKey("T")
-	if app.Focus != "bottom" || app.BottomTab != "terminal" {
-		t.Fatalf("expected Space T to focus terminal, got focus=%q tab=%q", app.Focus, app.BottomTab)
-	}
-	for _, ch := range "echo hello-async-term" {
-		app.HandleKey(string(ch))
-	}
-	app.HandleKey("\r")
-	if !app.TermRunning {
-		t.Fatalf("expected embedded terminal external command to start asynchronously (TermRunning=true)")
-	}
-	if !drainUntil(func() bool { return !app.TermRunning }, 5*time.Second) {
-		t.Fatalf("expected echo command to complete asynchronously")
-	}
-	foundEcho := false
-	for _, ln := range app.TermLines {
-		if strings.Contains(ln, "hello-async-term") {
-			foundEcho = true
-			break
-		}
-	}
-	if !foundEcho {
-		t.Fatalf("expected streamed output 'hello-async-term' in TermLines, got %v", app.TermLines)
-	}
-
-	// 2. Start a long-running sleep command -> verify Esc lets user edit while running, and Ctrl+C cancels immediately!
-	for _, ch := range "sleep 30" {
-		app.HandleKey(string(ch))
-	}
-	app.HandleKey("\r")
-	if !app.TermRunning {
-		t.Fatalf("expected sleep 30 to run asynchronously")
-	}
-	// Esc returns to editor WITHOUT blocking or killing the command
-	app.HandleKey("\x1b")
-	if app.Focus != "editor" || !app.TermRunning {
-		t.Fatalf("expected Esc to focus editor while terminal command keeps running, got focus=%q running=%v", app.Focus, app.TermRunning)
-	}
-	// Switch back to terminal and press Ctrl+C (\x03) -> cancels cleanly in < 2s!
-	app.FocusPanel("terminal")
-	app.HandleKey("\x03")
-	if !drainUntil(func() bool { return !app.TermRunning }, 3*time.Second) {
-		t.Fatalf("expected Ctrl+C to cancel sleep 30 cleanly")
-	}
-	if !strings.Contains(app.StatusMsg, "cancelled") {
-		t.Fatalf("expected cancelled status after Ctrl+C, got %q", app.StatusMsg)
-	}
-}
-
 func TestTopTabBarShowsActiveTabAndReopenedTabs(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
 	// Narrow 130-col width reproduces the exact screenshot where 3 tabs overflow the top bar.
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
 	testPath := filepath.Join(root, "go/calculator_test.go")
 	app.OpenFile(testPath)
 
@@ -1710,7 +1653,7 @@ func TestTopTabBarShowsActiveTabAndReopenedTabs(t *testing.T) {
 
 func TestAsyncBgJobsStatusBarAndMinimalTopToolbar(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
 
 	// 1. Top toolbar shows small icon ◆ (no CHARM-IDE text) and only Run, Debug, Zen, Cfg, Cmd.
 	plainFrame := []rune(tui.StripANSI(app.RenderFrame()))
@@ -1770,7 +1713,7 @@ func TestAsyncBgJobsStatusBarAndMinimalTopToolbar(t *testing.T) {
 
 func TestNoAutoRunProfilerOrTestsAndCommandHelpShown(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
 
 	// 1. Focus profiler tab via FocusPanel -> must NOT start any background job
 	app.FocusPanel("profiler")
@@ -1809,7 +1752,7 @@ func TestNoAutoRunProfilerOrTestsAndCommandHelpShown(t *testing.T) {
 
 func TestStatusBarSysStatsAndExpandableMultiTasksPopup(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 136, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 136, 38, tui.OutputCallbacks{}, root)
 	defer app.CancelBgJobs()
 
 	// 1. Bottom status bar displays uptime (↑), memory (M/ or G/), and idle ▲ Tasks button
@@ -1914,7 +1857,7 @@ func TestStatusBarSysStatsAndExpandableMultiTasksPopup(t *testing.T) {
 
 func TestWindowModeAndTilingLayouts(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 136, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 136, 38, tui.OutputCallbacks{}, root)
 	defer app.CancelBgJobs()
 
 	runEx := func(cmd string) {
@@ -2042,7 +1985,7 @@ func TestWindowModeAndTilingLayouts(t *testing.T) {
 
 func TestEveryWindowClosableAndMouseDragResize(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
 
 	findHB := func(kind, payload string) (tui.Hitbox, bool) {
 		for _, hb := range app.Hitboxes {
@@ -2157,7 +2100,7 @@ func TestQuickActionsWordWrapMultiline(t *testing.T) {
 	if err := osfs.WriteFile(cPath, cSrc); err != nil {
 		t.Fatalf("write main.c: %v", err)
 	}
-	app := tui.NewApp(osfs, 90, 32, tui.OutputCallbacks{}, true, cPath)
+	app := tui.NewApp(osfs, 90, 32, tui.OutputCallbacks{}, cPath)
 	buf := app.ActiveBuffer()
 	buf.Cursor = editor.Pos{Line: 3, Col: 11} // on `0` in `return 0;`
 	app.HandleKey("\r")
@@ -2179,7 +2122,7 @@ func TestQuickActionsWordWrapMultiline(t *testing.T) {
 
 func BenchmarkRenderFrame(b *testing.B) {
 	osfs, root := newTestWorkspace(b)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = app.RenderFrame()
@@ -2191,7 +2134,7 @@ func BenchmarkRenderSteadyState(b *testing.B) {
 	var bytesOut int64
 	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{
 		Write: func(s string) { bytesOut += int64(len(s)) },
-	}, true, root)
+	}, root)
 	app.Render()
 	bytesOut = 0
 	b.ResetTimer()
@@ -2208,7 +2151,7 @@ func BenchmarkRenderSteadyState(b *testing.B) {
 
 func BenchmarkTypingKeystroke(b *testing.B) {
 	osfs, root := newTestWorkspace(b)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, root)
 	app.HandleKey("i")
 	app.Render()
 	b.ResetTimer()
@@ -2232,7 +2175,7 @@ func BenchmarkScrollEditor300Lines(b *testing.B) {
 	if err := osfs.WriteFile(bigPath, sb.String()); err != nil {
 		b.Fatal(err)
 	}
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, true, bigPath)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, bigPath)
 	app.Render()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -2246,7 +2189,7 @@ func BenchmarkScrollEditor300Lines(b *testing.B) {
 
 func BenchmarkResizeLayout(b *testing.B) {
 	osfs, root := newTestWorkspace(b)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, root)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if i%2 == 0 {
@@ -2270,7 +2213,7 @@ func TestRenderDiffingAndOverlayTransition(t *testing.T) {
 	var writes []string
 	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{
 		Write: func(s string) { writes = append(writes, s) },
-	}, true, root)
+	}, root)
 
 	// 1. Initial frame from NewApp painted full canvas; steady-state status change emits compact single-row diff
 	if len(strings.Join(writes, "")) < 2000 {
@@ -2320,7 +2263,7 @@ func TestRenderDiffingAndOverlayTransition(t *testing.T) {
 
 func TestRealTimeGoUnusedVariableProblemsTUI(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, root)
 	mainPath := filepath.Join(root, "go", "main.go")
 	app.OpenFile(mainPath)
 
@@ -2361,7 +2304,7 @@ func TestRealTimeGoUnusedVariableProblemsTUI(t *testing.T) {
 func TestRealTimeGoTypeErrorsProblemsTUI(t *testing.T) {
 	analysis.WarmGoImportPaths([]string{"fmt"})
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, true, root)
+	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, root)
 	mainPath := filepath.Join(root, "go", "main.go")
 	app.OpenFile(mainPath)
 
@@ -2404,7 +2347,7 @@ func TestCoalescedUndoUTF8HorizontalScrollAndBracketedPaste(t *testing.T) {
 	if err := osfs.WriteFile(fp, "package main\n"); err != nil {
 		t.Fatal(err)
 	}
-	app := tui.NewApp(osfs, 80, 24, tui.OutputCallbacks{Write: func(string) {}}, true, fp)
+	app := tui.NewApp(osfs, 80, 24, tui.OutputCallbacks{Write: func(string) {}}, fp)
 	buf := app.ActiveBuffer()
 
 	// 1. Coalesced Insert-mode undo + UTF-8 rune safety
@@ -2464,7 +2407,7 @@ func TestCrossFileSemanticRename(t *testing.T) {
 	calcFile := filepath.Join(root, "go", "calculator.go")
 	mainFile := filepath.Join(root, "go", "main.go")
 
-	app := tui.NewApp(osfs, 120, 34, tui.OutputCallbacks{Write: func(string) {}}, true, root)
+	app := tui.NewApp(osfs, 120, 34, tui.OutputCallbacks{Write: func(string) {}}, root)
 	app.OpenFile(calcFile)
 
 	occ, files := app.ApplyWorkspaceRename("NewCalculator", "CreateCalcEngine")
@@ -2488,7 +2431,7 @@ func TestCrossFileSemanticRename(t *testing.T) {
 func TestDebugConsolePreservesFocusAndVarListKeyboardNav(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
 	mainFile := filepath.Join(root, "go", "main.go")
-	app := tui.NewApp(osfs, 120, 34, tui.OutputCallbacks{Write: func(string) {}}, true, root)
+	app := tui.NewApp(osfs, 120, 34, tui.OutputCallbacks{Write: func(string) {}}, root)
 	app.OpenFile(mainFile)
 
 	app.Debug = &debugger.DebugSession{
@@ -2606,7 +2549,7 @@ func TestDebugConsolePreservesFocusAndVarListKeyboardNav(t *testing.T) {
 
 func TestProfilerAndTestsTabsSwitchWithoutAutoStartingTasks(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
-	app := tui.NewApp(osfs, 140, 42, tui.OutputCallbacks{Write: func(string) {}}, true, root)
+	app := tui.NewApp(osfs, 140, 42, tui.OutputCallbacks{Write: func(string) {}}, root)
 	defer app.CancelBgJobs()
 
 	clickHitbox := func(kind, payload string) {

@@ -51,7 +51,7 @@ func TestGitPanelRealEndToEndTUI(t *testing.T) {
 	osfs := fs.NewOSFS()
 	app := tui.NewApp(osfs, 120, 36, tui.OutputCallbacks{
 		Write: func(s string) { rendered.WriteString(s) },
-	}, true, repo)
+	}, repo)
 
 	// 1. Before git init -> Space G opens docked Git left panel (NOT a modal overlay)
 	app.HandleKey(" ")
@@ -181,7 +181,7 @@ func TestGitDockedLeftPanelFullMouseSupport(t *testing.T) {
 	}
 
 	osfs := fs.NewOSFS()
-	app := tui.NewApp(osfs, 140, 42, tui.OutputCallbacks{}, true, repo)
+	app := tui.NewApp(osfs, 140, 42, tui.OutputCallbacks{}, repo)
 	app.Render()
 
 	// 1. Click `[⎇ GIT]` tab in the left sidebar header -> docks & focuses Git panel

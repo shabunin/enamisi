@@ -1,4 +1,4 @@
-//go:build !js && !linux && !windows
+//go:build !linux && !windows
 
 package main
 

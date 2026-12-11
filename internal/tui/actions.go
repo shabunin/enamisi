@@ -1,0 +1,519 @@
+package tui
+
+import (
+	"charm-ide/internal/analysis"
+	"charm-ide/internal/cbuild"
+	"charm-ide/internal/debugger"
+	"charm-ide/internal/editor"
+	"charm-ide/internal/format"
+	"charm-ide/internal/testrunner"
+	"context"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+)
+
+// ToggleZenMode switches distraction-free Zen Mode on/off while preserving previous panel visibility.
+func (a *App) ToggleZenMode() {
+	if !a.ZenMode {
+		a.ZenSavedSidebar = a.SidebarVisible
+		a.ZenSavedBottom = a.BottomVisible
+		a.ZenMode = true
+		a.SidebarVisible = false
+		a.BottomVisible = false
+		a.Focus = "editor"
+		a.Overlay = OverlayNone
+		a.HelixLeader = ""
+		a.StatusMsg = "Zen Mode — distraction-free focus (:zen or Space Z to exit)"
+	} else {
+		a.ZenMode = false
+		a.SidebarVisible = a.ZenSavedSidebar
+		a.BottomVisible = a.ZenSavedBottom
+		a.Focus = "editor"
+		a.StatusMsg = "Exited Zen Mode"
+	}
+}
+
+// --- Core IDE Actions ---
+
+func (a *App) RunGofmt() {
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
+	filePath := buf.FilePath
+	origContent := buf.Content()
+	a.startBgJob("format", "Format "+path.Base(filePath), "", func(_ context.Context) func() {
+		res, tool := format.FormatFile(filePath, origContent)
+		return func() {
+			if res.Err != nil {
+				a.StatusMsg = tool + " error: " + res.Err.Error()
+				return
+			}
+			curBuf := a.Buffers[filePath]
+			if curBuf == nil || curBuf.Content() != origContent {
+				a.StatusMsg = "Skipped " + tool + " (buffer edited while formatting)"
+				return
+			}
+			if res.Changed {
+				a.recordLocalHistory(curBuf.FilePath, "before-"+tool, origContent)
+				curBuf.ReplaceAll(res.Code)
+				if _, err := a.writeBuffer(curBuf, false); err != nil {
+					a.StatusMsg = "Formatted but NOT SAVED: " + err.Error()
+					return
+				}
+				a.recordLocalHistory(curBuf.FilePath, tool, curBuf.Content())
+				if a.ActiveFile == filePath {
+					a.reanalyzeActive()
+				}
+				a.StatusMsg = fmt.Sprintf("Formatted with %s ✓", tool)
+			} else {
+				a.StatusMsg = fmt.Sprintf("Already %s-clean ✓", tool)
+			}
+		}
+	})
+}
+
+func (a *App) RunGoImports() {
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
+	res, tool := format.OrganizeFileImports(buf.FilePath, buf.Content())
+	if res.Err != nil {
+		a.StatusMsg = tool + " error: " + res.Err.Error()
+		return
+	}
+	a.recordLocalHistory(buf.FilePath, tool, res.Code)
+	buf.ReplaceAll(res.Code)
+	a.reanalyzeActive()
+	if _, err := a.writeBuffer(buf, false); err != nil {
+		a.StatusMsg = "Imports organized but NOT SAVED: " + err.Error()
+		return
+	}
+	a.StatusMsg = fmt.Sprintf("%s ✓ (+%d added, -%d removed)", tool, len(res.Added), len(res.Removed))
+}
+
+func (a *App) DisassembleActiveFile() {
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
+	if !a.autoSave() {
+		return
+	}
+	filePath := buf.FilePath
+	content := buf.Content()
+	a.BottomVisible = true
+	a.BottomTab = "output"
+	a.OutputLines = []string{fmt.Sprintf("⚙ Disassembly: %s", path.Base(filePath)), "  Disassembling in background…"}
+	a.startBgJob("disasm", "Disasm "+path.Base(filePath), "output", func(_ context.Context) func() {
+		lines, summary := analysis.DisassembleNativeFile(filePath, content)
+		return func() {
+			a.OutputLines = append([]string{fmt.Sprintf("⚙ Disassembly: %s", path.Base(filePath))}, lines...)
+			a.BottomVisible = true
+			a.BottomTab = "output"
+			a.StatusMsg = summary
+		}
+	})
+}
+
+func (a *App) RunActiveTarget(targetName string) {
+	if a.Settings.AutoSaveOnRun && !a.autoSave() {
+		return
+	}
+	if analysis.IsHTTPFile(a.ActiveFile) || strings.HasPrefix(targetName, "HTTP_") {
+		a.RunHTTPRequestAtCursor(targetName)
+		return
+	}
+	lang := analysis.DetectLang(a.ActiveFile)
+	if lang == analysis.LangGo && targetName != "" {
+		if strings.HasPrefix(targetName, "Benchmark") {
+			a.RunTestMode(testrunner.ModeBench, targetName)
+			return
+		}
+		if strings.HasPrefix(targetName, "Fuzz") {
+			a.RunTestMode(testrunner.ModeFuzz, targetName)
+			return
+		}
+		if strings.HasPrefix(targetName, "Test") || strings.HasPrefix(targetName, "Example") {
+			a.RunTestMode(testrunner.ModeUnit, targetName)
+			return
+		}
+	}
+	if lang == analysis.LangPython && strings.HasPrefix(targetName, "test_") {
+		a.RunTestMode(testrunner.ModeUnit, targetName)
+		return
+	}
+	a.withCommand("run", "Run "+path.Base(a.ActiveFile), debugger.RunCommand, a.runProgram)
+}
+
+func (a *App) BuildActiveTarget() {
+	if a.Settings.AutoSaveOnRun && !a.autoSave() {
+		return
+	}
+	a.withCommand("build", "Build "+path.Base(a.ActiveFile), func(ctx context.Context, root, file, _ string) (debugger.Command, error) {
+		return debugger.BuildCommand(ctx, root, file)
+	}, "")
+}
+
+// withCommand runs the command that find returns for the active file. Find may have to ask make,
+// and so it does that in the background if the file can be part of a C project.
+func (a *App) withCommand(kind, label string, find func(ctx context.Context, root, file, program string) (debugger.Command, error), program string) {
+	root, file := a.ProjectRoot, a.ActiveFile
+	start := func(cmd debugger.Command, err error) {
+		if err != nil {
+			a.StatusMsg = fmt.Sprintf("Cannot %s: %v", kind, err)
+			return
+		}
+		a.runInOutput(kind, label, cmd)
+	}
+	if _, ok := cbuild.Find(root, file); !ok {
+		start(find(context.Background(), root, file, program))
+		return
+	}
+	a.startBgJob(kind, label, "output", func(ctx context.Context) func() {
+		cmd, err := find(ctx, root, file, program)
+		return func() { start(cmd, err) }
+	})
+}
+
+func cloneBreakpointMap(src map[string]map[int]bool) map[string]map[int]bool {
+	out := make(map[string]map[int]bool, len(src))
+	for fp, lines := range src {
+		cp := make(map[int]bool, len(lines))
+		for ln, on := range lines {
+			cp[ln] = on
+		}
+		out[fp] = cp
+	}
+	return out
+}
+
+func (a *App) StartDebugger(targetName string) {
+	if a.Settings.AutoSaveOnRun && !a.autoSave() {
+		return
+	}
+	a.closeDebugger()
+	entryFile := a.ActiveFile
+	lang := analysis.DetectLang(entryFile)
+	if cbuild.IsBuildFile(entryFile) {
+		lang = analysis.LangC
+	}
+	switch lang {
+	case analysis.LangASM:
+		if targetName == "" {
+			if strings.Contains(a.readCurrentContent(entryFile), "_start:") {
+				targetName = "_start"
+			} else {
+				targetName = "main"
+			}
+		}
+	case analysis.LangC, analysis.LangPython:
+		if targetName == "" {
+			targetName = "main"
+		}
+	default:
+		if strings.HasSuffix(entryFile, "_test.go") {
+			if targetName == "" || targetName == "main" {
+				for _, rt := range analysis.FindRunTargets(entryFile, a.readCurrentContent(entryFile)) {
+					if rt.Kind == analysis.TargetTest || rt.Kind == analysis.TargetBench || rt.Kind == analysis.TargetFuzz {
+						targetName = rt.Name
+						break
+					}
+				}
+			}
+		} else if targetName == "" || targetName == "main" {
+			if !strings.Contains(a.readCurrentContent(entryFile), "func main(") {
+				main, err := debugger.GoMainFile(a.ProjectRoot, entryFile)
+				if err != nil {
+					a.StatusMsg = "Cannot debug: " + err.Error()
+					return
+				}
+				entryFile = main
+			}
+			targetName = "main"
+		}
+	}
+	if entryFile != "" {
+		a.OpenFile(entryFile)
+	}
+	opts := debugger.Options{Root: a.ProjectRoot, File: entryFile, Target: targetName, Breakpoints: cloneBreakpointMap(a.Breakpoints), Program: a.runProgram}
+	opts.TTY = a.openDebugTerminal()
+	a.BottomVisible = true
+	a.BottomTab = "debugger"
+	a.Focus = "editor"
+
+	a.startBgJob("debug", "Debug "+path.Base(entryFile), "debugger", func(ctx context.Context) func() {
+		sess := debugger.Launch(ctx, opts)
+		if ctx.Err() == context.Canceled {
+			if sess != nil {
+				sess.Close()
+			}
+			return nil
+		}
+		return func() {
+			if a.Debug != nil {
+				a.Debug.Close()
+			}
+			a.Debug = sess
+			defer a.showDebugOutput()
+			a.BottomVisible = true
+			a.BottomTab = "debugger"
+			a.Focus = "editor"
+			if a.Vim == nil {
+				a.Vim = editor.NewVimState()
+			}
+			a.Vim.ClearPending()
+			a.Vim.Mode = editor.VimDebug
+			a.VimMode = editor.VimDebug
+			if st := a.Debug.CurrentStep(); st != nil && st.Line > 0 {
+				if buf := a.ActiveBuffer(); buf != nil {
+					buf.Cursor = editor.Pos{Line: maxInt(0, st.Line-1), Col: 0}
+					buf.Anchor = nil
+					buf.EnsureVisible(a.editorViewportHeight())
+					a.syncActiveWindowFromBuffer()
+				}
+			}
+			langTag := analysis.LangBadge(analysis.DetectLang(entryFile))
+			a.StatusMsg = fmt.Sprintf("◆ DEBUG [%s via %s] (%s) — n:Next · s:Step · o:Out · c:Cont · C:ToCursor · r:Back · b:Brk · m:SetVar · W:Watch · u/d:Stack · p:Print · x:Stop", langTag, a.Debug.BackendName, targetName)
+		}
+	})
+}
+
+func (a *App) handleDebugAction(action string) {
+	if action == "break" {
+		if buf := a.ActiveBuffer(); buf != nil {
+			a.toggleBreakpoint(buf.FilePath, buf.Cursor.Line+1)
+		}
+		return
+	}
+	if action == "stop" {
+		a.ExitDebugMode(true)
+		return
+	}
+	if a.Debug == nil {
+		a.StartDebugger("")
+		return
+	}
+	if action == "pause" || action == "continue" && a.Debug.Running {
+		a.StatusMsg = a.Debug.Interrupt()
+		return
+	}
+	if action == "back" {
+		a.debugStopped(a.Debug.ReverseStep())
+		return
+	}
+	file, line := "", 0
+	if buf := a.ActiveBuffer(); buf != nil {
+		file, line = buf.FilePath, buf.Cursor.Line+1
+	}
+	a.debugWait(a.Debug.Start(debugger.Action(action), file, line))
+}
+
+// debugWaitInline is how long the UI waits for a step. Most end sooner, and so need no redraw in between.
+const debugWaitInline = 60 * time.Millisecond
+
+// debugWait waits for the program to stop, if it runs, without holding up the UI.
+func (a *App) debugWait(wait debugger.Wait, msg string) {
+	if wait == nil {
+		a.debugStopped(msg)
+		return
+	}
+	sess := a.Debug
+	ch := make(chan func() string, 1)
+	a.background("debugger", func() {
+		done := wait()
+		ch <- done
+	})
+	finish := func(done func() string) {
+		msg := done()
+		if a.Debug == sess {
+			a.debugStopped(msg)
+		}
+	}
+	select {
+	case done := <-ch:
+		finish(done)
+	case <-time.After(debugWaitInline):
+		a.StatusMsg = "The program is running — c pauses it, x stops it"
+		a.background("debugger", func() {
+			done := <-ch
+			a.PostAsync(func() { finish(done); a.Render() })
+		})
+	}
+}
+
+// debugStopped shows where the program is.
+func (a *App) debugStopped(msg string) {
+	prevFocus := a.Focus
+	if st := a.Debug.CurrentStep(); st != nil && a.FS.Exists(st.FilePath) {
+		a.OpenFile(st.FilePath)
+		if buf := a.ActiveBuffer(); buf != nil {
+			buf.Cursor = editor.Pos{Line: maxInt(0, st.Line-1), Col: 0}
+			buf.EnsureVisible(a.editorViewportHeight())
+			a.syncActiveWindowFromBuffer()
+		}
+		if prevFocus == "bottom" {
+			a.Focus = prevFocus
+		}
+	}
+	a.ensureDebugVarVisible()
+	a.StatusMsg = msg
+	a.showDebugOutput()
+}
+
+func (a *App) SelectTestMode(mode testrunner.TestMode) {
+	a.TestMode = mode
+	if a.TestReports != nil {
+		a.TestReport = a.TestReports[mode]
+	} else {
+		a.TestReport = nil
+	}
+	a.BottomVisible = true
+	a.BottomTab = "tests"
+	a.Focus = "bottom"
+	a.setBottomScrollOffset("tests", 0)
+	a.StatusMsg = fmt.Sprintf("Tests: %s", testModeLabel(mode))
+}
+
+func (a *App) SelectProfileMode(mode testrunner.ProfileMode) {
+	a.ProfileMode = mode
+	if a.FlameProfiles != nil {
+		a.FlameProfile = a.FlameProfiles[mode]
+	} else {
+		a.FlameProfile = nil
+	}
+	a.BottomVisible = true
+	a.BottomTab = "profiler"
+	a.Focus = "bottom"
+	a.setBottomScrollOffset("profiler", 0)
+	a.StatusMsg = fmt.Sprintf("Profiler: %s", profileModeLabel(mode))
+}
+
+func testModeLabel(mode testrunner.TestMode) string {
+	switch mode {
+	case testrunner.ModeBench:
+		return "Bench"
+	case testrunner.ModeRace:
+		return "Race"
+	case testrunner.ModeFuzz:
+		return "Fuzz"
+	case testrunner.ModeCover:
+		return "Cover %"
+	default:
+		return "Unit+Ex"
+	}
+}
+
+func profileModeLabel(mode testrunner.ProfileMode) string {
+	switch mode {
+	case testrunner.ProfHeap:
+		return "Heap Alloc"
+	case testrunner.ProfMutex:
+		return "Mutex"
+	case testrunner.ProfGoroutine:
+		return "Blocking"
+	case testrunner.ProfTop:
+		return "Top Table"
+	default:
+		return "CPU Flame"
+	}
+}
+
+func profileModeDesc(mode testrunner.ProfileMode) string {
+	switch mode {
+	case testrunner.ProfHeap:
+		return "Who allocates memory."
+	case testrunner.ProfMutex:
+		return "Where time is lost waiting for locks."
+	case testrunner.ProfGoroutine:
+		return "Where goroutines wait for channels and each other."
+	case testrunner.ProfTop:
+		return "The functions that take the most time."
+	default:
+		return "Where time goes: each function below its caller, as wide as its share."
+	}
+}
+
+func (a *App) RunTestMode(mode testrunner.TestMode, filterName string) {
+	if !a.autoSave() {
+		return
+	}
+	a.TestMode = mode
+	a.BottomVisible = true
+	a.BottomTab = "tests"
+	req := a.testRequest(filterName)
+	label := "Test " + strings.ToUpper(string(mode))
+	if filterName != "" {
+		label = "Test " + filterName
+	}
+	a.startBgJob("test", label, "tests", func(ctx context.Context) func() {
+		rep := testrunner.Run(ctx, req, mode)
+		return func() {
+			if a.TestReports == nil {
+				a.TestReports = make(map[testrunner.TestMode]*testrunner.SuiteReport)
+			}
+			a.TestReports[mode] = rep
+			if a.TestMode == mode {
+				a.TestReport = rep
+			}
+			a.setBottomScrollOffset("tests", 0)
+			a.StatusMsg = label + ": " + rep.Summary()
+		}
+	})
+}
+
+func (a *App) testRequest(filter string) testrunner.Request {
+	return testrunner.Request{
+		Root: a.ProjectRoot, File: a.ActiveFile, Filter: filter,
+		Fuzz: time.Duration(a.Settings.FuzzSeconds) * time.Second,
+	}
+}
+
+func (a *App) ShowFlameProfile(mode testrunner.ProfileMode) {
+	if !a.autoSave() {
+		return
+	}
+	a.ProfileMode = mode
+	a.BottomVisible = true
+	a.BottomTab = "profiler"
+	req := a.testRequest("")
+	label := "Flame " + strings.ToUpper(string(mode))
+	a.startBgJob("flame", label, "profiler", func(ctx context.Context) func() {
+		prof := testrunner.Profile(ctx, req, mode)
+		return func() {
+			if a.FlameProfiles == nil {
+				a.FlameProfiles = make(map[testrunner.ProfileMode]*testrunner.FlameProfile)
+			}
+			a.FlameProfiles[mode] = prof
+			if a.ProfileMode == mode {
+				a.FlameProfile = prof
+			}
+			a.StatusMsg = prof.Title
+		}
+	})
+}
+
+func (a *App) toggleBreakpoint(fp string, line int) {
+	if a.Breakpoints[fp] == nil {
+		a.Breakpoints[fp] = make(map[int]bool)
+	}
+	enabled := false
+	if a.Breakpoints[fp][line] {
+		delete(a.Breakpoints[fp], line)
+		a.StatusMsg = fmt.Sprintf("Removed breakpoint at %s:%d", path.Base(fp), line)
+	} else {
+		a.Breakpoints[fp][line] = true
+		enabled = true
+		a.StatusMsg = fmt.Sprintf("Set breakpoint ● at %s:%d", path.Base(fp), line)
+	}
+	if a.Debug != nil && a.Debug.Active && !a.Debug.Exited {
+		cond := ""
+		if a.BreakpointConds != nil && a.BreakpointConds[fp] != nil {
+			cond = a.BreakpointConds[fp][line]
+		}
+		_ = a.Debug.SyncBreakpoint(fp, line, enabled, cond)
+	}
+}

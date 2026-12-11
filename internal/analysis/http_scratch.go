@@ -172,7 +172,7 @@ func ExecuteHTTPRequestAt(src string, cursorLine1 int) ([]string, string) {
 func ExecuteHTTPRequest(reqSpec HTTPRequestSpec) ([]string, string) {
 	urlStr := reqSpec.URL
 	if strings.HasPrefix(urlStr, "/") {
-		urlStr = "http://127.0.0.1:3000" + urlStr
+		return []string{"The request needs a whole URL, such as https://example.com" + urlStr}, "No host in the request"
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -337,7 +337,7 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 		if strings.TrimSpace(initialSelection) != "" {
 			defaultContent = initialSelection + "\n"
 		} else {
-			defaultContent = "### CharmIDE Native HTTP Scratch (press ▶ Run or :http to execute)\nGET http://127.0.0.1:3000/\nAccept: text/html, application/json\n"
+			defaultContent = "### CharmIDE Native HTTP Scratch (press ▶ Run or :http to execute)\nGET https://example.com/\nAccept: text/html\n"
 		}
 
 	default:
@@ -349,6 +349,12 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 	}
 
 	if strings.TrimSpace(initialSelection) != "" {
+		// Keep whatever the scratch file held before it is replaced by the new selection.
+		if old, err := os.ReadFile(filePath); err == nil && string(old) != defaultContent {
+			if err := os.WriteFile(filePath+".bak", old, 0o644); err != nil {
+				return "", err
+			}
+		}
 		if err := os.WriteFile(filePath, []byte(defaultContent), 0o644); err != nil {
 			return "", err
 		}

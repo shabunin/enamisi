@@ -2,529 +2,316 @@ package debugger
 
 import (
 	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"charm-ide/internal/platform"
 )
 
-const pythonBdbDriver = `
-import bdb, ctypes, io, json, os, pdb, sys, traceback
+//go:embed python_driver.py
+var pythonDriver string
 
-target = os.path.abspath(sys.argv[1])
-bps_json = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
-real_in = sys.stdin
-real_out = sys.stdout
-
-captured = []
-class CaptureIO(io.TextIOBase):
-    def write(self, s):
-        if s:
-            captured.append(s)
-        return len(s)
-    def flush(self):
-        pass
-
-sys.stdout = CaptureIO()
-
-def send(obj):
-    real_out.write(json.dumps(obj) + "\n")
-    real_out.flush()
-
-class LivePyDbg(bdb.Bdb):
-    def __init__(self):
-        super().__init__()
-        self.started = False
-
-    def snapshot(self, frame, note):
-        frames = []
-        f = frame
-        idx = 0
-        while f is not None and idx < 16:
-            fn = os.path.abspath(f.f_code.co_filename)
-            if not fn.startswith("<") and not fn.endswith("bdb.py"):
-                vs = []
-                for k, v in list(f.f_locals.items())[:24]:
-                    if k.startswith("__"):
-                        continue
-                    try:
-                        r = repr(v)
-                        if len(r) > 80:
-                            r = r[:77] + "..."
-                        vs.append({"name": k, "type": type(v).__name__, "value": r, "scope": "local"})
-                    except Exception:
-                        pass
-                frames.append({
-                    "index": idx,
-                    "func": f.f_code.co_name,
-                    "file": fn,
-                    "line": f.f_lineno,
-                    "vars": vs,
-                })
-                idx += 1
-            f = f.f_back
-        out_text = "".join(captured).rstrip("\n")
-        out_lines = out_text.split("\n") if out_text else []
-        top = frames[0] if frames else {"file": target, "line": 1, "func": "<module>"}
-        return {
-            "event": "stopped",
-            "exited": False,
-            "file": top["file"],
-            "line": top["line"],
-            "note": note,
-            "stdout": out_lines,
-            "frames": frames,
-        }
-
-    def user_line(self, frame):
-        fn = os.path.abspath(frame.f_code.co_filename)
-        if fn != target and not self.break_here(frame) and not self.started:
-            return
-        self.started = True
-        send(self.snapshot(frame, f"python3 stopped at {frame.f_code.co_name} ({os.path.basename(fn)}:{frame.f_lineno})"))
-        while True:
-            line = real_in.readline()
-            if not line:
-                self.set_quit()
-                return
-            try:
-                req = json.loads(line)
-            except Exception:
-                continue
-            cmd = req.get("cmd", "")
-            if cmd == "next":
-                self.set_next(frame)
-                return
-            elif cmd == "step":
-                self.set_step()
-                return
-            elif cmd == "out":
-                self.set_return(frame)
-                return
-            elif cmd == "continue":
-                self.set_continue()
-                return
-            elif cmd == "set_break":
-                bp_file = os.path.abspath(req.get("file", target))
-                bp_line = int(req.get("line", 0))
-                bp_cond = req.get("cond") or None
-                if bp_line > 0:
-                    self.clear_break(bp_file, bp_line)
-                    self.set_break(bp_file, bp_line, cond=bp_cond)
-                send({"event": "ack"})
-            elif cmd == "clear_break":
-                bp_file = os.path.abspath(req.get("file", target))
-                bp_line = int(req.get("line", 0))
-                if bp_line > 0:
-                    self.clear_break(bp_file, bp_line)
-                send({"event": "ack"})
-            elif cmd == "set_var":
-                name = req.get("name", "").strip()
-                expr = req.get("expr", "").strip()
-                fidx = int(req.get("frame", 0))
-                tf = frame
-                cur = 0
-                while tf is not None and cur < fidx:
-                    tf = tf.f_back
-                    cur += 1
-                if tf is None:
-                    tf = frame
-                try:
-                    val = eval(expr, tf.f_globals, tf.f_locals)
-                    tf.f_locals[name] = val
-                    try:
-                        ctypes.pythonapi.PyFrame_LocalsToFast(ctypes.py_object(tf), ctypes.c_int(0))
-                    except Exception:
-                        pass
-                    if tf.f_locals is tf.f_globals or name in tf.f_globals:
-                        tf.f_globals[name] = val
-                    send({"event": "ack", "value": repr(val)})
-                except Exception as e:
-                    send({"event": "ack", "note": f"err: {e}"})
-            elif cmd == "eval":
-                expr = req.get("expr", "")
-                fidx = int(req.get("frame", 0))
-                tf = frame
-                cur = 0
-                while tf is not None and cur < fidx:
-                    tf = tf.f_back
-                    cur += 1
-                if tf is None:
-                    tf = frame
-                try:
-                    val = eval(expr, tf.f_globals, tf.f_locals)
-                    send({"event": "eval", "value": repr(val), "type": type(val).__name__})
-                except Exception as e:
-                    send({"event": "eval", "value": f"err: {e}", "type": "error"})
-            elif cmd == "console":
-                raw_line = req.get("line", "").strip()
-                fidx = int(req.get("frame", 0))
-                tf = frame
-                cur = 0
-                while tf is not None and cur < fidx:
-                    tf = tf.f_back
-                    cur += 1
-                if tf is None:
-                    tf = frame
-                sio = io.StringIO()
-                pinst = pdb.Pdb(stdin=io.StringIO(""), stdout=sio)
-                pinst.reset()
-                pinst.setup(tf, None)
-                try:
-                    pinst.onecmd(raw_line)
-                    try:
-                        ctypes.pythonapi.PyFrame_LocalsToFast(ctypes.py_object(tf), ctypes.c_int(0))
-                    except Exception:
-                        pass
-                except Exception as e:
-                    sio.write(f"*** {type(e).__name__}: {e}\n")
-                out_str = sio.getvalue().rstrip("\r\n")
-                snap = self.snapshot(frame, f"python3 stopped at {frame.f_code.co_name} ({os.path.basename(fn)}:{frame.f_lineno})")
-                snap["event"] = "console"
-                snap["value"] = out_str
-                send(snap)
-            elif cmd == "quit":
-                self.set_quit()
-                return
-
-dbg = LivePyDbg()
-for fp, lines in bps_json.items():
-    for item in lines:
-        if isinstance(item, dict):
-            ln = int(item.get("line", 0))
-            cond = item.get("cond") or None
-            if ln > 0:
-                dbg.set_break(os.path.abspath(fp), ln, cond=cond)
-        else:
-            dbg.set_break(os.path.abspath(fp), int(item))
-
-try:
-    with open(target, "r", encoding="utf-8") as fh:
-        src = fh.read()
-    code = compile(src, target, "exec")
-    g = {"__name__": "__main__", "__file__": target, "__builtins__": __builtins__}
-    dbg.run(code, g, g)
-except bdb.BdbQuit:
-    pass
-except Exception as e:
-    captured.append(traceback.format_exc())
-
-out_text = "".join(captured).rstrip("\n")
-send({
-    "event": "exited",
-    "exited": True,
-    "file": target,
-    "line": 1,
-    "note": "python3: script exited normally",
-    "stdout": out_text.split("\n") if out_text else [],
-    "frames": [{"index": 0, "func": "<exited>", "file": target, "line": 1, "vars": []}],
-})
-`
-
+// pythonBackend runs a program under python_driver.py, which talks to us over a local connection, so
+// that the program has its standard streams for itself.
 type pythonBackend struct {
 	cmd     *exec.Cmd
-	stdin   io.WriteCloser
+	conn    net.Conn
 	scanner *bufio.Scanner
+	output  *lockedBuffer // of the program, unless it has a terminal
+	exited  chan struct{}
+	closing atomic.Bool
 }
 
-func (p *pythonBackend) Name() string {
-	return "python3/bdb"
+// lockedBuffer collects the output of a program that runs.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) lines() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	text := strings.TrimRight(b.buf.String(), "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+func (p *pythonBackend) Name() string { return "python bdb" }
 
 type pyEvent struct {
-	Event  string   `json:"event"`
-	Exited bool     `json:"exited"`
-	File   string   `json:"file"`
-	Line   int      `json:"line"`
-	Note   string   `json:"note"`
-	Stdout []string `json:"stdout"`
-	Value  string   `json:"value"`
-	Type   string   `json:"type"`
+	Event  string
+	Exited bool
+	Note   string
+	Value  string
+	Type   string
+	Error  string
 	Frames []struct {
-		Index int    `json:"index"`
-		Func  string `json:"func"`
-		File  string `json:"file"`
-		Line  int    `json:"line"`
-		Vars  []struct {
-			Name  string `json:"name"`
-			Type  string `json:"type"`
-			Value string `json:"value"`
-			Scope string `json:"scope"`
-		} `json:"vars"`
-	} `json:"frames"`
+		Index int
+		Func  string
+		File  string
+		Line  int
+		Vars  []struct{ Name, Type, Value, Scope string }
+	}
 }
 
-func startPythonSession(entryFile string, breakpoints map[string]map[int]bool) (DebugBackend, DebugStep, []string, bool, error) {
-	pyBin, err := resolveTool("python3")
-	if err != nil {
-		return nil, DebugStep{}, nil, true, fmt.Errorf("python3 not installed (run `python3` or `install-suite` in shell)")
+func (ev pyEvent) step() DebugStep {
+	st := DebugStep{Note: ev.Note}
+	for _, f := range ev.Frames {
+		fr := DebugFrame{Index: f.Index, FuncName: f.Func, FilePath: f.File, Line: f.Line}
+		for _, v := range f.Vars {
+			fr.Vars = append(fr.Vars, DebugVariable{Name: v.Name, Type: v.Type, Value: v.Value, Scope: v.Scope})
+		}
+		st.Frames = append(st.Frames, fr)
 	}
+	if len(st.Frames) > 0 {
+		top := st.Frames[0]
+		st.FilePath, st.Line = top.FilePath, top.Line
+		st.Goroutines = []DebugGoroutine{{ID: 1, State: "main thread", FuncName: top.FuncName, FilePath: top.FilePath, Line: top.Line, Current: true}}
+	}
+	return st
+}
 
-	type pyBP struct {
+// startTimeout is how long Python may take to start.
+const startTimeout = 30 * time.Second
+
+func startPythonSession(ctx context.Context, o Options) (DebugBackend, DebugStep, []string, bool, error) {
+	fail := func(err error) (DebugBackend, DebugStep, []string, bool, error) {
+		return nil, DebugStep{}, nil, true, err
+	}
+	py, err := PythonFor(o.dir(), o.File)
+	if err != nil {
+		return fail(err)
+	}
+	type breakpoint struct {
 		Line int    `json:"line"`
 		Cond string `json:"cond,omitempty"`
 	}
-	bpMap := make(map[string][]pyBP)
-	for fp, lines := range breakpoints {
-		for ln, on := range lines {
-			if on && ln > 0 {
-				bpMap[fp] = append(bpMap[fp], pyBP{
-					Line: ln,
-					Cond: lookupBreakpointCond(fp, ln),
-				})
+	bps := make(map[string][]breakpoint)
+	for file, lines := range o.Breakpoints {
+		for line, on := range lines {
+			if on && line > 0 {
+				bps[file] = append(bps[file], breakpoint{line, lookupBreakpointCond(file, line)})
 			}
 		}
 	}
-	bpJSON, _ := json.Marshal(bpMap)
-
-	cmd := exec.Command(pyBin, "-u", "-c", pythonBdbDriver, entryFile, string(bpJSON))
-	cmd.Dir = filepath.Dir(entryFile)
-	cmd.Env = os.Environ()
-	stdin, err := cmd.StdinPipe()
+	bpJSON, err := json.Marshal(bps)
 	if err != nil {
-		return nil, DebugStep{}, nil, true, err
+		return fail(err)
 	}
-	stdout, err := cmd.StdoutPipe()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return nil, DebugStep{}, nil, true, err
+		return fail(err)
 	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		return nil, DebugStep{}, nil, true, err
+	defer listener.Close()
+	var key [16]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return fail(err)
 	}
-
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-
-	p := &pythonBackend{
-		cmd:     cmd,
-		stdin:   stdin,
-		scanner: sc,
+	secret := fmt.Sprintf("%x", key)
+	function := ""
+	if strings.HasPrefix(o.Target, "test") {
+		function = o.Target
 	}
 
-	st, out, exited, err := p.readStopEvent()
+	port := listener.Addr().(*net.TCPAddr).Port
+	cmd := exec.Command(py, "-u", "-c", pythonDriver, strconv.Itoa(port), secret, o.File, function, string(bpJSON))
+	cmd.Dir = o.dir()
+	cmd.Env = programEnv(o)
+	p := &pythonBackend{cmd: cmd, output: &lockedBuffer{}, exited: make(chan struct{})}
+	if o.TTY != "" {
+		tty, err := os.OpenFile(o.TTY, os.O_RDWR, 0)
+		if err != nil {
+			return fail(err)
+		}
+		err = platform.StartOnPTY(cmd, tty)
+		tty.Close()
+		if err != nil {
+			return fail(err)
+		}
+	} else {
+		cmd.Stdout, cmd.Stderr = p.output, p.output
+		if err := cmd.Start(); err != nil {
+			return fail(err)
+		}
+	}
+	go func() {
+		_ = cmd.Wait()
+		close(p.exited)
+		listener.Close()
+	}()
+	defer context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })()
+
+	_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(startTimeout))
+	for p.conn == nil {
+		conn, err := listener.Accept()
+		if err != nil {
+			p.Close()
+			return fail(fmt.Errorf("python did not start: %s", strings.Join(append(p.output.lines(), err.Error()), "\n")))
+		}
+		sc := bufio.NewScanner(conn)
+		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+		if sc.Scan() && sc.Text() == secret {
+			p.conn, p.scanner = conn, sc
+		} else {
+			conn.Close()
+		}
+	}
+	st, out, exited, err := p.waitForStop()
 	if err != nil {
 		p.Close()
-		return nil, DebugStep{}, nil, true, err
+		return fail(err)
 	}
 	return p, st, out, exited, nil
 }
 
-func (p *pythonBackend) readStopEvent() (DebugStep, []string, bool, error) {
-	for p.scanner.Scan() {
-		raw := strings.TrimSpace(p.scanner.Text())
-		if raw == "" {
-			continue
-		}
-		var ev pyEvent
-		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-			continue
-		}
-		if ev.Event != "stopped" && ev.Event != "exited" {
-			continue
-		}
-		var frames []DebugFrame
-		for _, f := range ev.Frames {
-			var vars []DebugVariable
-			for _, v := range f.Vars {
-				vars = append(vars, DebugVariable{Name: v.Name, Type: v.Type, Value: v.Value, Scope: v.Scope})
-			}
-			frames = append(frames, DebugFrame{
-				Index:    f.Index,
-				FuncName: f.Func,
-				FilePath: f.File,
-				Line:     f.Line,
-				Vars:     vars,
-			})
-		}
-		top := DebugFrame{FilePath: ev.File, Line: ev.Line}
-		if len(frames) > 0 {
-			top = frames[0]
-		}
-		return DebugStep{
-			Line:     top.Line,
-			FilePath: top.FilePath,
-			Note:     ev.Note,
-			Frames:   frames,
-			Goroutines: []DebugGoroutine{
-				{ID: 1, State: "python3", FuncName: top.FuncName, FilePath: top.FilePath, Line: top.Line, Current: true},
-			},
-		}, ev.Stdout, ev.Exited, nil
+// next reads what the driver says next.
+func (p *pythonBackend) next() (pyEvent, error) {
+	var ev pyEvent
+	if !p.scanner.Scan() {
+		return ev, errors.New("python has ended")
 	}
-	return DebugStep{Note: "python3 debugger exited"}, nil, true, nil
+	return ev, json.Unmarshal(p.scanner.Bytes(), &ev)
 }
 
-func (p *pythonBackend) sendAckCmd(req map[string]any) error {
-	payload, _ := json.Marshal(req)
-	if _, err := io.WriteString(p.stdin, string(payload)+"\n"); err != nil {
-		return err
+// ask sends a request and returns the answer.
+func (p *pythonBackend) ask(req map[string]any) (pyEvent, error) {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return pyEvent{}, err
 	}
-	for p.scanner.Scan() {
-		var ev pyEvent
-		if err := json.Unmarshal([]byte(p.scanner.Text()), &ev); err != nil {
-			continue
-		}
-		if ev.Event == "ack" {
-			if strings.HasPrefix(ev.Note, "err:") {
-				return fmt.Errorf("%s", ev.Note)
-			}
-			return nil
-		}
+	if _, err := p.conn.Write(append(b, '\n')); err != nil {
+		return pyEvent{}, errors.New("python has ended")
 	}
-	return nil
+	ev, err := p.next()
+	if err == nil && ev.Error != "" {
+		err = errors.New(ev.Error)
+	}
+	return ev, err
 }
+
+func (p *pythonBackend) waitForStop() (DebugStep, []string, bool, error) {
+	ev, err := p.next()
+	return p.stopped(ev, err)
+}
+
+func (p *pythonBackend) stopped(ev pyEvent, err error) (DebugStep, []string, bool, error) {
+	if err != nil {
+		<-p.exited // killed, or it called os._exit
+		return DebugStep{Note: "python: " + p.cmd.ProcessState.String()}, p.output.lines(), true, nil
+	}
+	if ev.Exited {
+		<-p.exited
+	}
+	return ev.step(), p.output.lines(), ev.Exited, nil
+}
+
+func (p *pythonBackend) resume(cmd string) (DebugStep, []string, bool, error) {
+	return p.stopped(p.ask(map[string]any{"cmd": cmd}))
+}
+
+func (p *pythonBackend) StepOver() (DebugStep, []string, bool, error) { return p.resume("next") }
+func (p *pythonBackend) StepInto() (DebugStep, []string, bool, error) { return p.resume("step") }
+func (p *pythonBackend) StepOut() (DebugStep, []string, bool, error)  { return p.resume("out") }
+func (p *pythonBackend) Continue() (DebugStep, []string, bool, error) { return p.resume("continue") }
 
 func (p *pythonBackend) SetBreakpoint(filePath string, line int, cond string) error {
-	return p.sendAckCmd(map[string]any{
-		"cmd":  "set_break",
-		"file": filePath,
-		"line": line,
-		"cond": cond,
-	})
+	_, err := p.ask(map[string]any{"cmd": "set_break", "file": filePath, "line": line, "cond": cond})
+	return err
 }
 
 func (p *pythonBackend) ClearBreakpoint(filePath string, line int) error {
-	return p.sendAckCmd(map[string]any{
-		"cmd":  "clear_break",
-		"file": filePath,
-		"line": line,
-	})
+	_, err := p.ask(map[string]any{"cmd": "clear_break", "file": filePath, "line": line})
+	return err
 }
 
 func (p *pythonBackend) SetVariable(name, expr string, frameIdx int) error {
-	return p.sendAckCmd(map[string]any{
-		"cmd":   "set_var",
-		"name":  name,
-		"expr":  expr,
-		"frame": frameIdx,
-	})
+	_, err := p.ask(map[string]any{"cmd": "set_var", "name": name, "expr": expr, "frame": frameIdx})
+	return err
 }
 
-func (p *pythonBackend) SwitchGoroutine(id int) (DebugStep, error) {
-	return DebugStep{}, fmt.Errorf("python3 bdb session uses single interpreter thread")
+func (p *pythonBackend) SwitchGoroutine(int) (DebugStep, error) {
+	return DebugStep{}, errors.New("bdb follows the main thread only")
 }
 
-func (p *pythonBackend) SetWatchpoint(expr string) error {
-	return nil
+func (p *pythonBackend) SetWatchpoint(string) error {
+	return errors.New("bdb has no watchpoints")
+}
+
+func (p *pythonBackend) Eval(expr string, frameIdx int) (string, string) {
+	ev, err := p.ask(map[string]any{"cmd": "eval", "expr": expr, "frame": frameIdx})
+	if err != nil {
+		return "", ""
+	}
+	return ev.Value, ev.Type
 }
 
 func (p *pythonBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *DebugStep, bool, error) {
 	cmd := strings.TrimSpace(rawCmd)
-	if cmd == "" {
+	run := map[string]func() (DebugStep, []string, bool, error){
+		"n": p.StepOver, "next": p.StepOver,
+		"s": p.StepInto, "step": p.StepInto,
+		"r": p.StepOut, "return": p.StepOut, "finish": p.StepOut,
+		"c": p.Continue, "cont": p.Continue, "continue": p.Continue,
+	}[cmd]
+	switch {
+	case cmd == "":
 		return nil, nil, false, nil
-	}
-	fields := strings.Fields(cmd)
-	head := strings.ToLower(fields[0])
-	switch head {
-	case "q", "quit", "exit":
+	case cmd == "q" || cmd == "quit" || cmd == "exit":
 		p.Close()
-		exStep := DebugStep{
-			Note:   "python3: session closed",
-			Frames: []DebugFrame{{Index: 0, FuncName: "<exited>"}},
-		}
-		return []string{"python3/pdb session closed."}, &exStep, true, nil
-	case "n", "next":
-		st, _, ex, err := p.StepOver()
-		return []string{st.Note}, &st, ex, err
-	case "s", "step":
-		st, _, ex, err := p.StepInto()
-		return []string{st.Note}, &st, ex, err
-	case "so", "finish", "out", "r", "return":
-		st, _, ex, err := p.StepOut()
-		return []string{st.Note}, &st, ex, err
-	case "c", "cont", "continue":
-		st, _, ex, err := p.Continue()
-		return []string{st.Note}, &st, ex, err
+		return []string{"The debugger was stopped."}, &DebugStep{Note: "python: stopped"}, true, nil
+	case run != nil:
+		st, _, exited, err := run()
+		return []string{st.Note}, &st, exited, err
 	}
-	payload, _ := json.Marshal(map[string]any{"cmd": "console", "line": cmd, "frame": frameIdx})
-	if _, err := io.WriteString(p.stdin, string(payload)+"\n"); err != nil {
-		return nil, nil, true, err
+	ev, err := p.ask(map[string]any{"cmd": "console", "line": cmd, "frame": frameIdx})
+	if err != nil {
+		return nil, nil, false, err
 	}
-	for p.scanner.Scan() {
-		var ev pyEvent
-		if err := json.Unmarshal([]byte(p.scanner.Text()), &ev); err != nil {
-			continue
-		}
-		if ev.Event == "console" {
-			var frames []DebugFrame
-			for _, f := range ev.Frames {
-				var vars []DebugVariable
-				for _, v := range f.Vars {
-					vars = append(vars, DebugVariable{Name: v.Name, Type: v.Type, Value: v.Value, Scope: v.Scope})
-				}
-				frames = append(frames, DebugFrame{
-					Index:    f.Index,
-					FuncName: f.Func,
-					FilePath: f.File,
-					Line:     f.Line,
-					Vars:     vars,
-				})
-			}
-			top := DebugFrame{FilePath: ev.File, Line: ev.Line}
-			if len(frames) > 0 {
-				top = frames[0]
-			}
-			step := DebugStep{
-				Line:     top.Line,
-				FilePath: top.FilePath,
-				Note:     ev.Note,
-				Frames:   frames,
-				Goroutines: []DebugGoroutine{
-					{ID: 1, State: "python3", FuncName: top.FuncName, FilePath: top.FilePath, Line: top.Line, Current: true},
-				},
-			}
-			var lines []string
-			if ev.Value != "" {
-				lines = strings.Split(ev.Value, "\n")
-			}
-			return lines, &step, false, nil
-		}
+	var lines []string
+	if ev.Value != "" {
+		lines = strings.Split(ev.Value, "\n")
 	}
-	return nil, nil, false, nil
+	st := ev.step()
+	return lines, &st, false, nil
 }
 
-func (p *pythonBackend) sendAndWait(cmdName string) (DebugStep, []string, bool, error) {
-	payload, _ := json.Marshal(map[string]any{"cmd": cmdName})
-	if _, err := io.WriteString(p.stdin, string(payload)+"\n"); err != nil {
-		return DebugStep{}, nil, true, err
-	}
-	return p.readStopEvent()
-}
-
-func (p *pythonBackend) StepOver() (DebugStep, []string, bool, error) { return p.sendAndWait("next") }
-func (p *pythonBackend) StepInto() (DebugStep, []string, bool, error) { return p.sendAndWait("step") }
-func (p *pythonBackend) StepOut() (DebugStep, []string, bool, error)  { return p.sendAndWait("out") }
-func (p *pythonBackend) Continue() (DebugStep, []string, bool, error) {
-	return p.sendAndWait("continue")
-}
-
-func (p *pythonBackend) Eval(expr string, frameIdx int) (string, string) {
-	payload, _ := json.Marshal(map[string]any{"cmd": "eval", "expr": expr, "frame": frameIdx})
-	if _, err := io.WriteString(p.stdin, string(payload)+"\n"); err != nil {
-		return "", ""
-	}
-	for p.scanner.Scan() {
-		var ev pyEvent
-		if err := json.Unmarshal([]byte(p.scanner.Text()), &ev); err != nil {
-			continue
-		}
-		if ev.Event == "eval" {
-			return ev.Value, ev.Type
-		}
-	}
-	return "", ""
+func (p *pythonBackend) Interrupt() error {
+	return p.cmd.Process.Signal(os.Interrupt)
 }
 
 func (p *pythonBackend) Close() {
-	if p.stdin != nil {
-		_, _ = io.WriteString(p.stdin, `{"cmd":"quit"}`+"\n")
-		_ = p.stdin.Close()
+	if !p.closing.CompareAndSwap(false, true) {
+		return
 	}
-	if p.cmd != nil && p.cmd.Process != nil {
-		_ = p.cmd.Process.Kill()
-		_ = p.cmd.Wait()
+	if p.conn != nil {
+		_, _ = io.WriteString(p.conn, `{"cmd":"quit"}`+"\n")
+	}
+	_ = p.cmd.Process.Kill()
+	<-p.exited
+	if p.conn != nil {
+		p.conn.Close()
 	}
 }

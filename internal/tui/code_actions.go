@@ -1,15 +1,23 @@
 package tui
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
+	"maps"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
-	"unicode"
+	"time"
 	"unicode/utf8"
 
 	"charm-ide/internal/analysis"
 	"charm-ide/internal/editor"
+	"charm-ide/internal/format"
+	"charm-ide/internal/fs"
 	"charm-ide/internal/ui"
 )
 
@@ -147,10 +155,7 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 		a.OpenStdlibBrowser(act.Payload)
 
 	case analysis.ActionKindRenameSymbol:
-		a.RenameOld = act.Payload
-		a.RenameQuery = act.Payload
-		a.Overlay = OverlayRename
-		a.StatusMsg = fmt.Sprintf("Rename `%s` -> type new name, Enter to apply, Esc to cancel", act.Payload)
+		a.askRename(act.Payload)
 
 	case analysis.ActionKindSelectRange:
 		// Enter Visual mode with exact AST node range highlighted!
@@ -198,6 +203,11 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 		a.reanalyzeActive()
 		a.syncActiveWindowFromBuffer()
 		a.StatusMsg = "Generated: " + act.Title
+
+	case analysis.ActionKindGenerateTest:
+		if act.Edit != nil {
+			a.generateTest(buf, act.Payload, act.Edit.NewText)
+		}
 
 	case analysis.ActionKindToggleComment:
 		selStart, selEnd, hasSel := buf.SelectionBounds()
@@ -278,7 +288,7 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 			buf.PushUndo()
 			ln := act.DiagFix.Line - 1
 			if ln >= 0 && ln < len(buf.Lines) {
-				buf.Lines[ln] = act.DiagFix.Replacement
+				buf.Lines = slices.Replace(buf.Lines, ln, ln+1, strings.Split(act.DiagFix.Replacement, "\n")...)
 				buf.Dirty = true
 				a.recordLocalHistory(buf.FilePath, "quickfix", buf.Content())
 				a.reanalyzeActive()
@@ -288,6 +298,58 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 			a.ApplyQuickFix()
 		}
 	}
+}
+
+// generateTest adds a test of a function to the test file that goes with a buffer, which is opened
+// and left for the user to save.
+func (a *App) generateTest(buf *editor.Buffer, function, code string) {
+	dir, base := path.Split(buf.FilePath)
+	name, ext := strings.TrimSuffix(base, path.Ext(base)), path.Ext(base)
+	file, head := dir+name+"_test.go", ""
+	if ext == ".py" {
+		file, head = dir+"test_"+base, "import unittest\n\nfrom "+name+" import "+function+"\n"
+	} else if f, err := parser.ParseFile(token.NewFileSet(), base, buf.Content(), parser.PackageClauseOnly); err == nil {
+		head = "package " + f.Name.Name + "\n\nimport (\n\t\"reflect\"\n\t\"testing\"\n)\n"
+	}
+	first, _, _ := strings.Cut(code, "\n")
+	isNew := !a.FS.Exists(file)
+	if isNew {
+		if err := a.FS.WriteFile(file, ""); err != nil {
+			a.StatusMsg = "Cannot create the test file: " + err.Error()
+			return
+		}
+	}
+	a.OpenFile(file)
+	test := a.ActiveBuffer()
+	if test == nil || test.FilePath != file {
+		return
+	}
+	src := test.Content()
+	if strings.Contains(src, first) {
+		a.StatusMsg = fmt.Sprintf("There is already a test of %s", function)
+		return
+	}
+	switch {
+	case isNew || strings.TrimSpace(src) == "":
+		src = head + "\n" + code
+	case ext == ".py":
+		src = strings.TrimRight(head+src, "\n") + "\n\n\n" + code
+	default:
+		src = strings.TrimRight(src, "\n") + "\n\n" + code
+	}
+	if res, _ := format.OrganizeFileImports(file, src); res.Err == nil {
+		src = res.Code
+	}
+	test.ReplaceAll(src)
+	for i, ln := range test.Lines {
+		if ln == first {
+			test.Cursor = editor.Pos{Line: i}
+		}
+	}
+	test.EnsureVisible(a.editorViewportHeight())
+	a.reanalyzeActive()
+	a.syncActiveWindowFromBuffer()
+	a.StatusMsg = fmt.Sprintf("Fill in what %s should return", function)
 }
 
 func (a *App) clearVisualSelection(buf *editor.Buffer) {
@@ -302,88 +364,142 @@ func (a *App) clearVisualSelection(buf *editor.Buffer) {
 	}
 }
 
-// ApplyWorkspaceRename performs a cross-file token-accurate semantic rename of oldName -> newName
-// across the active buffer and all workspace files of the same language (scoping unexported Go
-// identifiers to the same package directory, and updating both open buffers and on-disk files).
+// ApplyWorkspaceRename renames oldName at the cursor. Go names are resolved with the type
+// checker, Python and C names by their scope, and assembly symbols by their spelling.
 func (a *App) ApplyWorkspaceRename(oldName, newName string) (totalOccurrences int, modifiedFiles int) {
-	buf := a.ActiveBuffer()
-	if buf == nil || oldName == "" || newName == "" || oldName == newName {
+	job, ok := a.prepareRename(oldName, newName)
+	if !ok {
 		return 0, 0
 	}
-	activeLang := analysis.DetectLang(buf.FilePath)
-	activeDir := path.Dir(buf.FilePath)
-	r0, _ := utf8.DecodeRuneInString(oldName)
-	isUnexportedGo := activeLang == analysis.LangGo && r0 != utf8.RuneError && !unicode.IsUpper(r0)
+	res, err := job()
+	return a.finishRename(oldName, newName, res, err)
+}
 
-	var candidateFiles []string
-	seenFile := make(map[string]bool)
-	addCandidate := func(fp string) {
-		if fp == "" || seenFile[fp] {
-			return
-		}
-		if analysis.DetectLang(fp) != activeLang {
-			return
-		}
-		if isUnexportedGo && path.Dir(fp) != activeDir {
-			return
-		}
-		seenFile[fp] = true
-		candidateFiles = append(candidateFiles, fp)
+func (a *App) askRename(name string) {
+	a.RenameOld = name
+	a.RenameQuery = name
+	a.Overlay = OverlayRename
+	a.StatusMsg = fmt.Sprintf("Rename `%s` -> type new name, Enter to apply, Esc to cancel", name)
+}
+
+// renameCommand implements `:rename [name]` for the name under the cursor.
+func (a *App) renameCommand(newName string) {
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
 	}
+	old := analysis.NameAt(buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	switch {
+	case old == "":
+		a.StatusMsg = "There is no name under the cursor"
+	case newName == "":
+		a.askRename(old)
+	default:
+		a.startRename(old, newName)
+	}
+}
 
-	addCandidate(buf.FilePath)
+// startRename is ApplyWorkspaceRename for interactive use: a rename that takes long to resolve in a
+// big project finishes as a background job.
+func (a *App) startRename(oldName, newName string) {
+	job, ok := a.prepareRename(oldName, newName)
+	if !ok {
+		return
+	}
+	type outcome struct {
+		res analysis.RenameResult
+		err error
+	}
+	ch := make(chan outcome, 1)
+	before := a.openBufferOverrides("")
+	go func() {
+		o := outcome{err: errors.New("internal error")}
+		defer func() {
+			if p := recover(); p != nil {
+				o.err = fmt.Errorf("internal error: %v", p)
+			}
+			ch <- o
+		}()
+		o.res, o.err = job()
+	}()
+	select {
+	case o := <-ch:
+		a.finishRename(oldName, newName, o.res, o.err)
+	case <-time.After(gitSyncWait):
+		a.startBgJob("rename", "Rename "+oldName, "", func(context.Context) func() {
+			o := <-ch
+			return func() {
+				if o.err == nil && !maps.Equal(before, a.openBufferOverrides("")) {
+					o.err = errors.New("files were edited meanwhile, please try again")
+				}
+				a.finishRename(oldName, newName, o.res, o.err)
+			}
+		})
+	}
+}
+
+// prepareRename snapshots what a rename needs and returns a function that computes it, which may run off the UI thread.
+func (a *App) prepareRename(oldName, newName string) (func() (analysis.RenameResult, error), bool) {
+	buf := a.ActiveBuffer()
+	if buf == nil || a.FS == nil || oldName == "" || newName == "" || oldName == newName {
+		return nil, false
+	}
+	overrides := a.openBufferOverrides("")
+	overrides[buf.FilePath] = buf.Content()
+	active, cursor, root, fsys := buf.FilePath, buf.Cursor, a.ProjectRoot, a.FS
+
+	seen := map[string]bool{active: true}
+	files := []string{active}
+	lang := analysis.DetectLang(active)
+	add := func(fp string) {
+		if l := analysis.DetectLang(fp); !seen[fp] && (l == lang || l == analysis.LangASM && lang == analysis.LangC) {
+			seen[fp] = true
+			files = append(files, fp)
+		}
+	}
 	for _, fp := range a.Files {
-		addCandidate(fp)
+		add(fp)
 	}
 	for fp := range a.Buffers {
-		addCandidate(fp)
+		add(fp)
 	}
-	if a.FS != nil && a.ProjectRoot != "" && len(a.Files) == 0 {
-		if walked, err := a.FS.WalkFiles(a.ProjectRoot); err == nil {
-			for _, fp := range walked {
-				addCandidate(fp)
-			}
-		}
+	rename := map[analysis.Lang]func(fs.FileSystem, string, []string, map[string]string, string, int, int, string, string) (analysis.RenameResult, error){
+		analysis.LangGo: analysis.RenameGo, analysis.LangPython: analysis.RenamePython,
+		analysis.LangC: analysis.RenameC, analysis.LangASM: analysis.RenameAssembly,
+	}[lang]
+	if rename == nil {
+		a.StatusMsg = "Names can be renamed in Go, Python, C and assembly"
+		return nil, false
 	}
+	return func() (analysis.RenameResult, error) {
+		return rename(fsys, root, files, overrides, active, cursor.Line, cursor.Col, oldName, newName)
+	}, true
+}
 
-	for _, fp := range candidateFiles {
-		var src string
-		openBuf := a.Buffers[fp]
-		if openBuf != nil {
-			src = openBuf.Content()
-		} else if a.FS != nil {
-			readSrc, err := a.FS.ReadFile(fp)
-			if err != nil {
-				continue
-			}
-			src = readSrc
-		} else {
-			continue
-		}
-
-		updated, count := analysis.RenameSymbolInSource(fp, src, oldName, newName)
-		if count == 0 {
-			continue
-		}
-		totalOccurrences += count
-		modifiedFiles++
-		a.recordLocalHistory(fp, fmt.Sprintf("rename:%s->%s", oldName, newName), updated)
-		if openBuf != nil {
-			openBuf.ReplaceAll(updated)
-		}
-		if a.FS != nil && (openBuf == nil || !openBuf.Dirty || fp != buf.FilePath) {
-			_ = a.FS.WriteFile(fp, updated)
-		}
+func (a *App) finishRename(oldName, newName string, res analysis.RenameResult, err error) (int, int) {
+	if err != nil {
+		a.StatusMsg = "Rename refused: " + err.Error()
+		return 0, 0
 	}
-
-	if modifiedFiles > 0 {
-		if a.FS != nil && a.ProjectRoot != "" {
-			a.Index = analysis.IndexProject(a.FS, a.ProjectRoot)
-		}
-		a.reanalyzeActive()
-		a.syncActiveWindowFromBuffer()
+	if res.Count == 0 {
+		a.StatusMsg = fmt.Sprintf("No occurrences of %q renamed", oldName)
+		return 0, 0
 	}
-	return totalOccurrences, modifiedFiles
+	failed := a.applyFileEdits(res.Files, "rename")
+	a.RefreshWorkspace()
+	a.syncActiveWindowFromBuffer()
+	switch {
+	case failed != nil:
+		a.StatusMsg = "Rename incomplete: " + failed.Error()
+	case len(res.Files) > 1:
+		a.StatusMsg = fmt.Sprintf("Renamed `%s` -> `%s` (%d occurrences across %d files)", oldName, newName, res.Count, len(res.Files))
+	default:
+		a.StatusMsg = fmt.Sprintf("Renamed `%s` -> `%s` (%d occurrences)", oldName, newName, res.Count)
+	}
+	if len(res.Left) > 0 && failed == nil {
+		a.StatusMsg += " — have a look at " + strings.Join(res.Left, ", ")
+	}
+	return res.Count, len(res.Files)
 }
 
 func (a *App) handleRenameKey(raw string) {
@@ -399,24 +515,11 @@ func (a *App) handleRenameKey(raw string) {
 			a.StatusMsg = "Rename unchanged"
 			return
 		}
-		count, fileCount := a.ApplyWorkspaceRename(a.RenameOld, newName)
-		if count == 0 {
-			a.StatusMsg = fmt.Sprintf("No occurrences of %q renamed", a.RenameOld)
-			return
-		}
-		if fileCount > 1 {
-			a.StatusMsg = fmt.Sprintf("Renamed `%s` -> `%s` (%d occurrences across %d files)", a.RenameOld, newName, count, fileCount)
-		} else {
-			a.StatusMsg = fmt.Sprintf("Renamed `%s` -> `%s` (%d occurrences)", a.RenameOld, newName, count)
-		}
+		a.startRename(a.RenameOld, newName)
 		return
 	case "\x7f", "\b":
 		if len(a.RenameQuery) > 0 {
-			_, sz := utf8.DecodeLastRuneInString(a.RenameQuery)
-			if sz <= 0 {
-				sz = 1
-			}
-			a.RenameQuery = a.RenameQuery[:len(a.RenameQuery)-sz]
+			a.RenameQuery = dropLastRune(a.RenameQuery)
 		}
 		return
 	default:

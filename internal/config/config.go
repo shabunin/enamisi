@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -16,7 +17,6 @@ import (
 type Config struct {
 	// Appearance & Theme
 	Theme                string `json:"theme"`
-	FontSize             int    `json:"font_size"`
 	LineNumbers          string `json:"line_numbers"` // "absolute", "relative", "hybrid", "off"
 	ShowCodeLenses       bool   `json:"show_code_lenses"`
 	HighlightOccurrences bool   `json:"highlight_occurrences"`
@@ -40,7 +40,18 @@ type Config struct {
 	LiveDiagnostics bool   `json:"live_diagnostics"`
 	AutoSaveOnRun   bool   `json:"auto_save_on_run"`
 	PreferDebugger  string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
+
+	FuzzSeconds int `json:"fuzz_seconds"` // how long :fuzz runs
+
+	// Terminal
+	TerminalShell      string `json:"terminal_shell"`      // "auto" is the user's login shell
+	TerminalScrollback int    `json:"terminal_scrollback"` // lines kept
 }
+
+const (
+	maxTerminalScrollback = 100000
+	maxFuzzSeconds        = 3600
+)
 
 // ValidThemes lists all built-in 256-color terminal palettes.
 var ValidThemes = []string{"charm", "tokyo-night", "gruvbox", "catppuccin", "monokai", "nord"}
@@ -55,7 +66,9 @@ var ValidDebuggers = []string{"auto", "dlv", "gdb", "lldb"}
 func Default() Config {
 	return Config{
 		Theme:                  "charm",
-		FontSize:               14,
+		FuzzSeconds:            10,
+		TerminalShell:          "auto",
+		TerminalScrollback:     5000,
 		LineNumbers:            "absolute",
 		ShowCodeLenses:         true,
 		HighlightOccurrences:   true,
@@ -81,9 +94,11 @@ func (c *Config) Normalize() {
 	if !containsStr(ValidThemes, c.Theme) {
 		c.Theme = "charm"
 	}
-	if c.FontSize < 9 || c.FontSize > 32 {
-		c.FontSize = 14
+	if strings.TrimSpace(c.TerminalShell) == "" {
+		c.TerminalShell = "auto"
 	}
+	c.FuzzSeconds = min(max(c.FuzzSeconds, 1), maxFuzzSeconds)
+	c.TerminalScrollback = min(max(c.TerminalScrollback, 0), maxTerminalScrollback)
 	if !containsStr(ValidLineNumberModes, c.LineNumbers) {
 		c.LineNumbers = "absolute"
 	}
@@ -179,18 +194,13 @@ func Load(projectRoot string) LoadResult {
 
 	if res.ProjectPath != "" && res.ProjectPath != res.GlobalPath {
 		if data, err := os.ReadFile(res.ProjectPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+			shell := res.Config.TerminalShell // a project must not choose what runs when it is opened
 			if uerr := json.Unmarshal(data, &res.Config); uerr != nil {
 				res.Err = fmt.Errorf("parse %s: %w", res.ProjectPath, uerr)
 			} else {
 				res.ProjectLoaded = true
 			}
-		}
-	}
-
-	// Environment override for terminal font size (if user explicitly exported CHARM_FONT_SIZE)
-	if rawFont := os.Getenv("CHARM_FONT_SIZE"); rawFont != "" && !res.GlobalLoaded && !res.ProjectLoaded {
-		if n, err := strconv.Atoi(rawFont); err == nil && n >= 9 && n <= 32 {
-			res.Config.FontSize = n
+			res.Config.TerminalShell = shell
 		}
 	}
 
@@ -247,12 +257,30 @@ type SettingSpec struct {
 	Step        int
 }
 
+// installedShells lists the login shells of this system.
+func installedShells() []string {
+	data, _ := os.ReadFile("/etc/shells")
+	var out []string
+	seen := make(map[string]bool)
+	for _, ln := range strings.Split(string(data), "\n") {
+		ln = strings.TrimSpace(ln)
+		name := filepath.Base(ln)
+		if !strings.HasPrefix(ln, "/") || seen[name] || name == "nologin" {
+			continue
+		}
+		if _, err := os.Stat(ln); err == nil {
+			seen[name] = true
+			out = append(out, ln)
+		}
+	}
+	return out
+}
+
 // Specs returns the ordered list of all configurable settings.
 func Specs() []SettingSpec {
 	return []SettingSpec{
 		// Appearance
 		{Key: "theme", Label: "Color Theme", Category: "Appearance", Type: "enum", Options: ValidThemes, Description: "Live 256-color terminal theme palette"},
-		{Key: "font_size", Label: "Font Size", Category: "Appearance", Type: "int", Min: 9, Max: 32, Step: 1, Description: "Terminal font size (9–32 px)"},
 		{Key: "line_numbers", Label: "Line Numbers", Category: "Appearance", Type: "enum", Options: ValidLineNumberModes, Description: "absolute, relative, hybrid, or off"},
 		{Key: "show_code_lenses", Label: "Code Lenses", Category: "Appearance", Type: "bool", Description: "Inline Run / Debug / Bench badges"},
 		{Key: "highlight_occurrences", Label: "Highlight Occurrences", Category: "Appearance", Type: "bool", Description: "Highlight matching symbol tokens"},
@@ -276,6 +304,11 @@ func Specs() []SettingSpec {
 		{Key: "live_diagnostics", Label: "Live Diagnostics", Category: "Toolchain", Type: "bool", Description: "Run go/parser, python3 ast, gcc & as checks"},
 		{Key: "auto_save_on_run", Label: "Auto-Save on Run", Category: "Toolchain", Type: "bool", Description: "Save buffer before Run, Debug, or Test"},
 		{Key: "prefer_debugger", Label: "Debugger", Category: "Toolchain", Type: "enum", Options: ValidDebuggers, Description: "auto, dlv, gdb, or lldb"},
+		{Key: "fuzz_seconds", Label: "Fuzzing Time", Category: "Toolchain", Type: "int", Min: 1, Max: maxFuzzSeconds, Step: 5, Description: "Seconds that :fuzz looks for failing inputs"},
+
+		// Terminal
+		{Key: "terminal_shell", Label: "Shell", Category: "Terminal", Type: "enum", Options: append([]string{"auto"}, installedShells()...), Description: "auto is your login shell; applies to the next shell"},
+		{Key: "terminal_scrollback", Label: "Scrollback", Category: "Terminal", Type: "int", Min: 0, Max: maxTerminalScrollback, Step: 1000, Description: "Lines of output kept; applies to the next shell"},
 	}
 }
 
@@ -298,8 +331,8 @@ func CanonicalKey(raw string) (key string, negated bool) {
 	aliases := map[string]string{
 		"colorscheme":    "theme",
 		"colors":         "theme",
-		"font":           "font_size",
-		"fontsize":       "font_size",
+		"shell":          "terminal_shell",
+		"scrollback":     "terminal_scrollback",
 		"number":         "line_numbers",
 		"nu":             "line_numbers",
 		"rnu":            "line_numbers",
@@ -338,8 +371,12 @@ func (c *Config) GetString(key string) (string, bool) {
 	switch k {
 	case "theme":
 		return c.Theme, true
-	case "font_size":
-		return strconv.Itoa(c.FontSize), true
+	case "terminal_shell":
+		return c.TerminalShell, true
+	case "fuzz_seconds":
+		return strconv.Itoa(c.FuzzSeconds), true
+	case "terminal_scrollback":
+		return strconv.Itoa(c.TerminalScrollback), true
 	case "line_numbers":
 		return c.LineNumbers, true
 	case "show_code_lenses":
@@ -428,12 +465,25 @@ func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
 			return key, "", fmt.Errorf("unknown theme %q (valid: %s)", val, strings.Join(ValidThemes, ", "))
 		}
 		c.Theme = val
-	case "font_size":
-		n, err := strconv.Atoi(strings.TrimSuffix(strings.ToLower(val), "px"))
-		if err != nil || n < 9 || n > 32 {
-			return key, "", fmt.Errorf("font_size must be 9..32, got %q", val)
+	case "terminal_shell":
+		if val != "auto" {
+			if _, err := exec.LookPath(val); err != nil {
+				return key, "", fmt.Errorf("no such shell: %s", val)
+			}
 		}
-		c.FontSize = n
+		c.TerminalShell = val
+	case "fuzz_seconds":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 || n > maxFuzzSeconds {
+			return key, "", fmt.Errorf("fuzz_seconds must be 1..%d, got %q", maxFuzzSeconds, val)
+		}
+		c.FuzzSeconds = n
+	case "terminal_scrollback":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 0 || n > maxTerminalScrollback {
+			return key, "", fmt.Errorf("terminal_scrollback must be 0..%d, got %q", maxTerminalScrollback, val)
+		}
+		c.TerminalScrollback = n
 	case "line_numbers":
 		if !containsStr(ValidLineNumberModes, val) {
 			return key, "", fmt.Errorf("line_numbers must be one of %s", strings.Join(ValidLineNumberModes, ", "))

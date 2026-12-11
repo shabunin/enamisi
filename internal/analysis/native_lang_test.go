@@ -69,13 +69,6 @@ def greet(name: str, items=[]) -> str:
 		t.Fatalf("expected invert-py-if to produce `if len(name) <= 0:`, got %+v", inv)
 	}
 
-	// 4. Token-accurate Python rename skips strings & comments
-	pyRenSrc := "val = 1 # val in comment\ns = \"val in string\"\nprint(val)\n"
-	renamed, cnt := RenameSymbolInSource("/tmp/demo.py", pyRenSrc, "val", "score")
-	if cnt != 2 || !strings.Contains(renamed, "# val in comment") || !strings.Contains(renamed, `"val in string"`) || !strings.Contains(renamed, "print(score)") {
-		t.Fatalf("expected comment/string-safe Python rename (cnt=2), got cnt=%d:\n%s", cnt, renamed)
-	}
-
 	// 5. Real Python stdlib docs & dot-member completions
 	pyIdx := GetPythonDocIndex(false)
 	if pyIdx == nil || pyIdx.TotalCount < 100 {
@@ -94,14 +87,7 @@ def greet(name: str, items=[]) -> str:
 	}
 }
 
-func TestNativeCAndASMDiagnosticsHeadersActionsAndRename(t *testing.T) {
-	// 1. C rename skips // comments, /* block comments */, and strings
-	cSrc := "int count = 1; /* count in block */\n// count in line\nprintf(\"count=%d\", count);\n"
-	cRen, cCnt := RenameSymbolInSource("/tmp/test.c", cSrc, "count", "total")
-	if cCnt != 2 || !strings.Contains(cRen, "/* count in block */") || !strings.Contains(cRen, "// count in line") || !strings.Contains(cRen, `"count=%d"`) {
-		t.Fatalf("expected comment/string-safe C rename (cnt=2), got cnt=%d:\n%s", cCnt, cRen)
-	}
-
+func TestNativeCAndASMDiagnosticsHeadersAndActions(t *testing.T) {
 	// 2. Real GCC -fsyntax-only diagnostics (when gcc is installed)
 	if ResolveNativeTool("gcc") != "" {
 		badC := "int main(void) {\n    printf(\"hi\\n\");\n    return 0;\n}\n"

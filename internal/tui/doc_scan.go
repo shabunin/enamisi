@@ -425,7 +425,7 @@ func (a *App) StartAsyncDocScan(startInBackground bool) {
 	projectRoot := a.ProjectRoot
 	isOS := fsys != nil && fsys.IsOS()
 
-	go func() {
+	a.background("documentation scan", func() {
 		started := time.Now()
 		var lastEmit time.Time
 		postProgress := func(p analysis.DocScanProgress) {
@@ -546,7 +546,7 @@ func (a *App) StartAsyncDocScan(startInBackground bool) {
 		a.PostAsync(func() {
 			a.applyDocScanComplete(res)
 		})
-	}()
+	})
 }
 
 // WaitForDocScan pumps pending async UI events until any running background scan finishes
@@ -568,45 +568,6 @@ func (a *App) WaitForDocScan(timeout time.Duration) bool {
 		}
 	}
 	return true
-}
-
-// renderDocScanStatusBadge returns an IntelliJ-style animated background progress bar chip
-// for the bottom status bar (clickable via "btn-scan-progress" to reopen the full modal).
-// Automatically adapts its bar & stage label width so it ALWAYS stays visible on narrow terminals.
-func (a *App) renderDocScanStatusBadge(row, rightEndCol int) string {
-	if !a.DocScan.Active || !a.DocScan.Background {
-		return ""
-	}
-	spin := docSpinnerFrames[a.DocScan.SpinnerIdx%len(docSpinnerFrames)]
-	miniW := 8
-	maxStage := 14
-	if a.Cols < 95 {
-		miniW = 6
-		maxStage = 9
-	}
-	if a.Cols < 72 {
-		miniW = 4
-		maxStage = 0
-	}
-	bar := ui.ProgressBar(a.DocScan.OverallPct, miniW, "\x1b[38;5;81m", "\x1b[38;5;239m")
-	stage := strings.TrimSpace(a.DocScan.ActiveStage)
-	if maxStage > 0 && len(stage) > maxStage {
-		stage = stage[:maxStage]
-	}
-	var badge string
-	if maxStage > 0 && stage != "" {
-		badge = fmt.Sprintf("\x1b[1;48;5;237;38;5;81m %s %s %d%% \x1b[48;5;237m%s\x1b[48;5;237m \x1b[0m", spin, stage, a.DocScan.OverallPct, bar)
-	} else {
-		badge = fmt.Sprintf("\x1b[1;48;5;237;38;5;81m %s %d%% \x1b[48;5;237m%s\x1b[48;5;237m \x1b[0m", spin, a.DocScan.OverallPct, bar)
-	}
-	if row >= 0 && rightEndCol > 0 {
-		w := ui.VisibleWidth(badge)
-		startCol := rightEndCol - w
-		if startCol >= 0 {
-			a.addHitbox(row, startCol, rightEndCol, "btn-scan-progress", "", 0)
-		}
-	}
-	return badge
 }
 
 // renderDocScanZenStatus returns a minimal animated background scan indicator for Zen Mode.

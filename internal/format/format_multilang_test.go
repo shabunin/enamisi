@@ -1,46 +1,129 @@
 package format
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestMultiLangFormattersAndImportOrganizers(t *testing.T) {
-	// 1. Python PEP 8 formatter & real AST import organizer
-	pySrc := "import sys\nimport os\ndef a():\n\treturn len(sys.argv)   \n"
-	pyFmt, _ := FormatFile("demo.py", pySrc)
-	if !strings.Contains(pyFmt.Code, "    return len(sys.argv)") {
-		t.Fatalf("expected 4-space tab expansion & trim, got:\n%s", pyFmt.Code)
+func need(t *testing.T, tool string) {
+	t.Helper()
+	if _, err := exec.LookPath(tool); err != nil {
+		t.Skip(tool + " is not installed")
 	}
-	if _, err := exec.LookPath("python3"); err == nil {
-		org := OrganizePythonImports(pySrc)
-		if org.Err != nil {
-			t.Fatalf("OrganizePythonImports failed: %v", org.Err)
-		}
-		if strings.Contains(org.Code, "import os") || !strings.Contains(org.Code, "import sys") {
-			t.Fatalf("expected unused `import os` removed and `import sys` kept, got:\n%s", org.Code)
-		}
-	}
+}
 
-	// 2. C formatter & #include organizer
-	cSrc := "#include \"local.h\"\n#include <stdlib.h>\nint main(void) {\nif (1) {\nprintf(\"ok\\n\");\n}\nreturn 0;\n}\n"
-	cOrg := OrganizeCIncludes(cSrc)
-	if !strings.Contains(cOrg.Code, "#include <stdio.h>") {
-		t.Fatalf("expected OrganizeCIncludes to add missing <stdio.h>, got:\n%s", cOrg.Code)
+// same checks code, and that doing it again changes nothing.
+func same(t *testing.T, do func(string) Result, src, want string) {
+	t.Helper()
+	res := do(src)
+	if res.Err != nil || res.Code != want {
+		t.Fatalf("got %v:\n%s\nwant:\n%s", res.Err, res.Code, want)
 	}
-	if strings.Index(cOrg.Code, "<stdio.h>") > strings.Index(cOrg.Code, `"local.h"`) {
-		t.Fatalf("expected system headers sorted before local headers, got:\n%s", cOrg.Code)
+	if again := do(res.Code); again.Err != nil || again.Changed {
+		t.Errorf("not stable: %v\n%s", again.Err, again.Code)
 	}
-	cFmt, _ := FormatFile("demo.c", cOrg.Code)
-	if !strings.Contains(cFmt.Code, "        printf") {
-		t.Fatalf("expected nested C brace indentation, got:\n%s", cFmt.Code)
-	}
+}
 
-	// 3. ASM column alignment formatter
-	asmSrc := ".text\n.global _start\n_start:\nmov x0, #1 // stdout\nsvc #0\n"
-	asmFmt, _ := FormatFile("demo.s", asmSrc)
-	if !strings.Contains(asmFmt.Code, "    mov     x0, #1") || !strings.Contains(asmFmt.Code, "    svc     #0") {
-		t.Fatalf("expected aligned ASM columns, got:\n%s", asmFmt.Code)
+func TestPythonFormat(t *testing.T) {
+	need(t, "python3")
+	if _, err := exec.LookPath("ruff"); err == nil {
+		t.Skip("ruff does it")
 	}
+	if _, err := exec.LookPath("black"); err == nil {
+		t.Skip("black does it")
+	}
+	do := func(src string) Result { res, _ := FormatPython("/tmp/a.py", src); return res }
+	same(t, do,
+		"import os\ndef a(x):\n\tif x:\n\t  return  [1,\n\t\t2]   \n\ts = '''a  \n\tb\n\n\n\n'''\n# about b\n@dec\ndef b(): pass\n\n\n\n\n\nx = f'''{1}  \n\t'''\n\n\n",
+		"import os\n\n\ndef a(x):\n    if x:\n        return  [1,\n\t\t2]\n    s = '''a  \n\tb\n\n\n\n'''\n\n\n# about b\n@dec\ndef b(): pass\n\n\nx = f'''{1}  \n\t'''\n")
+	if res := do("def a(:\n"); res.Err == nil || res.Code != "def a(:\n" {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestPythonImports(t *testing.T) {
+	need(t, "python3")
+	if _, err := exec.LookPath("ruff"); err == nil {
+		t.Skip("ruff does it")
+	}
+	do := func(src string) Result { res, _ := OrganizePythonImports("/tmp/a.py", src); return res }
+	same(t, do,
+		"\"\"\"Doc.\"\"\"\nfrom __future__ import annotations\nimport sys, os\nimport numpy as np\nfrom . import near\nfrom json import loads, dumps\nimport re  # noqa\n\nx = 1\nimport zlib; y = 2\n\ndef f(a: 'np.array'):\n    return sys.argv, dumps, near\n__all__ = ['exported']\nfrom a import exported\nfrom b import gone\n",
+		"\"\"\"Doc.\"\"\"\nfrom __future__ import annotations\n\nimport sys\nfrom json import dumps\n\nimport numpy as np\n\nfrom . import near\nimport re  # noqa\n\nx = 1\nimport zlib; y = 2\n\ndef f(a: 'np.array'):\n    return sys.argv, dumps, near\n__all__ = ['exported']\nfrom a import exported\n")
+	res, _ := OrganizePythonImports("/tmp/pkg/__init__.py", "from a import b\n")
+	if res.Changed {
+		t.Errorf("a package lost what it exports: %q", res.Code)
+	}
+}
+
+func TestCIncludes(t *testing.T) {
+	need(t, "cc")
+	do := func(src string) Result { return OrganizeCIncludes(filepath.Join(t.TempDir(), "a.c"), src) }
+	same(t, do,
+		"/* about\n   malloc */\n#include <stdlib.h>\n#include <ctype.h>\n#include <stdlib.h>\n\n#ifdef WIN\n#include <windows.h>\n#endif\n// uses exit and bool\nint main(void) {\n\tuint8_t x = 1;\n\tprintf(\"%d %zu\\n\", x, strlen(\"malloc\"));\n\treturn 0;\n}\n",
+		"/* about\n   malloc */\n#include <ctype.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\n#ifdef WIN\n#include <windows.h>\n#endif\n// uses exit and bool\nint main(void) {\n\tuint8_t x = 1;\n\tprintf(\"%d %zu\\n\", x, strlen(\"malloc\"));\n\treturn 0;\n}\n")
+	if res := do("int f(void);\n"); res.Err != nil || res.Changed {
+		t.Errorf("%+v", res)
+	}
+	if res := do("int main(void) { puts(\"x\"); }\n"); !strings.HasPrefix(res.Code, "#include <stdio.h>\n\nint main") {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestAssemblyFormat(t *testing.T) {
+	same(t, FormatASM,
+		".text\n.global _start\n/* one;\n     two */\n_start:\nmov x0, #1 // stdout\nsvc #0\n\n\n",
+		".text\n.global _start\n/* one;\n     two */\n_start:\n    mov     x0, #1                  // stdout\n    svc     #0\n")
+}
+
+func TestGoImports(t *testing.T) {
+	need(t, "go")
+	root := t.TempDir()
+	for name, src := range map[string]string{
+		"go.mod":       "module example.com/m\n\ngo 1.21\n",
+		"pkg/odd/x.go": "package even\n\nfunc F() {}\n",
+		"pkg/own/x.go": "package own\n\nfunc F() {}\n",
+		"other.go":     "package main\n\nvar sort struct{ Name string }\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	src := "// Package main.\npackage main\n\n// #include <stdio.h>\nimport \"C\"\n\nimport (\n\t\"os\"\n\n\t\"example.com/m/pkg/odd\" // kept\n\tstr \"strings\"\n\t_ \"embed\"\n)\n\nfunc main() {\n\teven.F()\n\town.F()\n\tstr.Fields(filepath.Base(sort.Name))\n\tvar json struct{ X int }\n\t_ = json.X\n\thttp.Get(\"\")\n}\n"
+	file := filepath.Join(root, "main.go")
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T) {
+		res := GoImports(file, src)
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+		for _, want := range []string{"// #include <stdio.h>\nimport \"C\"", "\"example.com/m/pkg/odd\" // kept", "str \"strings\"", "_ \"embed\"", "\"example.com/m/pkg/own\"", "\"path/filepath\"", "\"net/http\""} {
+			if !strings.Contains(res.Code, want) {
+				t.Errorf("no %q in\n%s", want, res.Code)
+			}
+		}
+		for _, bad := range []string{`"os"`, `"sort"`, `encoding/json`} {
+			if strings.Contains(res.Code, bad) {
+				t.Errorf("%q in\n%s", bad, res.Code)
+			}
+		}
+		if len(res.Added) != 3 || len(res.Removed) != 1 {
+			t.Errorf("added %v, removed %v", res.Added, res.Removed)
+		}
+	}
+	t.Run("goimports", func(t *testing.T) { need(t, "goimports"); check(t) })
+	t.Run("without", func(t *testing.T) {
+		noGoimports = true
+		defer func() { noGoimports = false }()
+		check(t)
+	})
 }

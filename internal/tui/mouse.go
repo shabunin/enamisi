@@ -341,6 +341,13 @@ func (a *App) executeHitbox(hb Hitbox) {
 			buf.EnsureVisible(a.editorViewportHeight())
 			a.Focus = "editor"
 		}
+	case "goto":
+		a.OpenFile(hb.Payload)
+		if buf := a.ActiveBuffer(); buf != nil {
+			buf.Cursor = editor.Pos{Line: hb.Line - 1}
+			buf.Clamp()
+			buf.EnsureVisible(a.editorViewportHeight())
+		}
 	case "problem":
 		idx := hb.Line
 		if parsed, err := strconv.Atoi(hb.Payload); err == nil {
@@ -417,8 +424,8 @@ func (a *App) executeHitbox(hb Hitbox) {
 		a.FocusDocScanProgress()
 	case "btn-cancel-jobs":
 		a.CancelBgJobs()
-		if a.TermRunning {
-			a.CancelEmbeddedTerm()
+		if a.terminalBusy() {
+			a.InterruptTerminal()
 		}
 	case "btn-tasks-expand":
 		a.OpenBgTasks()
@@ -437,6 +444,9 @@ func (a *App) executeHitbox(hb Hitbox) {
 		a.PanelPendingG = false
 		if hb.Payload == "problems" {
 			a.ensureProblemsVisible()
+		}
+		if hb.Payload == "terminal" {
+			a.ensureTerminal()
 		}
 		switch hb.Payload {
 		case "profiler":

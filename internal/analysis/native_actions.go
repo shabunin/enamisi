@@ -15,135 +15,6 @@ func isIdentByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
-// renameTokenAware renames whole identifiers in Python, C, or ASM while strictly skipping
-// all string literals, character literals, docstrings, and comments.
-func renameTokenAware(lang Lang, src, oldName, newName string) (string, int) {
-	if oldName == "" || newName == "" || oldName == newName {
-		return src, 0
-	}
-	var out strings.Builder
-	out.Grow(len(src) + 32)
-	n := len(src)
-	i := 0
-	count := 0
-
-	for i < n {
-		ch := src[i]
-
-		// --- Comments ---
-		if lang == LangPython && ch == '#' {
-			start := i
-			for i < n && src[i] != '\n' {
-				i++
-			}
-			out.WriteString(src[start:i])
-			continue
-		}
-		if (lang == LangC || lang == LangASM) && ch == '/' && i+1 < n && src[i+1] == '/' {
-			start := i
-			for i < n && src[i] != '\n' {
-				i++
-			}
-			out.WriteString(src[start:i])
-			continue
-		}
-		if lang == LangC && ch == '/' && i+1 < n && src[i+1] == '*' {
-			start := i
-			i += 2
-			for i+1 < n && !(src[i] == '*' && src[i+1] == '/') {
-				i++
-			}
-			if i+1 < n {
-				i += 2
-			} else {
-				i = n
-			}
-			out.WriteString(src[start:i])
-			continue
-		}
-		if lang == LangASM && (ch == ';' || ch == '#') {
-			// In AArch64 ASM, `#imm` inside an instruction is an immediate literal, not a comment!
-			// Only treat `#` as a comment if it starts a line (after optional whitespace).
-			isLineStart := true
-			for k := i - 1; k >= 0 && src[k] != '\n'; k-- {
-				if src[k] != ' ' && src[k] != '\t' {
-					isLineStart = false
-					break
-				}
-			}
-			if ch == ';' || isLineStart {
-				start := i
-				for i < n && src[i] != '\n' {
-					i++
-				}
-				out.WriteString(src[start:i])
-				continue
-			}
-		}
-
-		// --- Strings / Triple-quoted docstrings / Char literals ---
-		if lang == LangPython && (ch == '"' || ch == '\'') && i+2 < n && src[i+1] == ch && src[i+2] == ch {
-			quote := ch
-			start := i
-			i += 3
-			for i+2 < n {
-				if src[i] == '\\' {
-					i += 2
-					continue
-				}
-				if src[i] == quote && src[i+1] == quote && src[i+2] == quote {
-					i += 3
-					break
-				}
-				i++
-			}
-			if i > n {
-				i = n
-			}
-			out.WriteString(src[start:i])
-			continue
-		}
-		if ch == '"' || ch == '\'' {
-			quote := ch
-			start := i
-			i++
-			for i < n {
-				if src[i] == '\\' && i+1 < n {
-					i += 2
-					continue
-				}
-				if src[i] == quote || src[i] == '\n' {
-					i++
-					break
-				}
-				i++
-			}
-			out.WriteString(src[start:i])
-			continue
-		}
-
-		// --- Identifiers ---
-		if isIdentByte(ch) && !(ch >= '0' && ch <= '9') {
-			start := i
-			for i < n && isIdentByte(src[i]) {
-				i++
-			}
-			word := src[start:i]
-			if word == oldName {
-				out.WriteString(newName)
-				count++
-			} else {
-				out.WriteString(word)
-			}
-			continue
-		}
-
-		out.WriteByte(ch)
-		i++
-	}
-	return out.String(), count
-}
-
 // findIdentRefsTokenAware finds all identifier occurrences in Python, C, or ASM while strictly
 // skipping comments, string literals, character literals, and Python triple-quoted docstrings.
 func findIdentRefsTokenAware(lang Lang, fp, src, symbolName string) []Reference {
@@ -377,32 +248,30 @@ func addPythonCursorActions(ctx *SelectionContext, filePath, src string, lines [
 	if enclosingFunc != nil && enclosingFunc.Name != "" {
 		defIdx := enclosingFunc.StartLine - 1
 		if defIdx >= 0 && defIdx < len(lines) {
-			// Add docstring stub if missing
 			hasDoc := defIdx+1 < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[defIdx+1]), `"""`)
 			if !hasDoc {
 				indent := leadingWS(lines[defIdx]) + "    "
 				ctx.Actions = append(ctx.Actions, CodeAction{
 					ID:       "py-add-docstring",
-					Title:    fmt.Sprintf("Add docstring stub to `def %s`", enclosingFunc.Name),
+					Title:    fmt.Sprintf("Add a docstring to `def %s`", enclosingFunc.Name),
 					Category: "Generate",
 					Detail:   "Insert PEP 257 triple-quoted docstring",
 					Kind:     ActionKindInsertLines,
 					Edit: &TextEdit{
 						StartLine: defIdx + 1,
-						NewText:   fmt.Sprintf("%s\"\"\"%s: TODO describe behavior.\"\"\"\n", indent, enclosingFunc.Name),
+						NewText:   fmt.Sprintf("%s\"\"\"%s.\"\"\"\n", indent, enclosingFunc.Name),
 					},
 				})
 			}
-			// Generate unittest test stub
-			if !strings.HasPrefix(enclosingFunc.Name, "test_") && !strings.HasPrefix(enclosingFunc.Name, "_") {
-				stub := fmt.Sprintf("\ndef test_%s():\n    \"\"\"Unit test for %s.\"\"\"\n    assert %s is not None\n", enclosingFunc.Name, enclosingFunc.Name, enclosingFunc.Name)
+			if topLevel := leadingWS(lines[defIdx]) == ""; topLevel && !strings.HasPrefix(enclosingFunc.Name, "test") {
 				ctx.Actions = append(ctx.Actions, CodeAction{
 					ID:       "py-gen-test",
-					Title:    fmt.Sprintf("Generate `def test_%s()` unit test", enclosingFunc.Name),
+					Title:    fmt.Sprintf("Write a test of `%s`", enclosingFunc.Name),
 					Category: "Generate",
-					Detail:   "Runnable with Python Tests tab",
-					Kind:     ActionKindInsertLines,
-					Edit:     &TextEdit{StartLine: len(lines), NewText: stub},
+					Detail:   "In the file's test_*.py, to fill in what is expected",
+					Kind:     ActionKindGenerateTest,
+					Payload:  enclosingFunc.Name,
+					Edit:     &TextEdit{NewText: buildPythonTest(enclosingFunc.Name, lines[defIdx:])},
 				})
 			}
 		}
@@ -420,6 +289,29 @@ func addPythonCursorActions(ctx *SelectionContext, filePath, src string, lines [
 			Kind: ActionKindFormatFile,
 		},
 	)
+}
+
+// buildPythonTest writes a test that calls a function without its arguments, for the user to fill in.
+func buildPythonTest(name string, def []string) string {
+	params := ""
+	if _, after, ok := strings.Cut(def[0], "("); ok {
+		if in, _, ok := strings.Cut(after, ")"); ok {
+			params = in
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "class Test%s(unittest.TestCase):\n    def test_%s(self):\n", strings.ReplaceAll(capitalizeFirst(name), "_", ""), name)
+	var args []string
+	for _, p := range strings.Split(params, ",") {
+		p, _, hasDefault := strings.Cut(strings.TrimSpace(p), "=")
+		p, _, _ = strings.Cut(p, ":")
+		if p = strings.TrimSpace(p); p != "" && !hasDefault && !strings.ContainsAny(p, "*/") {
+			fmt.Fprintf(&b, "        %s = None\n", p)
+			args = append(args, p)
+		}
+	}
+	fmt.Fprintf(&b, "        self.assertEqual(%s(%s), None)\n", name, strings.Join(args, ", "))
+	return b.String()
 }
 
 func addPythonSelectionActions(ctx *SelectionContext, filePath, src string, lines []string, startLine, endLine int, targets []RunTarget) {
@@ -726,7 +618,7 @@ func addCCursorActions(ctx *SelectionContext, filePath, src string, lines []stri
 			Kind: ActionKindInsertLines,
 			Edit: &TextEdit{
 				StartLine: encFunc.StartLine - 1,
-				NewText:   fmt.Sprintf("/* %s - TODO describe function. */\n", encFunc.Name),
+				NewText:   fmt.Sprintf("/* %s */\n", encFunc.Name),
 			},
 		})
 	}

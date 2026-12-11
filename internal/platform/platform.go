@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"go/build"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,8 +55,8 @@ func ResetCaches() {
 	gorootMu.Unlock()
 }
 
-// ResolveTool locates a real installed binary on PATH or standard OS locations,
-// skipping Unkernel auto-install shims (`suite-shim`) and handling cross-OS aliases.
+// ResolveTool locates an installed program on PATH, or where Go installs its own, by its name or the
+// one it has on this system.
 func ResolveTool(name string) string {
 	toolMu.RLock()
 	if p, ok := toolCache[name]; ok {
@@ -110,87 +111,34 @@ func ResolveExactTool(name string) string {
 	return resolveSingleTool(name)
 }
 
-func isShimLink(p string) bool {
-	if runtime.GOOS == "windows" {
-		return false
-	}
-	if target, err := os.Readlink(p); err == nil && strings.Contains(target, "suite-shim") {
-		return true
-	}
-	return false
-}
-
 func resolveSingleTool(name string) string {
 	if name == "" {
 		return ""
 	}
-	var candidates []string
-	if runtime.GOOS != "windows" {
-		candidates = append(candidates,
-			"/usr/bin/"+name,
-			"/usr/local/bin/"+name,
-			"/opt/homebrew/bin/"+name,
-		)
-		if name == "go" || name == "gofmt" {
-			if gr := os.Getenv("GOROOT"); gr != "" {
-				candidates = append(candidates, filepath.Join(gr, "bin", name))
-			}
-			candidates = append(candidates,
-				"/usr/local/go/bin/"+name,
-				"/usr/lib/go/bin/"+name,
-				"/opt/homebrew/opt/go/libexec/bin/"+name,
-			)
-		}
-		if name == "dlv" {
-			if gp := os.Getenv("GOPATH"); gp != "" {
-				candidates = append(candidates, filepath.Join(gp, "bin", name))
-			}
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				candidates = append(candidates, filepath.Join(home, "go", "bin", name))
-			}
-		}
-	} else {
-		exe := name
-		if !strings.HasSuffix(strings.ToLower(exe), ".exe") {
-			exe += ".exe"
-		}
-		if name == "go" || name == "gofmt" {
-			if gr := os.Getenv("GOROOT"); gr != "" {
-				candidates = append(candidates, filepath.Join(gr, "bin", exe))
-			}
-			candidates = append(candidates, filepath.Join(`C:\Program Files\Go\bin`, exe))
-		}
-		if name == "dlv" {
-			if gp := os.Getenv("GOPATH"); gp != "" {
-				candidates = append(candidates, filepath.Join(gp, "bin", exe))
-			}
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				candidates = append(candidates, filepath.Join(home, "go", "bin", exe))
-			}
-		}
-		// Common MSYS2 / MinGW64 locations on Windows
-		candidates = append(candidates,
-			filepath.Join(`C:\msys64\ucrt64\bin`, exe),
-			filepath.Join(`C:\msys64\mingw64\bin`, exe),
-			filepath.Join(`C:\mingw64\bin`, exe),
-		)
-	}
-
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && !info.IsDir() {
-			if strings.HasPrefix(c, "/usr/local/bin/") && isShimLink(c) {
-				continue
-			}
-			return c
-		}
-	}
-
 	if p, err := exec.LookPath(name); err == nil {
-		if !isShimLink(p) {
+		return p
+	}
+	for _, dir := range goBinDirs() {
+		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 			return p
 		}
 	}
 	return ""
+}
+
+// goBinDirs returns where Go puts programs, as `go help install` says.
+func goBinDirs() []string {
+	var dirs []string
+	if root := os.Getenv("GOROOT"); root != "" {
+		dirs = append(dirs, filepath.Join(root, "bin"))
+	}
+	if bin := os.Getenv("GOBIN"); bin != "" {
+		dirs = append(dirs, bin)
+	}
+	for _, p := range filepath.SplitList(build.Default.GOPATH) {
+		dirs = append(dirs, filepath.Join(p, "bin"))
+	}
+	return dirs
 }
 
 func isPython3Binary(bin string) bool {
@@ -217,6 +165,22 @@ func ResolveCCompiler() (string, string) {
 	return "", ""
 }
 
+var isGCC sync.Map // by path of the compiler
+
+// IsGCC reports whether a compiler is GCC, which counts columns as they are displayed, with tabs of
+// 8, unless it is told not to.
+func IsGCC(compiler string) bool {
+	if v, ok := isGCC.Load(compiler); ok {
+		return v.(bool)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, compiler, "--version").Output()
+	yes := strings.Contains(string(out), "Free Software Foundation")
+	isGCC.Store(compiler, yes)
+	return yes
+}
+
 // GoRootSrcDir locates the real Go stdlib source tree on Linux, macOS, FreeBSD, or Windows.
 func GoRootSrcDir() string {
 	gorootMu.RLock()
@@ -227,36 +191,16 @@ func GoRootSrcDir() string {
 	}
 	gorootMu.RUnlock()
 
-	var candidates []string
-	if gr := os.Getenv("GOROOT"); gr != "" {
-		candidates = append(candidates, filepath.Join(gr, "src"))
-	}
+	found := ""
 	if goBin := ResolveExactTool("go"); goBin != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		out, err := exec.CommandContext(ctx, goBin, "env", "GOROOT").Output()
 		cancel()
 		if err == nil {
-			if gr := strings.TrimSpace(string(out)); gr != "" {
-				candidates = append(candidates, filepath.Join(gr, "src"))
+			src := filepath.Join(strings.TrimSpace(string(out)), "src")
+			if info, err := os.Stat(src); err == nil && info.IsDir() {
+				found = src
 			}
-		}
-	}
-	if runtime.GOOS == "windows" {
-		candidates = append(candidates, `C:\Program Files\Go\src`)
-	} else {
-		candidates = append(candidates,
-			"/usr/lib/go/src",
-			"/usr/local/go/src",
-			"/opt/homebrew/opt/go/libexec/src",
-			"/usr/local/lib/go/src",
-		)
-	}
-
-	found := ""
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && info.IsDir() {
-			found = c
-			break
 		}
 	}
 	gorootMu.Lock()
@@ -266,8 +210,7 @@ func GoRootSrcDir() string {
 	return found
 }
 
-// SystemCIncludeDirs discovers real C system header directories on Linux, macOS (Xcode SDK),
-// FreeBSD, and Windows (MinGW/MSYS2/Clang).
+// SystemCIncludeDirs asks the C compiler where it looks for system headers.
 func SystemCIncludeDirs() []string {
 	incMu.RLock()
 	if incLoaded {
@@ -290,42 +233,9 @@ func SystemCIncludeDirs() []string {
 		}
 	}
 
-	switch runtime.GOOS {
-	case "darwin":
-		if xcrun := resolveSingleTool("xcrun"); xcrun != "" {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			out, err := exec.CommandContext(ctx, xcrun, "--show-sdk-path").Output()
-			cancel()
-			if err == nil {
-				sdk := strings.TrimSpace(string(out))
-				if sdk != "" {
-					addDir(filepath.Join(sdk, "usr", "include"))
-				}
-			}
-		}
-		addDir("/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include")
-		addDir("/usr/include")
-		addDir("/opt/homebrew/include")
-		addDir("/usr/local/include")
-
-	case "windows":
-		// Ask gcc/clang for its real default include search list
-		if ccBin, _ := ResolveCCompiler(); ccBin != "" {
-			for _, d := range probeCompilerIncludes(ccBin) {
-				addDir(d)
-			}
-		}
-		addDir(`C:\msys64\ucrt64\include`)
-		addDir(`C:\msys64\mingw64\include`)
-		addDir(`C:\mingw64\include`)
-
-	default: // Linux, FreeBSD, OpenBSD, NetBSD
-		addDir("/usr/include")
-		addDir("/usr/local/include")
-		if ccBin, _ := ResolveCCompiler(); ccBin != "" {
-			for _, d := range probeCompilerIncludes(ccBin) {
-				addDir(d)
-			}
+	if ccBin, _ := ResolveCCompiler(); ccBin != "" {
+		for _, d := range probeCompilerIncludes(ccBin) {
+			addDir(d)
 		}
 	}
 
@@ -340,6 +250,7 @@ func probeCompilerIncludes(ccBin string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, ccBin, "-E", "-Wp,-v", "-xc", os.DevNull)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	_ = cmd.Run()
@@ -372,9 +283,6 @@ func InstallHint() string {
 	case "windows":
 		return "Install Go, Python 3, and MSYS2/MinGW-w64 (run `charm-ide doctor` for details)"
 	default:
-		if _, err := os.Stat("/etc/alpine-release"); err == nil {
-			return "Run `install-suite` or `apk add go gcc musl-dev binutils python3 gdb` (or `charm-ide doctor`)"
-		}
 		return "Install missing tools with your distro package manager (run `charm-ide doctor` for exact commands)"
 	}
 }

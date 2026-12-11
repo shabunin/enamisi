@@ -74,7 +74,7 @@ func GitLineSignsForBuffer(projectRoot, filePath, liveContent string) map[int]Gu
 	if !ok {
 		return nil
 	}
-	return ComputeLineSigns(headContent, liveContent)
+	return ComputeLineSigns(strings.ReplaceAll(headContent, "\r\n", "\n"), strings.ReplaceAll(liveContent, "\r\n", "\n"))
 }
 
 type headCacheKey struct {
@@ -342,7 +342,7 @@ func GitFileDiff(projectRoot, filePath string) ([]string, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 
-	args := []string{"diff", "--no-color", "HEAD"}
+	args := []string{"-c", "core.quotepath=off", "diff", "--no-color", "HEAD"}
 	if filePath != "" {
 		args = append(args, "--", filePath)
 	}
@@ -416,7 +416,7 @@ func RecordSnapshot(filePath, action, content string) (HistorySnapshot, error) {
 		return HistorySnapshot{}, fmt.Errorf("empty file path")
 	}
 	dir := fileHistoryDir(filePath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return HistorySnapshot{}, err
 	}
 
@@ -442,7 +442,7 @@ func RecordSnapshot(filePath, action, content string) (HistorySnapshot, error) {
 	}
 
 	snapPath := filepath.Join(dir, id+".snap")
-	if err := os.WriteFile(snapPath, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(snapPath, []byte(content), 0o600); err != nil {
 		return HistorySnapshot{}, err
 	}
 
@@ -457,7 +457,7 @@ func RecordSnapshot(filePath, action, content string) (HistorySnapshot, error) {
 
 	idxBytes, err := json.MarshalIndent(updated, "", "  ")
 	if err == nil {
-		_ = os.WriteFile(filepath.Join(dir, "index.json"), idxBytes, 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "index.json"), idxBytes, 0o600)
 	}
 	return snap, nil
 }

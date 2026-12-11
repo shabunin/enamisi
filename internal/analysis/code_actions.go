@@ -7,7 +7,6 @@ import (
 	"go/format"
 	"go/parser"
 	"go/printer"
-	"go/scanner"
 	"go/token"
 	"path"
 	"sort"
@@ -39,6 +38,7 @@ const (
 	ActionKindCallHierarchy   CodeActionKind = "call-hierarchy"
 	ActionKindImplementations CodeActionKind = "implementations"
 	ActionKindCreateScratch   CodeActionKind = "create-scratch"
+	ActionKindGenerateTest    CodeActionKind = "generate-test" // Edit.NewText is the test of function Payload
 )
 
 // TextEdit describes a line/column replacement or full-source rewrite produced by an AST action.
@@ -530,9 +530,9 @@ func analyzeGoCodeActions(
 			if def == nil || !def.Stdlib {
 				ctx.Actions = append(ctx.Actions, CodeAction{
 					ID:       "rename-symbol",
-					Title:    fmt.Sprintf("Rename symbol `%s` across file", tok),
+					Title:    fmt.Sprintf("Rename `%s`", tok),
 					Category: "Refactor",
-					Detail:   "Token-accurate go/scanner rename (skips strings & comments)",
+					Detail:   "Wherever it is used in the project",
 					Kind:     ActionKindRenameSymbol,
 					Payload:  tok,
 				})
@@ -712,7 +712,7 @@ func addGoFuncActions(ctx *SelectionContext, fset *token.FileSet, src, filePath 
 			docLine := fmt.Sprintf("%s// %s ...", indent, name)
 			ctx.Actions = append(ctx.Actions, CodeAction{
 				ID:       "add-godoc:" + name,
-				Title:    fmt.Sprintf("Add GoDoc comment stub for `%s`", name),
+				Title:    fmt.Sprintf("Add doc comment for `%s`", name),
 				Category: "Generate",
 				Detail:   "Insert idiomatic Go doc comment above function",
 				Kind:     ActionKindInsertLines,
@@ -727,23 +727,15 @@ func addGoFuncActions(ctx *SelectionContext, fset *token.FileSet, src, filePath 
 		}
 	}
 
-	// Generate a real Go unit test skeleton for non-test, non-main functions
-	if name != "main" && name != "init" && !strings.HasPrefix(name, "Test") && !strings.HasPrefix(name, "Benchmark") && !strings.HasSuffix(filePath, "_test.go") {
-		fnEndLine := fset.Position(fn.End()).Line - 1
-		stub := buildGoTestStub(fset, fn)
+	if fn.Recv == nil && fn.Type.TypeParams == nil && name != "main" && name != "init" && !strings.HasSuffix(filePath, "_test.go") {
 		ctx.Actions = append(ctx.Actions, CodeAction{
 			ID:       "gen-test:" + name,
-			Title:    fmt.Sprintf("Generate `Test%s` unit test skeleton", capitalizeFirst(name)),
+			Title:    fmt.Sprintf("Write a test of `%s`", name),
 			Category: "Generate",
-			Detail:   "Insert table-driven test skeleton below function",
-			Kind:     ActionKindInsertLines,
-			Edit: &TextEdit{
-				StartLine: fnEndLine + 1,
-				StartCol:  0,
-				EndLine:   fnEndLine + 1,
-				EndCol:    0,
-				NewText:   "\n" + stub + "\n",
-			},
+			Detail:   "In the file's _test.go, to fill in what is expected",
+			Kind:     ActionKindGenerateTest,
+			Payload:  name,
+			Edit:     &TextEdit{NewText: buildGoTest(fset, fn)},
 		})
 	}
 }
@@ -1148,28 +1140,62 @@ func buildSortLinesEdit(lines []string, startLine, endLine int) *TextEdit {
 	return &TextEdit{NewText: strings.Join(out, "\n"), FullFile: true}
 }
 
-func buildGoTestStub(fset *token.FileSet, fn *ast.FuncDecl) string {
+// buildGoTest writes a test that calls a function and compares what it returns with zero values,
+// which is for the user to change.
+func buildGoTest(fset *token.FileSet, fn *ast.FuncDecl) string {
 	name := fn.Name.Name
-	testName := "Test" + capitalizeFirst(name)
-	var args []string
-	if fn.Type != nil && fn.Type.Params != nil {
-		for _, fl := range fn.Type.Params.List {
-			tStr := exprToString(fset, fl.Type)
-			count := len(fl.Names)
-			if count == 0 {
-				count = 1
+	var b strings.Builder
+	fmt.Fprintf(&b, "func Test%s(t *testing.T) {\n", capitalizeFirst(name))
+	each := func(list *ast.FieldList, f func(name, typ string)) {
+		if list == nil {
+			return
+		}
+		for _, fl := range list.List {
+			typ := exprToString(fset, fl.Type)
+			if len(fl.Names) == 0 {
+				f("", typ)
 			}
-			for i := 0; i < count; i++ {
-				args = append(args, zeroLiteralForGoType(tStr))
+			for _, id := range fl.Names {
+				f(id.Name, typ)
 			}
 		}
 	}
-	call := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
-	hasReturn := fn.Type != nil && fn.Type.Results != nil && len(fn.Type.Results.List) > 0
-	if hasReturn {
-		return fmt.Sprintf("func %s(t *testing.T) {\n\tgot := %s\n\t_ = got // TODO: assert expected value\n}", testName, call)
+	var args, got []string
+	var checks strings.Builder
+	each(fn.Type.Params, func(param, typ string) {
+		typ, variadic := strings.CutPrefix(typ, "...")
+		if variadic {
+			typ = "[]" + typ
+		}
+		arg := param
+		if param == "" || param == "_" || param == "t" || param == name {
+			arg = fmt.Sprintf("arg%d", len(args)+1)
+		}
+		fmt.Fprintf(&b, "\tvar %s %s\n", arg, typ)
+		if variadic {
+			arg += "..."
+		}
+		args = append(args, arg)
+	})
+	each(fn.Type.Results, func(_, typ string) {
+		if typ == "error" {
+			got = append(got, "err")
+			checks.WriteString("\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n")
+			return
+		}
+		n := ""
+		if len(got) > 0 {
+			n = fmt.Sprint(len(got) + 1)
+		}
+		got = append(got, "got"+n)
+		fmt.Fprintf(&checks, "\tvar want%s %s\n\tif !reflect.DeepEqual(got%s, want%s) {\n\t\tt.Errorf(\"%s: got %%v, want %%v\", got%s, want%s)\n\t}\n", n, typ, n, n, name, n, n)
+	})
+	b.WriteString("\t")
+	if len(got) > 0 {
+		b.WriteString(strings.Join(got, ", ") + " := ")
 	}
-	return fmt.Sprintf("func %s(t *testing.T) {\n\t%s\n}", testName, call)
+	fmt.Fprintf(&b, "%s(%s)\n%s}\n", name, strings.Join(args, ", "), checks.String())
+	return b.String()
 }
 
 func buildStructConstructor(fset *token.FileSet, typeName string, st *ast.StructType) string {
@@ -1245,50 +1271,6 @@ func buildJSONTagsEdit(fset *token.FileSet, src string, st *ast.StructType) *Tex
 	return &TextEdit{NewText: newSrc, FullFile: true}
 }
 
-// RenameSymbolInSource performs a token-accurate rename of oldName -> newName in src,
-// using Go's real go/scanner for .go files (never touching string literals or comments)
-// and whole-identifier token scanning for C/Python/ASM files.
-func RenameSymbolInSource(filePath, src, oldName, newName string) (string, int) {
-	if oldName == "" || newName == "" || oldName == newName {
-		return src, 0
-	}
-	if DetectLang(filePath) == LangGo {
-		fset := token.NewFileSet()
-		f := fset.AddFile(filePath, fset.Base(), len(src))
-		var sc scanner.Scanner
-		sc.Init(f, []byte(src), nil, 0)
-		type span struct{ start, end int }
-		var spans []span
-		for {
-			pos, tok, lit := sc.Scan()
-			if tok == token.EOF {
-				break
-			}
-			if tok == token.IDENT && lit == oldName {
-				off := fset.Position(pos).Offset
-				if off >= 0 && off+len(oldName) <= len(src) {
-					spans = append(spans, span{off, off + len(oldName)})
-				}
-			}
-		}
-		if len(spans) == 0 {
-			return src, 0
-		}
-		var b strings.Builder
-		last := 0
-		for _, sp := range spans {
-			b.WriteString(src[last:sp.start])
-			b.WriteString(newName)
-			last = sp.end
-		}
-		b.WriteString(src[last:])
-		return b.String(), len(spans)
-	}
-
-	// Comment- and string-safe token-accurate identifier replacement for C / Python / ASM
-	return renameTokenAware(DetectLang(filePath), src, oldName, newName)
-}
-
 // --- Non-Go (C / Python / AArch64 ASM) Code Actions ---
 
 func analyzeMultiLangCodeActions(
@@ -1334,8 +1316,8 @@ func analyzeMultiLangCodeActions(
 				Kind: ActionKindFindRefs, Payload: tok,
 			},
 			CodeAction{
-				ID: "rename-symbol", Title: fmt.Sprintf("Rename symbol `%s` across file", tok),
-				Category: "Refactor", Detail: "Whole-identifier rename",
+				ID: "rename-symbol", Title: fmt.Sprintf("Rename `%s`", tok),
+				Category: "Refactor", Detail: "Wherever it is used in the project",
 				Kind: ActionKindRenameSymbol, Payload: tok,
 			},
 		)

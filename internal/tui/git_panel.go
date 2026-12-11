@@ -32,8 +32,9 @@ type GitPanelState struct {
 	HunkMode           bool
 	Hunks              []vcs.GitDiffHunk
 	HunkIdx            int
-	PromptMode         string // "", "commit", "amend", "branch", "stash", "discard"
+	PromptMode         string // "", "commit", "amend", "branch", "stash", "discard", "delete-branch", "drop-stash"
 	PromptInput        string
+	PromptTarget       string // branch or stash a yes/no prompt is about
 	LastNotice         string
 	LastError          string
 	DividerRow         int // screen row of DIFF divider (for independent mouse wheel scrolling)
@@ -281,16 +282,7 @@ func (a *App) HandleGitExCommand(rawArg string) {
 			a.Git.PromptInput = ""
 			return
 		}
-		summary, err := vcs.GitCommit(a.Git.Status.RepoRoot, rest, false)
-		if err != nil {
-			a.StatusMsg = "git commit failed: " + err.Error()
-			return
-		}
-		a.refreshGitPanelData()
-		if a.ActiveFile != "" {
-			a.refreshGitSigns(a.ActiveFile)
-		}
-		a.StatusMsg = "Committed ✓ " + summary
+		a.gitCommit(rest, false)
 	case "branch", "branches":
 		if rest == "" {
 			a.OpenGitPanel(gitTabBranches)
@@ -317,14 +309,7 @@ func (a *App) HandleGitExCommand(rawArg string) {
 			a.StatusMsg = "Not in a Git repository"
 			return
 		}
-		if _, err := vcs.GitCheckoutBranch(a.Git.Status.RepoRoot, rest); err != nil {
-			a.StatusMsg = "git checkout failed: " + err.Error()
-			return
-		}
-		a.reloadOpenBuffersFromDisk()
-		a.RefreshWorkspace()
-		a.refreshGitPanelData()
-		a.StatusMsg = "Checked out branch " + rest
+		a.gitCheckout(rest)
 	case "log", "history":
 		a.OpenGitPanel(gitTabLog)
 	case "stash":
@@ -337,27 +322,19 @@ func (a *App) HandleGitExCommand(rawArg string) {
 			a.StatusMsg = "Not in a Git repository"
 			return
 		}
-		if strings.EqualFold(rest, "pop") || strings.EqualFold(rest, "apply") || strings.EqualFold(rest, "drop") {
-			out, err := vcs.GitStashAction(a.Git.Status.RepoRoot, strings.ToLower(rest), "")
-			if err != nil {
-				a.StatusMsg = "git stash failed: " + err.Error()
-				return
+		switch op := strings.ToLower(rest); op {
+		case "pop", "apply":
+			a.gitStashAction(op, "")
+		case "drop":
+			a.OpenGitPanel(gitTabStash)
+			if len(a.Git.Stashes) > 0 {
+				a.gitAsk("drop-stash", a.Git.Stashes[0].Ref)
+			} else {
+				a.gitFail("No stashes")
 			}
-			a.reloadOpenBuffersFromDisk()
-			a.RefreshWorkspace()
-			a.refreshGitPanelData()
-			a.StatusMsg = "git stash " + strings.ToLower(rest) + " ✓ " + firstLineOf(out)
-			return
+		default:
+			a.gitStashPush(rest)
 		}
-		out, err := vcs.GitStashPush(a.Git.Status.RepoRoot, rest)
-		if err != nil {
-			a.StatusMsg = "git stash failed: " + err.Error()
-			return
-		}
-		a.reloadOpenBuffersFromDisk()
-		a.RefreshWorkspace()
-		a.refreshGitPanelData()
-		a.StatusMsg = "Stashed ✓ " + firstLineOf(out)
 	case "fetch", "pull", "push":
 		a.runGitSync(sub)
 	default:
@@ -368,30 +345,96 @@ func (a *App) HandleGitExCommand(rawArg string) {
 func (a *App) runGitSync(op string) {
 	a.refreshGitSummary()
 	if !a.Git.Status.InRepo {
-		a.Git.LastError = "Not inside a Git repository"
-		a.StatusMsg = a.Git.LastError
+		a.gitFail("Not inside a Git repository")
 		return
 	}
-	lines, summary, err := vcs.GitSync(a.Git.Status.RepoRoot, op)
-	a.OutputLines = append([]string{fmt.Sprintf("⎇ git %s", op)}, lines...)
-	if err != nil {
-		a.Git.LastError = summary
-		a.Git.LastNotice = ""
-		a.StatusMsg = summary
+	if op == "pull" && a.gitBlockedByUnsaved("pulling") {
 		return
 	}
-	if op == "pull" {
-		a.reloadOpenBuffersFromDisk()
-		a.RefreshWorkspace()
-	} else {
-		a.refreshGitSummary()
+	root := a.Git.Status.RepoRoot
+	var lines []string
+	a.runGitOp(op, func() (string, error) {
+		out, summary, err := vcs.GitSync(root, op)
+		lines = out
+		if err != nil {
+			return "", fmt.Errorf("%s", summary)
+		}
+		return summary, nil
+	}, func(summary string, err error) {
+		a.OutputLines = append([]string{"⎇ git " + op}, lines...)
+		if op == "pull" {
+			a.reloadOpenBuffersFromDisk()
+			a.RefreshWorkspace()
+		} else {
+			a.refreshGitSummary()
+		}
+		if a.SidebarTab == "git" {
+			a.refreshGitPanelData()
+		}
+		if err != nil {
+			a.gitFail(err.Error())
+		} else {
+			a.gitOK(summary)
+		}
+	})
+}
+
+func (a *App) gitCommit(msg string, amend bool) {
+	root := a.Git.Status.RepoRoot
+	verb, word := "commit", "Committed"
+	if amend {
+		verb, word = "amend", "Amended"
 	}
-	if a.SidebarTab == "git" {
-		a.refreshGitPanelData()
+	a.runGitOp(verb, func() (string, error) {
+		return vcs.GitCommit(root, msg, amend)
+	}, func(out string, err error) {
+		a.gitAfter("git "+verb, err, word+" ✓ "+out, false)
+		if err != nil {
+			a.OutputLines = append([]string{"⎇ git " + verb}, strings.Split(err.Error(), "\n")...)
+			if !amend { // keep the message so it need not be retyped
+				a.Git.PromptMode, a.Git.PromptInput = "commit", msg
+			}
+		}
+	})
+}
+
+func (a *App) gitCheckout(name string) {
+	if a.gitBlockedByUnsaved("switching branches") {
+		return
 	}
-	a.Git.LastError = ""
-	a.Git.LastNotice = summary
-	a.StatusMsg = summary
+	root := a.Git.Status.RepoRoot
+	a.runGitOp("checkout", func() (string, error) {
+		return vcs.GitCheckoutBranch(root, name)
+	}, func(_ string, err error) {
+		a.gitAfter("git checkout", err, "Switched to "+name+" ✓", true)
+	})
+}
+
+func (a *App) gitStashPush(msg string) {
+	if a.gitBlockedByUnsaved("stashing") {
+		return
+	}
+	root := a.Git.Status.RepoRoot
+	a.runGitOp("stash", func() (string, error) {
+		return vcs.GitStashPush(root, msg)
+	}, func(out string, err error) {
+		if err == nil {
+			a.Git.Tab = gitTabStash
+		}
+		a.gitAfter("git stash", err, "Stashed ✓ "+firstLineOf(out), true)
+	})
+}
+
+func (a *App) gitStashAction(op, ref string) {
+	if op != "drop" && a.gitBlockedByUnsaved("applying a stash") {
+		return
+	}
+	root := a.Git.Status.RepoRoot
+	a.runGitOp("stash "+op, func() (string, error) {
+		return vcs.GitStashAction(root, op, ref)
+	}, func(_ string, err error) {
+		a.gitAfter("git stash "+op, err, strings.TrimSpace(titleWord(op)+" "+ref)+" ✓", op != "drop")
+	})
 }
 
 // reloadOpenBuffersFromDisk refreshes open file buffers after git checkout, discard, stash pop, or pull.
@@ -401,10 +444,13 @@ func (a *App) reloadOpenBuffersFromDisk() {
 	}
 	for fp, buf := range a.Buffers {
 		if a.FS.Exists(fp) {
-			if raw, err := a.FS.ReadFile(fp); err == nil && raw != buf.Content() {
-				buf.ReplaceAll(raw)
-				buf.Dirty = false
+			if buf.Dirty || buf.LoadErr != "" {
+				continue // never clobber unsaved work; saving will report the conflict
 			}
+			if raw, err := a.FS.ReadFile(fp); err == nil && buf.DecodeEOL(raw) != buf.Content() {
+				buf.Reload(raw)
+			}
+			a.rememberDisk(fp)
 		}
 		a.refreshGitSigns(fp)
 	}
@@ -541,133 +587,83 @@ func (a *App) gitActionCheckoutBranchAt(idx int) {
 		a.Git.LastNotice = "Already on " + b.Name
 		return
 	}
-	if _, err := vcs.GitCheckoutBranch(a.Git.Status.RepoRoot, b.Name); err != nil {
-		a.Git.LastError = err.Error()
-	} else {
-		a.Git.LastError = ""
-		a.Git.LastNotice = "Switched to " + b.Name + " ✓"
-		a.StatusMsg = a.Git.LastNotice
-		a.reloadOpenBuffersFromDisk()
-		a.RefreshWorkspace()
-		a.refreshGitPanelData()
-	}
+	a.gitCheckout(b.Name)
 }
 
 func (a *App) gitActionDeleteSelected() {
 	switch a.Git.Tab {
 	case gitTabBranches:
-		if len(a.Git.Branches) > 0 {
+		if a.Git.Idx < len(a.Git.Branches) {
 			b := a.Git.Branches[a.Git.Idx]
 			if b.Current {
-				a.Git.LastError = "Cannot delete current branch"
+				a.gitFail("Cannot delete current branch")
 				return
 			}
-			if _, err := vcs.GitDeleteBranch(a.Git.Status.RepoRoot, b.Name); err != nil {
-				a.Git.LastError = err.Error()
-			} else {
-				a.Git.LastError = ""
-				a.Git.LastNotice = "Deleted branch " + b.Name
-				a.StatusMsg = a.Git.LastNotice
-				a.refreshGitPanelData()
-			}
+			a.gitAsk("delete-branch", b.Name)
 		}
 	case gitTabStash:
-		if len(a.Git.Stashes) > 0 {
-			st := a.Git.Stashes[a.Git.Idx]
-			if _, err := vcs.GitStashAction(a.Git.Status.RepoRoot, "drop", st.Ref); err != nil {
-				a.Git.LastError = err.Error()
-			} else {
-				a.Git.LastError = ""
-				a.Git.LastNotice = "Dropped " + st.Ref
-				a.StatusMsg = a.Git.LastNotice
-				a.refreshGitPanelData()
-			}
+		if a.Git.Idx < len(a.Git.Stashes) {
+			a.gitAsk("drop-stash", a.Git.Stashes[a.Git.Idx].Ref)
 		}
 	}
 }
 
 func (a *App) gitActionStash(op string) {
-	if a.Git.Tab != gitTabStash || len(a.Git.Stashes) == 0 {
+	if a.Git.Tab != gitTabStash || a.Git.Idx >= len(a.Git.Stashes) {
 		return
 	}
-	st := a.Git.Stashes[a.Git.Idx]
-	if _, err := vcs.GitStashAction(a.Git.Status.RepoRoot, op, st.Ref); err != nil {
-		a.Git.LastError = err.Error()
-	} else {
-		a.Git.LastError = ""
-		a.Git.LastNotice = strings.ToUpper(op[:1]) + op[1:] + " " + st.Ref + " ✓"
-		a.StatusMsg = a.Git.LastNotice
-		a.reloadOpenBuffersFromDisk()
-		a.RefreshWorkspace()
-		a.refreshGitPanelData()
-	}
+	a.gitStashAction(op, a.Git.Stashes[a.Git.Idx].Ref)
 }
 
 func (a *App) gitConfirmPrompt() {
 	mode := a.Git.PromptMode
+	target := a.Git.PromptTarget
 	val := strings.TrimSpace(a.Git.PromptInput)
 	a.Git.PromptMode = ""
 	a.Git.PromptInput = ""
+	a.Git.PromptTarget = ""
 	root := a.Git.Status.RepoRoot
 
 	switch mode {
 	case "discard":
-		if len(a.Git.Status.Files) > 0 && a.Git.Idx < len(a.Git.Status.Files) {
+		if a.Git.Idx < len(a.Git.Status.Files) {
 			f := a.Git.Status.Files[a.Git.Idx]
-			if err := vcs.GitDiscardFile(root, f.RelPath, f.Untracked); err != nil {
-				a.Git.LastError = err.Error()
-			} else {
-				a.Git.LastError = ""
-				a.Git.LastNotice = "Discarded " + f.RelPath
-				a.StatusMsg = a.Git.LastNotice
-				a.reloadOpenBuffersFromDisk()
-				a.RefreshWorkspace()
+			// Keep the discarded text in local history, so the decision can be undone.
+			if raw, err := a.FS.ReadFile(f.AbsPath); err == nil {
+				a.recordLocalHistory(f.AbsPath, "before-discard", raw)
 			}
-		}
-	case "commit":
-		summary, err := vcs.GitCommit(root, val, false)
-		if err != nil {
-			a.Git.LastError = err.Error()
-		} else {
-			a.Git.LastError = ""
-			a.Git.LastNotice = "Committed ✓ " + summary
-			a.StatusMsg = a.Git.LastNotice
-			if a.ActiveFile != "" {
-				a.refreshGitSigns(a.ActiveFile)
+			err := vcs.GitDiscardFile(root, f.RelPath, f.Untracked)
+			if err == nil {
+				// The user asked for the on-disk version, unsaved edits included.
+				if buf := a.Buffers[f.AbsPath]; buf != nil && a.FS.Exists(f.AbsPath) {
+					a.recordLocalHistory(f.AbsPath, "before-discard", buf.Content())
+					if raw, rerr := a.FS.ReadFile(f.AbsPath); rerr == nil {
+						buf.Reload(raw)
+						a.rememberDisk(f.AbsPath)
+					}
+				}
 			}
+			a.gitAfter("Discard", err, "Discarded "+f.RelPath, true)
 		}
-	case "amend":
-		summary, err := vcs.GitCommit(root, val, true)
-		if err != nil {
-			a.Git.LastError = err.Error()
-		} else {
-			a.Git.LastError = ""
-			a.Git.LastNotice = "Amended ✓ " + summary
-			a.StatusMsg = a.Git.LastNotice
-		}
+	case "commit", "amend":
+		a.gitCommit(val, mode == "amend")
 	case "branch":
-		if _, err := vcs.GitCreateBranch(root, val); err != nil {
-			a.Git.LastError = err.Error()
-		} else {
-			a.Git.LastError = ""
-			a.Git.LastNotice = "Branch " + val + " ✓"
-			a.StatusMsg = a.Git.LastNotice
-			a.Git.Tab = gitTabBranches
-		}
+		a.runGitOp("branch", func() (string, error) {
+			return vcs.GitCreateBranch(root, val)
+		}, func(_ string, err error) {
+			if err == nil {
+				a.Git.Tab = gitTabBranches
+			}
+			a.gitAfter("git branch", err, "Branch "+val+" ✓", false)
+		})
 	case "stash":
-		out, err := vcs.GitStashPush(root, val)
-		if err != nil {
-			a.Git.LastError = err.Error()
-		} else {
-			a.Git.LastError = ""
-			a.Git.LastNotice = "Stashed ✓ " + firstLineOf(out)
-			a.StatusMsg = a.Git.LastNotice
-			a.reloadOpenBuffersFromDisk()
-			a.RefreshWorkspace()
-			a.Git.Tab = gitTabStash
-		}
+		a.gitStashPush(val)
+	case "delete-branch":
+		_, err := vcs.GitDeleteBranch(root, target)
+		a.gitAfter("git branch -d", err, "Deleted branch "+target, false)
+	case "drop-stash":
+		a.gitStashAction("drop", target)
 	}
-	a.refreshGitPanelData()
 }
 
 // handleGitHitbox processes every mouse click inside the docked Git left side panel.
@@ -1079,13 +1075,13 @@ func (a *App) switchGitTab(tab int) {
 }
 
 func (a *App) handleGitPromptKey(raw string) {
-	if a.Git.PromptMode == "discard" {
+	if a.gitPromptIsConfirm() {
 		switch raw {
 		case "y", "Y", "\r", "\n":
 			a.gitConfirmPrompt()
 		case "n", "N", "\x1b":
 			a.Git.PromptMode = ""
-			a.Git.LastNotice = "Discard cancelled"
+			a.Git.LastNotice = "Cancelled"
 		}
 		return
 	}
@@ -1105,9 +1101,7 @@ func (a *App) handleGitPromptKey(raw string) {
 		a.gitConfirmPrompt()
 		return
 	default:
-		if len(raw) == 1 && raw[0] >= 32 && raw[0] < 127 {
-			a.Git.PromptInput += raw
-		} else if len(raw) > 1 && !strings.HasPrefix(raw, "\x1b") {
+		if isTypedText(raw) {
 			a.Git.PromptInput += raw
 		}
 	}
@@ -1824,7 +1818,7 @@ func (a *App) renderGitSidebarFooter(r Rect, row, innerW int) string {
 	if a.Git.PromptMode != "" {
 		okBtn := ui.Badge("✓", ui.VariantSuccess)
 		noBtn := "\x1b[48;5;237;38;5;203m ✕ \x1b[0m"
-		if a.Git.PromptMode == "discard" {
+		if a.gitPromptIsConfirm() {
 			okBtn = ui.Badge("Yes", ui.VariantDanger)
 			noBtn = "\x1b[48;5;237;38;5;114m No \x1b[0m"
 		}
@@ -1836,6 +1830,9 @@ func (a *App) renderGitSidebarFooter(r Rect, row, innerW int) string {
 			a.addHitbox(r.Y+row, rightStart+okW+1, rightStart+okW+noW, "git-act", "prompt-cancel", 0)
 		}
 		tag := strings.ToUpper(a.Git.PromptMode)
+		if a.gitPromptIsConfirm() {
+			tag = ""
+		}
 		if tag == "COMMIT" {
 			tag = "MSG"
 		} else if tag == "BRANCH" {
@@ -1843,14 +1840,12 @@ func (a *App) renderGitSidebarFooter(r Rect, row, innerW int) string {
 		}
 		inputAvail := maxInt(4, innerW-len(tag)-okW-noW-6)
 		val := a.Git.PromptInput
-		if a.Git.PromptMode == "discard" {
-			val = "Discard?"
-		} else if len(val) > inputAvail {
-			val = val[len(val)-inputAvail:]
+		if !a.gitPromptIsConfirm() {
+			val = tailRunes(val, inputAvail)
 		}
 		left := ui.PromptInput("\x1b[1;38;5;220m"+tag+":\x1b[0m", val, "\x1b[48;5;220;38;5;16m")
-		if a.Git.PromptMode == "discard" {
-			left = " \x1b[1;38;5;203mDiscard changes?\x1b[0m"
+		if a.gitPromptIsConfirm() {
+			left = " \x1b[1;38;5;203m" + tailRunes(a.gitConfirmQuestion(), inputAvail) + "\x1b[0m"
 		}
 		gap := maxInt(1, innerW-VisibleWidth(left)-okW-noW-2)
 		return left + strings.Repeat(" ", gap) + okBtn + " " + noBtn

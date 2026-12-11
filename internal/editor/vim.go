@@ -35,11 +35,18 @@ type VimState struct {
 	SelectedReg    rune // active register chosen via "{reg} (0 = default '"')
 	Registers      map[rune]RegisterEntry
 	Marks          map[rune]Pos
-	LastTillChar   byte
+	LastTillChar   rune
 	LastTillFwd    bool
 	LastEditSeq    []string
 	CurrentSeq     []string
 	ReplayingDot   bool
+
+	insertRec     []string // keys typed since entering INSERT, kept for '.' repeat
+	recording     bool     // true while insertRec belongs to LastEditSeq
+	LastInsertSeq []string // INSERT keys that completed LastEditSeq
+	wantCol       int      // rune column j/k try to keep
+	wantPos       Pos      // cursor position wantCol was computed for
+	wantValid     bool
 }
 
 // NewVimState constructs an initialized VimState starting in NORMAL mode.
@@ -249,8 +256,80 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 	if buf == nil || v == nil {
 		return VimAction{}
 	}
+	wasInsert := v.Mode == VimInsert
+	act := processVimKey(buf, v, raw)
+	buf.Clamp()
+	if v.Mode == VimInsert && !wasInsert && !v.ReplayingDot {
+		// Commands that enter INSERT start a new repeatable edit.
+		v.insertRec, v.LastInsertSeq = nil, nil
+		v.recording = true
+	}
+	if v.Mode == VimNormal && v.PendingOp == 0 {
+		// The NORMAL cursor rests on a character, never past the end of the line.
+		if ln := buf.Lines[buf.Cursor.Line]; buf.Cursor.Col >= len(ln) && len(ln) > 0 {
+			keep := v.wantValid && v.wantPos == buf.Cursor
+			buf.Cursor.Col = StepColLeft(ln, len(ln), 1)
+			if keep {
+				v.wantPos = buf.Cursor
+			}
+		}
+	}
+	return act
+}
+
+// RecordInsertKey remembers a key typed in INSERT mode so that '.' can repeat the whole change.
+func (v *VimState) RecordInsertKey(raw string) {
+	if v.recording && len(v.insertRec) < 4096 {
+		v.insertRec = append(v.insertRec, raw)
+	}
+}
+
+// FinishInsert is called when INSERT mode ends.
+func (v *VimState) FinishInsert() {
+	if v.recording {
+		v.LastInsertSeq = v.insertRec
+		v.insertRec = nil
+		v.recording = false
+	}
+}
+
+// replayInsert applies recorded INSERT keys during '.' repeat and returns to NORMAL mode.
+func (v *VimState) replayInsert(buf *Buffer) {
+	for _, k := range v.LastInsertSeq {
+		switch k {
+		case "\r", "\n":
+			buf.InsertNewline()
+		case "\x7f", "\b":
+			buf.Backspace()
+		case "\x1b[3~":
+			buf.DeleteForward()
+		case "\t":
+			buf.InsertText("\t")
+		default:
+			if !strings.HasPrefix(k, "\x1b") {
+				buf.InsertChar(k)
+			}
+		}
+	}
+	v.Mode = VimNormal
+	buf.Cursor.Col = StepColLeft(buf.Lines[buf.Cursor.Line], buf.Cursor.Col, 1)
+}
+
+// verticalTarget returns the position `delta` lines away, keeping the remembered column.
+func (v *VimState) verticalTarget(buf *Buffer, delta int) Pos {
+	if !v.wantValid || v.wantPos != buf.Cursor {
+		v.wantCol = utf8.RuneCountInString(buf.Lines[buf.Cursor.Line][:buf.Cursor.Col])
+	}
+	line := clampInt(buf.Cursor.Line+delta, 0, len(buf.Lines)-1)
+	v.wantPos = Pos{Line: line, Col: StepColRight(buf.Lines[line], 0, v.wantCol)}
+	v.wantValid = true
+	return v.wantPos
+}
+
+func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 	buf.BreakUndoGroup()
 	buf.Clamp()
+	buf.clampAnchor()
 
 	// Escape always cancels pending prefixes and returns to NORMAL mode
 	if raw == "\x1b" {
@@ -288,6 +367,9 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 				v.ClearPending()
 				return VimAction{}
 			}
+			if v.Mode == VimVisual || v.Mode == VimVisualLine {
+				return v.applyVisualMap(buf, func(rune) rune { return r }, "Replaced selection")
+			}
 			count := v.EffectiveCount()
 			line := buf.Lines[buf.Cursor.Line]
 			if buf.Cursor.Col < len(line) {
@@ -311,24 +393,28 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 			v.ClearPending()
 			return VimAction{}
 		}
+		if pc == 't' || pc == 'T' {
+			ch, sz := utf8.DecodeRuneInString(raw)
+			if sz != len(raw) || ch < 32 || ch == utf8.RuneError {
+				v.ClearPending()
+				return VimAction{}
+			}
+			fwd := pc == 't'
+			v.LastTillChar = ch
+			v.LastTillFwd = fwd
+			target, ok := buf.TillChar(ch, fwd, v.EffectiveCount())
+			if !ok {
+				v.ClearPending()
+				return VimAction{Status: fmt.Sprintf("Char %q not found on line", ch)}
+			}
+			return v.applyMotionTarget(buf, target, fwd)
+		}
 		if len(raw) != 1 || raw[0] < 32 {
 			v.ClearPending()
 			return VimAction{}
 		}
 		ch := raw[0]
 		switch pc {
-
-		case 't', 'T':
-			fwd := pc == 't'
-			v.LastTillChar = ch
-			v.LastTillFwd = fwd
-			count := v.EffectiveCount()
-			target, ok := buf.TillChar(ch, fwd, count)
-			if !ok {
-				v.ClearPending()
-				return VimAction{Status: fmt.Sprintf("Char %q not found on line", ch)}
-			}
-			return v.applyMotionTarget(buf, target, true)
 
 		case 'm':
 			if ch == 'm' {
@@ -372,7 +458,8 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 			v.Mode = VimVisual
 			s := start
 			buf.Anchor = &s
-			buf.Cursor = end
+			// `end` is exclusive while a visual selection includes the character under the cursor.
+			buf.Cursor = buf.stepBack(end)
 			v.ClearPending()
 			return VimAction{Status: fmt.Sprintf("Selected %c%c", map[bool]byte{true: 'i', false: 'a'}[inner], raw[0])}
 		}
@@ -439,12 +526,48 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 			return v.applyVisualOp(buf, '>')
 		case "<":
 			return v.applyVisualOp(buf, '<')
+		case "X", "D":
+			v.Mode = VimVisualLine
+			return v.applyVisualOp(buf, 'd')
+		case "S", "R", "C":
+			v.Mode = VimVisualLine
+			return v.applyVisualOp(buf, 'c')
+		case "Y":
+			v.Mode = VimVisualLine
+			return v.applyVisualOp(buf, 'y')
+		case "J":
+			start, end := v.visualBounds(buf)
+			v.Mode = VimNormal
+			buf.Anchor = nil
+			buf.Cursor = Pos{Line: start.Line, Col: 0}
+			return v.joinLines(buf, maxInt(1, end.Line-start.Line))
+		case "p", "P":
+			return v.pasteOverSelection(buf)
+		case "I":
+			start, _ := v.visualBounds(buf)
+			v.ClearPending()
+			buf.Anchor = nil
+			buf.Cursor = start
+			v.Mode = VimInsert
+			return VimAction{Status: "-- INSERT --"}
+		case "A":
+			_, end := v.visualBounds(buf)
+			v.ClearPending()
+			buf.Anchor = nil
+			buf.Cursor = end
+			v.Mode = VimInsert
+			return VimAction{Status: "-- INSERT --"}
+		case "O":
+			return processVimKey(buf, v, "o")
 		case "~":
-			return v.applyVisualCase(buf, "toggle")
+			return v.applyVisualMap(buf, toggleRune, "Toggled case")
 		case "u":
-			return v.applyVisualCase(buf, "lower")
+			return v.applyVisualMap(buf, unicode.ToLower, "Lowercased")
 		case "U":
-			return v.applyVisualCase(buf, "upper")
+			return v.applyVisualMap(buf, unicode.ToUpper, "Uppercased")
+		case ".":
+			v.ClearPending()
+			return VimAction{}
 		case "\r", "\n":
 			v.ClearPending()
 			return VimAction{Special: "code-actions"}
@@ -463,22 +586,28 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		target := Pos{Line: buf.Cursor.Line, Col: StepColRight(line, buf.Cursor.Col, count)}
 		return v.applyMotionTarget(buf, target, false)
 	case "k", "\x1b[A":
-		target := Pos{Line: maxInt(0, buf.Cursor.Line-count), Col: buf.Cursor.Col}
+		target := v.verticalTarget(buf, -count)
 		if v.PendingOp != 0 {
 			return v.applyLineRangeOperator(buf, v.PendingOp, target.Line, buf.Cursor.Line)
 		}
 		return v.applyMotionTarget(buf, target, false)
 	case "j", "\x1b[B":
-		target := Pos{Line: minInt(len(buf.Lines)-1, buf.Cursor.Line+count), Col: buf.Cursor.Col}
+		target := v.verticalTarget(buf, count)
 		if v.PendingOp != 0 {
 			return v.applyLineRangeOperator(buf, v.PendingOp, buf.Cursor.Line, target.Line)
 		}
 		return v.applyMotionTarget(buf, target, false)
-	case "w":
-		target := buf.WordForward(count, false)
-		return v.applyMotionTarget(buf, target, false)
-	case "W":
-		target := buf.WordForward(count, true)
+	case "w", "W":
+		big := raw == "W"
+		if v.PendingOp == 'c' && buf.Cursor.Col < len(buf.Lines[buf.Cursor.Line]) && !isSpaceAt(buf.Lines[buf.Cursor.Line], buf.Cursor.Col) {
+			// `cw` changes to the end of the word and keeps the following space, like Vim.
+			return v.applyMotionTarget(buf, buf.changeWordEnd(count, big), true)
+		}
+		target := buf.WordForward(count, big)
+		if v.PendingOp != 0 && target.Line > buf.Cursor.Line && target.Col <= buf.FirstNonBlank(target.Line) {
+			// An operator over the last word of a line stops at the end of that line.
+			target = Pos{Line: target.Line - 1, Col: len(buf.Lines[target.Line-1])}
+		}
 		return v.applyMotionTarget(buf, target, false)
 	case "b":
 		target := buf.WordBackward(count, false)
@@ -501,7 +630,9 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 	case "$":
 		targetLine := minInt(len(buf.Lines)-1, buf.Cursor.Line+count-1)
 		target := Pos{Line: targetLine, Col: len(buf.Lines[targetLine])}
-		return v.applyMotionTarget(buf, target, false)
+		act := v.applyMotionTarget(buf, target, false)
+		v.wantCol, v.wantPos, v.wantValid = 1<<30, buf.Cursor, true
+		return act
 	case "G":
 		targetLine := len(buf.Lines) - 1
 		if v.HasExplicitCount() {
@@ -532,16 +663,16 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		return v.applyMotionTarget(buf, target, false)
 	case ";":
 		if v.LastTillChar != 0 {
-			if target, ok := buf.TillChar(v.LastTillChar, v.LastTillFwd, count); ok {
-				return v.applyMotionTarget(buf, target, true)
+			if target, ok := buf.repeatTill(v.LastTillChar, v.LastTillFwd, count); ok {
+				return v.applyMotionTarget(buf, target, v.LastTillFwd)
 			}
 		}
 		v.ClearPending()
 		return VimAction{}
 	case ",":
 		if v.LastTillChar != 0 {
-			if target, ok := buf.TillChar(v.LastTillChar, !v.LastTillFwd, count); ok {
-				return v.applyMotionTarget(buf, target, true)
+			if target, ok := buf.repeatTill(v.LastTillChar, !v.LastTillFwd, count); ok {
+				return v.applyMotionTarget(buf, target, !v.LastTillFwd)
 			}
 		}
 		v.ClearPending()
@@ -550,6 +681,10 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 
 	// If an unrecognized key arrived while operator-pending, cancel cleanly
 	if v.PendingOp != 0 {
+		if raw == "t" || raw == "T" {
+			v.PendingChar = raw[0]
+			return VimAction{Status: v.PendingSummary()}
+		}
 		v.ClearPending()
 		return VimAction{Status: "Cancelled operator"}
 	}
@@ -611,17 +746,20 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 
 	// Mode transitions to INSERT
 	case "i":
+		v.commitDot()
 		v.ClearPending()
 		v.Mode = VimInsert
 		buf.Anchor = nil
 		return VimAction{Status: "-- INSERT --"}
 	case "I":
+		v.commitDot()
 		v.ClearPending()
 		buf.Cursor.Col = buf.FirstNonBlank(buf.Cursor.Line)
 		v.Mode = VimInsert
 		buf.Anchor = nil
 		return VimAction{Status: "-- INSERT --"}
 	case "a":
+		v.commitDot()
 		v.ClearPending()
 		line := buf.Lines[buf.Cursor.Line]
 		if buf.Cursor.Col < len(line) {
@@ -631,12 +769,14 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		buf.Anchor = nil
 		return VimAction{Status: "-- INSERT --"}
 	case "A":
+		v.commitDot()
 		v.ClearPending()
 		buf.Cursor.Col = len(buf.Lines[buf.Cursor.Line])
 		v.Mode = VimInsert
 		buf.Anchor = nil
 		return VimAction{Status: "-- INSERT --"}
 	case "o":
+		v.commitDot()
 		v.ClearPending()
 		buf.Cursor.Col = len(buf.Lines[buf.Cursor.Line])
 		buf.InsertNewline()
@@ -644,6 +784,7 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		v.Mode = VimInsert
 		return VimAction{Modified: true, Status: "-- INSERT --"}
 	case "O":
+		v.commitDot()
 		v.ClearPending()
 		buf.PushUndo()
 		buf.coalescingInsert = true
@@ -695,43 +836,27 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 	case "x":
 		line := buf.Lines[buf.Cursor.Line]
 		if buf.Cursor.Col < len(line) {
-			end := Pos{Line: buf.Cursor.Line, Col: minInt(len(line), buf.Cursor.Col+count)}
+			end := Pos{Line: buf.Cursor.Line, Col: StepColRight(line, buf.Cursor.Col, count)}
 			return v.applyOperatorRange(buf, 'd', buf.Cursor, end, false)
 		}
 		v.ClearPending()
 		return VimAction{}
 	case "X":
 		if buf.Cursor.Col > 0 {
-			start := Pos{Line: buf.Cursor.Line, Col: maxInt(0, buf.Cursor.Col-count)}
+			start := Pos{Line: buf.Cursor.Line, Col: StepColLeft(buf.Lines[buf.Cursor.Line], buf.Cursor.Col, count)}
 			return v.applyOperatorRange(buf, 'd', start, buf.Cursor, false)
 		}
 		v.ClearPending()
 		return VimAction{}
 	case "s":
 		line := buf.Lines[buf.Cursor.Line]
-		end := Pos{Line: buf.Cursor.Line, Col: minInt(len(line), buf.Cursor.Col+count)}
+		end := Pos{Line: buf.Cursor.Line, Col: StepColRight(line, buf.Cursor.Col, count)}
 		return v.applyOperatorRange(buf, 'c', buf.Cursor, end, false)
 	case "S":
 		return v.applyLinewiseOperator(buf, 'c', count)
 	case "J":
 		if buf.Cursor.Line+1 < len(buf.Lines) {
-			buf.PushUndo()
-			joins := count
-			if joins < 1 {
-				joins = 1
-			}
-			for j := 0; j < joins && buf.Cursor.Line+1 < len(buf.Lines); j++ {
-				nextTrim := strings.TrimSpace(buf.Lines[buf.Cursor.Line+1])
-				if nextTrim != "" {
-					buf.Lines[buf.Cursor.Line] = strings.TrimRight(buf.Lines[buf.Cursor.Line], " \t") + " " + nextTrim
-				}
-				buf.Lines = append(buf.Lines[:buf.Cursor.Line+1], buf.Lines[buf.Cursor.Line+2:]...)
-			}
-			buf.Dirty = true
-			buf.Clamp()
-			v.commitDot()
-			v.ClearPending()
-			return VimAction{Modified: true, Status: "Joined line(s)"}
+			return v.joinLines(buf, maxInt(1, count-1))
 		}
 		v.ClearPending()
 		return VimAction{}
@@ -739,17 +864,10 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		line := buf.Lines[buf.Cursor.Line]
 		if buf.Cursor.Col < len(line) {
 			buf.PushUndo()
-			b := []byte(line)
-			end := minInt(len(b), buf.Cursor.Col+count)
-			for idx := buf.Cursor.Col; idx < end; idx++ {
-				if b[idx] >= 'a' && b[idx] <= 'z' {
-					b[idx] -= 32
-				} else if b[idx] >= 'A' && b[idx] <= 'Z' {
-					b[idx] += 32
-				}
-			}
-			buf.Lines[buf.Cursor.Line] = string(b)
-			buf.Cursor.Col = minInt(len(b), end)
+			end := StepColRight(line, buf.Cursor.Col, count)
+			mapped := strings.Map(toggleRune, line[buf.Cursor.Col:end])
+			buf.Lines[buf.Cursor.Line] = line[:buf.Cursor.Col] + mapped + line[end:]
+			buf.Cursor.Col += len(mapped)
 			buf.Dirty = true
 			v.commitDot()
 			v.ClearPending()
@@ -797,7 +915,7 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		v.ReplayingDot = true
 		var lastAct VimAction
 		for _, k := range seq {
-			act := ProcessVimKey(buf, v, k)
+			act := processVimKey(buf, v, k)
 			if act.Modified {
 				lastAct.Modified = true
 			}
@@ -805,7 +923,15 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 				lastAct.CopiedText = act.CopiedText
 			}
 		}
+		if v.Mode == VimInsert {
+			v.replayInsert(buf)
+			lastAct.Modified = true
+		}
+		if v.PendingOp != 0 || v.PendingChar != 0 || v.PendingTextObj != 0 {
+			v.ClearPending()
+		}
 		v.ReplayingDot = false
+		v.LastEditSeq = seq
 		lastAct.Status = "Repeated last edit (.)"
 		return lastAct
 	}
@@ -933,14 +1059,13 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "focus <panel>", InsertText: "focus ", Description: "Focus a panel by name", Category: "Panel"},
 		{Cmd: "resize <+N|-N|reset>", InsertText: "resize ", Description: "Resize focused panel", Category: "Panel"},
 		{Cmd: "zen", InsertText: "zen", Description: "Toggle Zen mode (Space Z)", Category: "View"},
-		{Cmd: "font <px>", InsertText: "font ", Description: "Set font size (9–32 px)", Category: "View"},
-		{Cmd: "font+", InsertText: "font+", Description: "Increase font size (Space +)", Category: "View"},
-		{Cmd: "font-", InsertText: "font-", Description: "Decrease font size (Space -)", Category: "View"},
-		{Cmd: "font reset", InsertText: "font reset", Description: "Reset font size (Space 0)", Category: "View"},
 		{Cmd: "complete", InsertText: "complete", Description: "Autocomplete at cursor", Category: "Edit"},
 		{Cmd: "act", InsertText: "act", Description: "Quick actions (Enter / Space a)", Category: "Edit"},
-		{Cmd: "build", InsertText: "build", Description: "Build active file", Category: "Build"},
-		{Cmd: "make [target]", InsertText: "make ", Description: "Run make target (e.g. :make all)", Category: "Build"},
+		{Cmd: "rename [name]", InsertText: "rename ", Description: "Rename what is under the cursor, wherever it is used", Category: "Edit"},
+		{Cmd: "build", InsertText: "build", Description: "Build active file, or the C project it belongs to", Category: "Build"},
+		{Cmd: "make [target]", InsertText: "make", Description: "Build the C project, or a target, with CMake or make", Category: "Build"},
+		{Cmd: "target [name]", InsertText: "target", Description: "Choose a target of the C project to build, run and debug", Category: "Build"},
+		{Cmd: "cmake [args]", InsertText: "cmake", Description: "Configure the CMake project", Category: "Build"},
 		{Cmd: "!<cmd>", InsertText: "!", Description: "Run shell command (e.g. :!go version)", Category: "Shell"},
 		{Cmd: "disasm", InsertText: "disasm", Description: "Disassemble C or ASM (objdump -d)", Category: "Build"},
 		{Cmd: "stdlib [pkg]", InsertText: "stdlib ", Description: "Browse Go stdlib (GOROOT/src)", Category: "Project"},
@@ -973,7 +1098,11 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "bookmark [note]", InsertText: "bookmark", Description: "Toggle bookmark (mm)", Category: "Nav"},
 		{Cmd: "bookmarks", InsertText: "bookmarks", Description: "Bookmarks manager (Space M)", Category: "Nav"},
 		{Cmd: "todo", InsertText: "todo", Description: "Workspace TODO / FIXME items", Category: "Nav"},
-		{Cmd: "workspace", InsertText: "workspace", Description: "Open /workspace root", Category: "Project"},
+		{Cmd: "workspace [dir]", InsertText: "workspace ", Description: "Open another project directory", Category: "Project"},
+		{Cmd: "recover", InsertText: "recover", Description: "Restore unsaved changes after a crash", Category: "File"},
+		{Cmd: "saveas <file>", InsertText: "saveas ", Description: "Save under a new name", Category: "File"},
+		{Cmd: "e!", InsertText: "e!", Description: "Discard edits and reload from disk", Category: "File"},
+		{Cmd: "qa!", InsertText: "qa!", Description: "Quit without saving", Category: "File"},
 		{Cmd: "<line#>", InsertText: "", Description: "Jump to line (e.g. :11, :$)", Category: "Nav"},
 	}
 }
@@ -992,7 +1121,7 @@ func (v *VimState) applyMotionTarget(buf *Buffer, target Pos, inclusive bool) Vi
 			start, end = end, start
 		}
 		if inclusive && end.Col < len(buf.Lines[end.Line]) {
-			end.Col++
+			end.Col = StepColRight(buf.Lines[end.Line], end.Col, 1)
 		}
 		return v.applyOperatorRange(buf, v.PendingOp, start, end, false)
 	}
@@ -1036,6 +1165,15 @@ func (v *VimState) applyOperatorRange(buf *Buffer, op byte, start, end Pos, line
 		reg = '"'
 	}
 	if start == end {
+		if op == 'c' {
+			buf.PushUndo()
+			buf.Cursor = start
+			buf.Anchor = nil
+			v.commitDot()
+			v.ClearPending()
+			v.Mode = VimInsert
+			return VimAction{Status: "-- INSERT --"}
+		}
 		v.ClearPending()
 		return VimAction{}
 	}
@@ -1143,9 +1281,12 @@ func (v *VimState) applyLineRangeOperator(buf *Buffer, op byte, l1, l2 int) VimA
 		return VimAction{Modified: true, CopiedText: clip, Status: fmt.Sprintf(`Changed %d line(s) -- INSERT --`, lineCount)}
 
 	case '>':
+		unit := buf.IndentUnit()
 		buf.PushUndo()
 		for l := l1; l <= l2; l++ {
-			buf.Lines[l] = "\t" + buf.Lines[l]
+			if buf.Lines[l] != "" {
+				buf.Lines[l] = unit + buf.Lines[l]
+			}
 		}
 		buf.Dirty = true
 		buf.Anchor = nil
@@ -1154,15 +1295,21 @@ func (v *VimState) applyLineRangeOperator(buf *Buffer, op byte, l1, l2 int) VimA
 		return VimAction{Modified: true, Status: fmt.Sprintf("Indented %d line(s)", lineCount)}
 
 	case '<':
+		width := 4
+		if unit := buf.IndentUnit(); unit != "\t" {
+			width = len(unit)
+		}
 		buf.PushUndo()
 		for l := l1; l <= l2; l++ {
-			if strings.HasPrefix(buf.Lines[l], "\t") {
-				buf.Lines[l] = buf.Lines[l][1:]
-			} else if strings.HasPrefix(buf.Lines[l], "    ") {
-				buf.Lines[l] = buf.Lines[l][4:]
-			} else {
-				buf.Lines[l] = strings.TrimPrefix(buf.Lines[l], " ")
+			if rest, ok := strings.CutPrefix(buf.Lines[l], "\t"); ok {
+				buf.Lines[l] = rest
+				continue
 			}
+			n := 0
+			for n < len(buf.Lines[l]) && n < width && buf.Lines[l][n] == ' ' {
+				n++
+			}
+			buf.Lines[l] = buf.Lines[l][n:]
 		}
 		buf.Dirty = true
 		buf.Anchor = nil
@@ -1175,68 +1322,156 @@ func (v *VimState) applyLineRangeOperator(buf *Buffer, op byte, l1, l2 int) VimA
 	return VimAction{}
 }
 
-func (v *VimState) applyVisualOp(buf *Buffer, op byte) VimAction {
-	start, end, ok := buf.SelectionBounds()
-	if !ok {
-		v.Mode = VimNormal
-		buf.Anchor = nil
-		return VimAction{}
+// visualBounds returns the selection as [start, end), including the character under the cursor.
+func (v *VimState) visualBounds(buf *Buffer) (Pos, Pos) {
+	buf.Clamp()
+	buf.clampAnchor()
+	start, end := buf.Cursor, buf.Cursor
+	if buf.Anchor != nil {
+		start = *buf.Anchor
+	}
+	if start.Line > end.Line || (start.Line == end.Line && start.Col > end.Col) {
+		start, end = end, start
 	}
 	if v.Mode == VimVisualLine {
-		v.Mode = VimNormal
+		return Pos{Line: start.Line}, Pos{Line: end.Line, Col: len(buf.Lines[end.Line])}
+	}
+	end.Col = StepColRight(buf.Lines[end.Line], end.Col, 1)
+	return start, end
+}
+
+func (v *VimState) applyVisualOp(buf *Buffer, op byte) VimAction {
+	start, end := v.visualBounds(buf)
+	linewise := v.Mode == VimVisualLine
+	v.Mode = VimNormal
+	if linewise || start == end && op == 'd' {
 		return v.applyLineRangeOperator(buf, op, start.Line, end.Line)
 	}
-	// Characterwise visual selection includes cursor char
-	if end.Col < len(buf.Lines[end.Line]) {
-		end.Col++
-	}
-	v.Mode = VimNormal
 	return v.applyOperatorRange(buf, op, start, end, false)
 }
 
-func (v *VimState) applyVisualCase(buf *Buffer, kind string) VimAction {
-	start, end, ok := buf.SelectionBounds()
-	if !ok {
-		v.Mode = VimNormal
-		buf.Anchor = nil
-		return VimAction{}
-	}
+// applyVisualMap rewrites every character of the selection with fn.
+func (v *VimState) applyVisualMap(buf *Buffer, fn func(rune) rune, status string) VimAction {
+	start, end := v.visualBounds(buf)
 	buf.PushUndo()
 	for l := start.Line; l <= end.Line; l++ {
-		ln := []byte(buf.Lines[l])
-		cStart := 0
-		cEnd := len(ln)
+		ln := buf.Lines[l]
+		from, to := 0, len(ln)
 		if l == start.Line {
-			cStart = clampInt(start.Col, 0, len(ln))
+			from = start.Col
 		}
 		if l == end.Line {
-			cEnd = clampInt(end.Col+1, 0, len(ln))
+			to = end.Col
 		}
-		for i := cStart; i < cEnd; i++ {
-			switch kind {
-			case "lower":
-				if ln[i] >= 'A' && ln[i] <= 'Z' {
-					ln[i] += 32
-				}
-			case "upper":
-				if ln[i] >= 'a' && ln[i] <= 'z' {
-					ln[i] -= 32
-				}
-			default:
-				if ln[i] >= 'a' && ln[i] <= 'z' {
-					ln[i] -= 32
-				} else if ln[i] >= 'A' && ln[i] <= 'Z' {
-					ln[i] += 32
-				}
-			}
-		}
-		buf.Lines[l] = string(ln)
+		buf.Lines[l] = ln[:from] + strings.Map(fn, ln[from:to]) + ln[to:]
 	}
 	buf.Dirty = true
 	buf.Anchor = nil
+	buf.Cursor = start
 	v.Mode = VimNormal
 	v.ClearPending()
-	return VimAction{Modified: true, Status: "Updated case (" + kind + ")"}
+	return VimAction{Modified: true, Status: status}
+}
+
+// pasteOverSelection replaces the visual selection with a register (and yanks the replaced text).
+func (v *VimState) pasteOverSelection(buf *Buffer) VimAction {
+	reg := v.SelectedReg
+	entry, ok := v.ReadRegister(reg)
+	if !ok || entry.Text == "" {
+		v.Mode = VimNormal
+		buf.Anchor = nil
+		v.ClearPending()
+		return VimAction{Status: "Register is empty"}
+	}
+	start, end := v.visualBounds(buf)
+	linewise := v.Mode == VimVisualLine
+	buf.PushUndo()
+	a := start
+	buf.Anchor, buf.Cursor = &a, end
+	replaced := buf.SelectedText(false)
+	buf.DeleteSelection()
+	text := entry.Text
+	switch {
+	case linewise:
+		text = strings.TrimSuffix(text, "\n")
+	case entry.Linewise:
+		text = "\n" + text
+	}
+	ln := buf.Lines[buf.Cursor.Line]
+	merged := strings.Split(ln[:buf.Cursor.Col]+text+ln[buf.Cursor.Col:], "\n")
+	next := make([]string, 0, len(buf.Lines)+len(merged))
+	next = append(next, buf.Lines[:buf.Cursor.Line]...)
+	next = append(next, merged...)
+	next = append(next, buf.Lines[buf.Cursor.Line+1:]...)
+	buf.Lines = next
+	buf.Anchor = nil
+	buf.Dirty = true
+	if linewise {
+		replaced += "\n"
+	}
+	clip := v.WriteRegister('"', replaced, linewise, false)
+	v.Mode = VimNormal
+	v.ClearPending()
+	buf.Clamp()
+	return VimAction{Modified: true, CopiedText: clip, Status: "Replaced selection"}
+}
+
+// joinLines joins `joins` following lines onto the current one.
+func (v *VimState) joinLines(buf *Buffer, joins int) VimAction {
+	if buf.Cursor.Line+1 >= len(buf.Lines) {
+		v.ClearPending()
+		return VimAction{}
+	}
+	buf.PushUndo()
+	for j := 0; j < joins && buf.Cursor.Line+1 < len(buf.Lines); j++ {
+		cur := buf.Lines[buf.Cursor.Line]
+		if next := strings.TrimSpace(buf.Lines[buf.Cursor.Line+1]); next != "" {
+			if strings.TrimSpace(cur) != "" {
+				cur = strings.TrimRight(cur, " \t") + " "
+			}
+			buf.Lines[buf.Cursor.Line] = cur + next
+		}
+		buf.Lines = append(buf.Lines[:buf.Cursor.Line+1], buf.Lines[buf.Cursor.Line+2:]...)
+	}
+	buf.Dirty = true
+	buf.Clamp()
+	v.commitDot()
+	v.ClearPending()
+	return VimAction{Modified: true, Status: "Joined line(s)"}
+}
+
+func toggleRune(r rune) rune {
+	if unicode.IsUpper(r) {
+		return unicode.ToLower(r)
+	}
+	return unicode.ToUpper(r)
+}
+
+// clampAnchor keeps a stale selection anchor inside the buffer and on a rune boundary.
+func (b *Buffer) clampAnchor() {
+	if b.Anchor == nil {
+		return
+	}
+	a := *b.Anchor
+	a.Line = clampInt(a.Line, 0, len(b.Lines)-1)
+	ln := b.Lines[a.Line]
+	a.Col = clampInt(a.Col, 0, len(ln))
+	for a.Col > 0 && a.Col < len(ln) && !utf8.RuneStart(ln[a.Col]) {
+		a.Col--
+	}
+	b.Anchor = &a
+}
+
+// stepBack returns the position one character before p (crossing line starts).
+func (b *Buffer) stepBack(p Pos) Pos {
+	if p.Col > 0 {
+		return Pos{Line: p.Line, Col: StepColLeft(b.Lines[p.Line], p.Col, 1)}
+	}
+	if p.Line > 0 {
+		ln := b.Lines[p.Line-1]
+		return Pos{Line: p.Line - 1, Col: StepColLeft(ln, len(ln), 1)}
+	}
+	return p
 }
 
 func (v *VimState) pasteFromRegister(buf *Buffer, after bool, count int) VimAction {
@@ -1271,8 +1506,8 @@ func (v *VimState) pasteFromRegister(buf *Buffer, after bool, count int) VimActi
 		buf.Clamp()
 	} else {
 		repeated := strings.Repeat(entry.Text, count)
-		if after && buf.Cursor.Col < len(buf.Lines[buf.Cursor.Line]) {
-			buf.Cursor.Col++
+		if after {
+			buf.Cursor.Col = StepColRight(buf.Lines[buf.Cursor.Line], buf.Cursor.Col, 1)
 		}
 		// Insert without pushing a duplicate undo snapshot
 		cur := buf.Lines[buf.Cursor.Line]
@@ -1307,17 +1542,74 @@ func (v *VimState) pasteFromRegister(buf *Buffer, after bool, count int) VimActi
 
 // --- Authentic Vim Buffer Motions & Text Objects ---
 
-func charClass(b byte, bigWord bool) int {
-	if b == ' ' || b == '\t' || b == '\r' || b == '\n' {
+func charClass(r rune, bigWord bool) int {
+	if unicode.IsSpace(r) {
 		return 0 // whitespace
 	}
-	if bigWord {
-		return 1
-	}
-	if unicode.IsLetter(rune(b)) || unicode.IsDigit(rune(b)) || b == '_' {
+	if bigWord || IsWordRune(r) || unicode.Is(unicode.Mn, r) {
 		return 1 // keyword
 	}
 	return 2 // punctuation
+}
+
+// classAt returns the class of the rune starting at byte col, and its width in bytes.
+func classAt(ln string, col int, bigWord bool) (int, int) {
+	r, sz := utf8.DecodeRuneInString(ln[col:])
+	return charClass(r, bigWord), sz
+}
+
+// classBefore returns the class of the rune ending at byte col, and its width in bytes.
+func classBefore(ln string, col int, bigWord bool) (int, int) {
+	r, sz := utf8.DecodeLastRuneInString(ln[:col])
+	return charClass(r, bigWord), sz
+}
+
+func isSpaceAt(ln string, col int) bool {
+	cls, _ := classAt(ln, col, false)
+	return cls == 0
+}
+
+// runEnd returns the byte offset just past the run of same-class runes starting at col.
+func runEnd(ln string, col int, bigWord bool) int {
+	if col >= len(ln) {
+		return len(ln)
+	}
+	cls, _ := classAt(ln, col, bigWord)
+	for col < len(ln) {
+		c, sz := classAt(ln, col, bigWord)
+		if c != cls {
+			break
+		}
+		col += sz
+	}
+	return col
+}
+
+// runStart returns the byte offset of the start of the same-class run containing the rune at col.
+func runStart(ln string, col int, bigWord bool) int {
+	cls, _ := classAt(ln, col, bigWord)
+	for col > 0 {
+		c, sz := classBefore(ln, col, bigWord)
+		if c != cls {
+			break
+		}
+		col -= sz
+	}
+	return col
+}
+
+// changeWordEnd is the target of `cw`: the last rune of the current word (then `e` for higher counts).
+func (b *Buffer) changeWordEnd(count int, bigWord bool) Pos {
+	ln := b.Lines[b.Cursor.Line]
+	end := runEnd(ln, b.Cursor.Col, bigWord)
+	pos := Pos{Line: b.Cursor.Line, Col: StepColLeft(ln, end, 1)}
+	if count > 1 {
+		saved := b.Cursor
+		b.Cursor = pos
+		pos = b.WordEnd(count-1, bigWord)
+		b.Cursor = saved
+	}
+	return pos
 }
 
 // FirstNonBlank returns the column index of the first non-whitespace character on line.
@@ -1337,29 +1629,21 @@ func (b *Buffer) FirstNonBlank(lineIdx int) int {
 func (b *Buffer) WordForward(count int, bigWord bool) Pos {
 	line, col := b.Cursor.Line, b.Cursor.Col
 	for step := 0; step < count; step++ {
-		if line >= len(b.Lines) {
-			break
-		}
 		ln := b.Lines[line]
 		if col < len(ln) {
-			cls := charClass(ln[col], bigWord)
-			if cls != 0 {
-				for col < len(ln) && charClass(ln[col], bigWord) == cls {
-					col++
-				}
+			if !isSpaceAt(ln, col) {
+				col = runEnd(ln, col, bigWord)
 			}
-			for col < len(ln) && charClass(ln[col], bigWord) == 0 {
-				col++
+			if col < len(ln) && isSpaceAt(ln, col) {
+				col = runEnd(ln, col, bigWord)
 			}
 		}
 		if col >= len(ln) {
-			if line+1 < len(b.Lines) {
-				line++
-				col = b.FirstNonBlank(line)
-			} else {
-				col = len(ln)
-				break
+			if line+1 >= len(b.Lines) {
+				return Pos{Line: line, Col: len(ln)}
 			}
+			line++
+			col = b.FirstNonBlank(line)
 		}
 	}
 	return Pos{Line: line, Col: col}
@@ -1367,43 +1651,29 @@ func (b *Buffer) WordForward(count int, bigWord bool) Pos {
 
 // WordBackward implements Vim `b` and `B` motions crossing line boundaries.
 func (b *Buffer) WordBackward(count int, bigWord bool) Pos {
-	line, col := b.Cursor.Line, b.Cursor.Col
+	line, col := b.Cursor.Line, minInt(b.Cursor.Col, len(b.Lines[b.Cursor.Line]))
 	for step := 0; step < count; step++ {
-		if col == 0 {
-			if line == 0 {
+		for {
+			ln := b.Lines[line]
+			for col > 0 {
+				cls, sz := classBefore(ln, col, bigWord)
+				if cls != 0 {
+					break
+				}
+				col -= sz
+			}
+			if col > 0 {
+				_, sz := classBefore(ln, col, bigWord)
+				col = runStart(ln, col-sz, bigWord)
 				break
+			}
+			if line == 0 {
+				return Pos{}
 			}
 			line--
 			col = len(b.Lines[line])
-		}
-		ln := b.Lines[line]
-		if col > len(ln) {
-			col = len(ln)
-		}
-		if col > 0 {
-			col--
-		}
-		// Skip whitespace backward across lines
-		for {
-			ln = b.Lines[line]
-			for col > 0 && col < len(ln) && charClass(ln[col], bigWord) == 0 {
-				col--
-			}
-			if len(ln) > 0 && col < len(ln) && charClass(ln[col], bigWord) != 0 {
-				break
-			}
-			if line == 0 {
-				col = 0
-				break
-			}
-			line--
-			col = maxInt(0, len(b.Lines[line])-1)
-		}
-		ln = b.Lines[line]
-		if len(ln) > 0 && col < len(ln) {
-			cls := charClass(ln[col], bigWord)
-			for col > 0 && charClass(ln[col-1], bigWord) == cls {
-				col--
+			if col == 0 {
+				break // an empty line is a word
 			}
 		}
 	}
@@ -1414,26 +1684,23 @@ func (b *Buffer) WordBackward(count int, bigWord bool) Pos {
 func (b *Buffer) WordEnd(count int, bigWord bool) Pos {
 	line, col := b.Cursor.Line, b.Cursor.Col
 	for step := 0; step < count; step++ {
-		col++
+		col = StepColRight(b.Lines[line], col, 1)
 		for {
 			ln := b.Lines[line]
-			for col < len(ln) && charClass(ln[col], bigWord) == 0 {
-				col++
+			if col < len(ln) && isSpaceAt(ln, col) {
+				col = runEnd(ln, col, bigWord)
 			}
 			if col < len(ln) {
 				break
 			}
 			if line+1 >= len(b.Lines) {
-				return Pos{Line: line, Col: maxInt(0, len(ln)-1)}
+				return Pos{Line: line, Col: StepColLeft(ln, len(ln), 1)}
 			}
 			line++
 			col = 0
 		}
 		ln := b.Lines[line]
-		cls := charClass(ln[col], bigWord)
-		for col+1 < len(ln) && charClass(ln[col+1], bigWord) == cls {
-			col++
-		}
+		col = StepColLeft(ln, runEnd(ln, col, bigWord), 1)
 	}
 	return Pos{Line: line, Col: col}
 }
@@ -1510,26 +1777,44 @@ func (b *Buffer) ParagraphMove(dir, count int) Pos {
 }
 
 // TillChar implements Vim `t{ch}` and `T{ch}` motions on the current line.
-func (b *Buffer) TillChar(ch byte, forward bool, count int) (Pos, bool) {
+func (b *Buffer) TillChar(ch rune, forward bool, count int) (Pos, bool) {
+	return b.tillCharFrom(ch, forward, count, b.Cursor.Col)
+}
+
+// repeatTill implements `;` and `,`: it skips a match directly next to the cursor so it can advance.
+func (b *Buffer) repeatTill(ch rune, forward bool, count int) (Pos, bool) {
 	ln := b.Lines[b.Cursor.Line]
-	col := b.Cursor.Col
+	from := b.Cursor.Col
+	if forward {
+		from = StepColRight(ln, from, 1)
+	} else {
+		from = StepColLeft(ln, from, 1)
+	}
+	if pos, ok := b.tillCharFrom(ch, forward, count, from); ok {
+		return pos, true
+	}
+	return Pos{}, false
+}
+
+func (b *Buffer) tillCharFrom(ch rune, forward bool, count, col int) (Pos, bool) {
+	line := b.Cursor.Line
+	ln := b.Lines[line]
 	found := 0
 	if forward {
-		for i := col + 1; i < len(ln); i++ {
-			if ln[i] == ch {
-				found++
-				if found == count {
-					return Pos{Line: b.Cursor.Line, Col: maxInt(col, i-1)}, true
+		for i := StepColRight(ln, col, 1); i < len(ln); i = StepColRight(ln, i, 1) {
+			if r, _ := utf8.DecodeRuneInString(ln[i:]); r == ch {
+				if found++; found == count {
+					return Pos{Line: line, Col: StepColLeft(ln, i, 1)}, true
 				}
 			}
 		}
-	} else {
-		for i := col - 1; i >= 0; i-- {
-			if ln[i] == ch {
-				found++
-				if found == count {
-					return Pos{Line: b.Cursor.Line, Col: minInt(col, i+1)}, true
-				}
+		return Pos{}, false
+	}
+	for i := col; i > 0; {
+		i = StepColLeft(ln, i, 1)
+		if r, _ := utf8.DecodeRuneInString(ln[i:]); r == ch {
+			if found++; found == count {
+				return Pos{Line: line, Col: StepColRight(ln, i, 1)}, true
 			}
 		}
 	}
@@ -1547,18 +1832,23 @@ func (b *Buffer) TextObjectRange(inner bool, obj byte) (Pos, Pos, bool) {
 			return Pos{}, Pos{}, false
 		}
 		big := obj == 'W'
-		cls := charClass(ln[col], big)
-		s, e := col, col
-		for s > 0 && charClass(ln[s-1], big) == cls {
-			s--
+		if b.Cursor.Col >= len(ln) {
+			col = StepColLeft(ln, len(ln), 1)
 		}
-		for e+1 < len(ln) && charClass(ln[e+1], big) == cls {
-			e++
-		}
-		e++ // exclusive
+		s, e := runStart(ln, col, big), runEnd(ln, col, big)
 		if !inner {
-			for e < len(ln) && (ln[e] == ' ' || ln[e] == '\t') {
-				e++
+			switch {
+			case e < len(ln) && isSpaceAt(ln, e):
+				e = runEnd(ln, e, big)
+			case s > 0:
+				// No trailing space: take the leading one, like Vim.
+				for s > 0 {
+					cls, sz := classBefore(ln, s, big)
+					if cls != 0 {
+						break
+					}
+					s -= sz
+				}
 			}
 		}
 		return Pos{Line: line, Col: s}, Pos{Line: line, Col: e}, true
@@ -1566,6 +1856,9 @@ func (b *Buffer) TextObjectRange(inner bool, obj byte) (Pos, Pos, bool) {
 
 	// Quote text objects (", ', `)
 	if obj == '"' || obj == '\'' || obj == '`' {
+		if len(ln) == 0 {
+			return Pos{}, Pos{}, false
+		}
 		left := -1
 		for i := col; i >= 0; i-- {
 			if ln[i] == obj {

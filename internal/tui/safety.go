@@ -1,0 +1,259 @@
+package tui
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime/debug"
+	"time"
+
+	"charm-ide/internal/editor"
+	"charm-ide/internal/platform"
+)
+
+// maxPanicBurst is how many internal errors within a few seconds end the session instead of looping.
+const maxPanicBurst = 6
+
+// Guard runs fn on the UI thread and turns a panic into a status message, after storing unsaved work.
+func (a *App) Guard(what string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			a.handlePanic(what, r, debug.Stack())
+		}
+	}()
+	fn()
+}
+
+// PanicCount reports how many internal errors were recovered (tests assert it stays zero).
+func (a *App) PanicCount() int { return a.panicCount }
+
+func (a *App) handlePanic(what string, r any, stack []byte) {
+	// Nothing below may panic again out of this handler.
+	defer func() {
+		if r2 := recover(); r2 != nil {
+			a.InIDE = false
+		}
+	}()
+	now := time.Now()
+	if now.Sub(a.lastPanic) > 5*time.Second {
+		a.panicBurst = 0
+	}
+	a.lastPanic = now
+	a.panicCount++
+	a.panicBurst++
+
+	logPath := writeCrashLog(what, r, stack)
+	a.WriteRecovery()
+	a.Overlay = OverlayNone
+	a.HelixLeader = ""
+	a.VimpPrefix = ""
+	if a.Vim != nil {
+		a.Vim.ClearPending()
+		a.Vim.Mode = editor.VimNormal
+		a.VimMode = editor.VimNormal
+	}
+	for _, b := range a.Buffers {
+		if b != nil {
+			b.Anchor = nil
+			b.Clamp()
+		}
+	}
+	a.prevCanvasValid = false
+	a.StatusMsg = fmt.Sprintf("Internal error in %s (recovered, log: %s)", what, logPath)
+	if a.panicBurst >= maxPanicBurst {
+		a.FatalMsg = fmt.Sprintf("charm-ide stopped after repeated internal errors: %v\nLog: %s\nUnsaved files were stored; reopen them and run :recover.", r, logPath)
+		a.InIDE = false
+	}
+}
+
+func cacheDir(sub string) string {
+	base, err := os.UserCacheDir()
+	if err != nil || base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "charm-ide", sub)
+}
+
+func writeCrashLog(what string, r any, stack []byte) string {
+	dir := cacheDir("")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "unavailable"
+	}
+	p := filepath.Join(dir, "crash.log")
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "unavailable"
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "=== %s · %s · %v\n%s\n", time.Now().Format(time.RFC3339), what, r, stack)
+	return p
+}
+
+// background runs fn in a goroutine whose panic is reported instead of killing the program.
+func (a *App) background(what string, fn func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logPath := writeCrashLog(what, r, debug.Stack())
+				a.PostAsync(func() {
+					a.panicCount++
+					a.StatusMsg = fmt.Sprintf("Internal error in %s (log: %s)", what, logPath)
+					a.Render()
+				})
+			}
+		}()
+		fn()
+	}()
+}
+
+// PostAsync enqueues a UI-thread callback from any goroutine. Callbacks are never dropped and keep
+// their order: when the channel is full they wait in an overflow list drained by one goroutine.
+func (a *App) PostAsync(fn func()) {
+	if fn == nil || a.Events == nil {
+		return
+	}
+	a.eventsMu.Lock()
+	defer a.eventsMu.Unlock()
+	if !a.eventsDraining {
+		select {
+		case a.Events <- fn:
+			return
+		default:
+		}
+		a.eventsDraining = true
+		go a.drainEvents()
+	}
+	a.eventsOverflow = append(a.eventsOverflow, fn)
+}
+
+func (a *App) drainEvents() {
+	for {
+		a.eventsMu.Lock()
+		batch := a.eventsOverflow
+		a.eventsOverflow = nil
+		if len(batch) == 0 {
+			a.eventsDraining = false
+			a.eventsMu.Unlock()
+			return
+		}
+		a.eventsMu.Unlock()
+		for _, fn := range batch {
+			a.Events <- fn
+		}
+	}
+}
+
+// --- Crash recovery of unsaved buffers ---
+
+type recoveryFile struct {
+	Path    string    `json:"path"`
+	PID     int       `json:"pid"`
+	Time    time.Time `json:"time"`
+	Content string    `json:"content"`
+}
+
+func recoveryPath(fp string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(fp)))
+	return filepath.Join(cacheDir("recovery"), hex.EncodeToString(sum[:12])+".json")
+}
+
+// WriteRecovery stores every unsaved buffer outside the project so that a crash or a closed
+// terminal cannot lose it. It is cheap to call repeatedly: unchanged buffers are skipped.
+func (a *App) WriteRecovery() {
+	if a.FS == nil || !a.FS.IsOS() {
+		return
+	}
+	if a.recovered == nil {
+		a.recovered = make(map[string]string)
+	}
+	for fp, b := range a.Buffers {
+		if b == nil || b.LoadErr != "" {
+			continue
+		}
+		last, stored := a.recovered[fp]
+		if !b.Dirty {
+			if stored {
+				a.dropRecovery(fp)
+			}
+			continue
+		}
+		content := b.Content()
+		if stored && content == last {
+			continue
+		}
+		data, err := json.Marshal(recoveryFile{Path: fp, PID: os.Getpid(), Time: time.Now(), Content: content})
+		if err != nil {
+			continue
+		}
+		p := recoveryPath(fp)
+		if os.MkdirAll(filepath.Dir(p), 0o700) != nil {
+			return
+		}
+		tmp := fmt.Sprintf("%s.%d.tmp", p, os.Getpid())
+		if os.WriteFile(tmp, data, 0o600) == nil && os.Rename(tmp, p) == nil {
+			a.recovered[fp] = content
+		}
+	}
+}
+
+// dropRecovery forgets this session's recovery copy of fp.
+func (a *App) dropRecovery(fp string) {
+	if _, ok := a.recovered[fp]; ok {
+		delete(a.recovered, fp)
+		_ = os.Remove(recoveryPath(fp))
+	}
+}
+
+// noteRecovery checks, when a file is opened, whether an earlier session left unsaved work behind.
+func (a *App) noteRecovery(b *editor.Buffer) {
+	if a.FS == nil || !a.FS.IsOS() {
+		return
+	}
+	p := recoveryPath(b.FilePath)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var rec recoveryFile
+	if json.Unmarshal(data, &rec) != nil || rec.Path != b.FilePath {
+		return
+	}
+	if rec.PID != os.Getpid() && platform.ProcessAlive(rec.PID) {
+		return // another running instance owns it
+	}
+	_ = os.Remove(p)
+	if rec.Content == b.Content() {
+		return
+	}
+	if a.pendingRecovery == nil {
+		a.pendingRecovery = make(map[string]recoveryFile)
+	}
+	a.pendingRecovery[b.FilePath] = rec
+	// Local history keeps it even if the user ignores the prompt.
+	a.recordLocalHistory(b.FilePath, "recovered", rec.Content)
+}
+
+// announceRecovery tells the user about unsaved work found for the active file.
+func (a *App) announceRecovery() {
+	if rec, ok := a.pendingRecovery[a.ActiveFile]; ok {
+		a.StatusMsg = fmt.Sprintf("Unsaved changes to %s from %s were found — :recover restores them", path.Base(a.ActiveFile), rec.Time.Format("Jan 2 15:04"))
+	}
+}
+
+// recoverActive implements `:recover`.
+func (a *App) recoverActive() {
+	buf := a.ActiveBuffer()
+	rec, ok := a.pendingRecovery[a.ActiveFile]
+	if buf == nil || !ok {
+		a.StatusMsg = "No unsaved changes to recover for this file (see :history)"
+		return
+	}
+	delete(a.pendingRecovery, a.ActiveFile)
+	buf.ReplaceAll(rec.Content)
+	a.reanalyzeActive()
+	a.StatusMsg = "Recovered unsaved changes (u to undo, :w to keep)"
+}

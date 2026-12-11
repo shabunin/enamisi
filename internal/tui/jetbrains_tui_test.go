@@ -48,10 +48,9 @@ func (w *Worker) Run() error {
 }
 `)
 	var lastFrame string
-	var app *App
-	app = NewApp(osfs, 120, 40, OutputCallbacks{
+	app := NewApp(osfs, 120, 40, OutputCallbacks{
 		Write: func(ansi string) { lastFrame = ansi },
-	}, true, mainPath)
+	}, mainPath)
 	render := func() string {
 		app.Render()
 		return lastFrame
@@ -340,7 +339,7 @@ func TestFirstStartDocScanPromptAndLiveProgressBar(t *testing.T) {
 	var frames []string
 	app := NewApp(osfs, 120, 40, OutputCallbacks{
 		Write: func(ansi string) { frames = append(frames, ansi) },
-	}, true, mainPath)
+	}, mainPath)
 
 	// 1. On fresh cache dir, CheckFirstStartDocScan opens the first-start prompt modal
 	if !app.CheckFirstStartDocScan() {

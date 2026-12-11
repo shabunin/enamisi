@@ -105,7 +105,8 @@ func (s *stubDebugBackend) ExecConsole(cmd string, frameIdx int) ([]string, *Deb
 	return []string{"console: " + cmd}, nil, false, nil
 }
 
-func (s *stubDebugBackend) Close() {}
+func (s *stubDebugBackend) Close()           {}
+func (s *stubDebugBackend) Interrupt() error { return nil }
 
 func TestDebuggerChangedVarsAndWatchpoints(t *testing.T) {
 	steps := []DebugStep{
@@ -157,12 +158,12 @@ func TestDebuggerChangedVarsAndWatchpoints(t *testing.T) {
 	}
 
 	wpMsg := sess.AddWatchpoint("count")
-	if !strings.Contains(strings.ToLower(wpMsg), "watchpoint") || !strings.Contains(wpMsg, "count") {
+	if !strings.Contains(wpMsg, "changes") || !strings.Contains(wpMsg, "count") {
 		t.Fatalf("unexpected watchpoint message: %s", wpMsg)
 	}
 
 	stepMsg := sess.StepOver()
-	if !strings.Contains(strings.ToLower(stepMsg), "watchpoint") || !strings.Contains(stepMsg, "1 -> 2") {
+	if !strings.Contains(stepMsg, "count: ") || !strings.Contains(stepMsg, "1 -> 2") {
 		t.Fatalf("expected watchpoint transition in step note, got: %s", stepMsg)
 	}
 
@@ -371,7 +372,7 @@ func TestRealDelveConsoleIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b, st, _, exited, err := startDelveSession(context.Background(), mainFile, "main", nil)
+	b, st, _, exited, err := startDelveSession(context.Background(), Options{File: mainFile, Target: "main"})
 	if err != nil {
 		t.Fatalf("startDelveSession failed: %v", err)
 	}

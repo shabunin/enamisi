@@ -718,6 +718,11 @@ func (a *App) refreshGitSigns(filePath string) {
 	} else {
 		delete(a.GitSigns, filePath)
 	}
+}
+
+// refreshGitBlame re-runs `git blame` for a file; unlike gutter signs it needs a subprocess, so it
+// only happens when a file is opened or saved.
+func (a *App) refreshGitBlame(filePath string) {
 	if a.ShowGitBlame {
 		if a.GitBlame == nil {
 			a.GitBlame = make(map[string]map[int]vcs.BlameEntry)
@@ -750,7 +755,9 @@ func (a *App) ToggleGitBlame() {
 
 // ShowGitDiff runs real `git diff HEAD` on the active file (or workspace) and displays it in the Output drawer.
 func (a *App) ShowGitDiff() {
-	a.SaveActiveFile()
+	if !a.autoSave() {
+		return
+	}
 	diffLines, summary := vcs.GitFileDiff(a.ProjectRoot, a.ActiveFile)
 	a.OutputLines = append([]string{fmt.Sprintf("⎇ Git Diff · %s", path.Base(a.ActiveFile))}, diffLines...)
 	a.BottomVisible = true
@@ -1060,13 +1067,13 @@ func (a *App) handleDebugEvalKey(raw string) {
 		}
 	case "\x7f", "\b":
 		if len(a.DebugEvalQuery) > 0 {
-			a.DebugEvalQuery = a.DebugEvalQuery[:len(a.DebugEvalQuery)-1]
+			a.DebugEvalQuery = dropLastRune(a.DebugEvalQuery)
 			if !a.DebugEvalIsCond {
 				a.evaluateDebugModalQuery()
 			}
 		}
 	default:
-		if len(raw) == 1 && raw[0] >= 32 && raw[0] != 127 {
+		if isTypedText(raw) {
 			a.DebugEvalQuery += raw
 			if !a.DebugEvalIsCond {
 				a.evaluateDebugModalQuery()
@@ -1265,10 +1272,13 @@ func (a *App) OpenScratchFile(kind string) {
 		return
 	}
 	content := string(rawBytes)
-	if a.FS != nil {
-		_ = a.FS.WriteFile(fp, content)
+	if buf := a.Buffers[fp]; buf != nil {
+		buf.ReplaceAll(content)
+		buf.MarkSaved()
+	} else {
+		a.Buffers[fp] = editor.NewBuffer(fp, content)
 	}
-	a.Buffers[fp] = editor.NewBuffer(fp, content)
+	a.rememberDisk(fp)
 	a.OpenFile(fp)
 	a.StatusMsg = fmt.Sprintf("Opened Scratch File %s (outside git repo — press Space r or :run to execute!)", path.Base(fp))
 }

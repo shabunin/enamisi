@@ -2,7 +2,9 @@ package editor
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -46,21 +48,68 @@ type Buffer struct {
 	ScrollTop        int
 	ScrollLeft       int
 	Dirty            bool
+	EOL              string // line ending used on disk: "\n" or "\r\n" (Lines never contain the "\r")
 	UndoStack        []Snapshot
 	RedoStack        []Snapshot
+	LoadErr          string // why the file could not be loaded for editing; such buffers are never saved
 	coalescingInsert bool
+	saved            string // content as of the last load or save, used to recompute Dirty on undo
 }
 
 // NewBuffer initializes an editor buffer from source text.
 func NewBuffer(filePath, content string) *Buffer {
-	lines := strings.Split(content, "\n")
-	if len(lines) == 0 {
-		lines = []string{""}
+	eol := DetectEOL(content)
+	if eol == "\r\n" {
+		content = strings.ReplaceAll(content, "\r\n", "\n")
 	}
 	return &Buffer{
 		FilePath: filePath,
-		Lines:    lines,
+		Lines:    strings.Split(content, "\n"),
+		EOL:      eol,
+		saved:    content,
 	}
+}
+
+// DetectEOL returns "\r\n" when every line break in content is CRLF, and "\n" otherwise.
+// Files with mixed endings are left byte-for-byte alone.
+func DetectEOL(content string) string {
+	if n := strings.Count(content, "\n"); n > 0 && strings.Count(content, "\r\n") == n {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// EncodeEOL converts "\n"-separated text to the buffer's on-disk line ending.
+func (b *Buffer) EncodeEOL(content string) string {
+	if b.EOL == "\r\n" {
+		return strings.ReplaceAll(content, "\n", "\r\n")
+	}
+	return content
+}
+
+// DecodeEOL converts raw on-disk text to the "\n"-separated form held in Lines.
+func (b *Buffer) DecodeEOL(raw string) string {
+	if b.EOL == "\r\n" || DetectEOL(raw) == "\r\n" {
+		return strings.ReplaceAll(raw, "\r\n", "\n")
+	}
+	return raw
+}
+
+// MarkSaved records the current content as the on-disk state and clears Dirty.
+func (b *Buffer) MarkSaved() {
+	b.saved = b.Content()
+	b.Dirty = false
+}
+
+// SavedContent returns the content as of the last load or save.
+func (b *Buffer) SavedContent() string { return b.saved }
+
+// Reload replaces the buffer with fresh on-disk text (as one undoable step) and marks it clean.
+func (b *Buffer) Reload(raw string) {
+	next := b.DecodeEOL(raw)
+	b.EOL = DetectEOL(raw)
+	b.ReplaceAll(next)
+	b.MarkSaved()
 }
 
 // Content joins buffer lines into a single string.
@@ -220,7 +269,7 @@ func (b *Buffer) Undo() bool {
 	b.Lines = strings.Split(prev.Content, "\n")
 	b.Cursor = prev.Cursor
 	b.Anchor = nil
-	b.Dirty = true
+	b.Dirty = prev.Content != b.saved
 	b.Clamp()
 	return true
 }
@@ -237,7 +286,7 @@ func (b *Buffer) Redo() bool {
 	b.Lines = strings.Split(next.Content, "\n")
 	b.Cursor = next.Cursor
 	b.Anchor = nil
-	b.Dirty = true
+	b.Dirty = next.Content != b.saved
 	b.Clamp()
 	return true
 }
@@ -353,57 +402,121 @@ func (b *Buffer) InsertText(text string) {
 	b.Clamp()
 }
 
-// InsertChar inserts a character with smart auto-close for (), {}, [], "".
+// InsertChar inserts a character, auto-closing (), {}, [], "" and typing over an existing closer.
 func (b *Buffer) InsertChar(ch string) {
 	if b.HasSelection() {
 		b.InsertText(ch)
 		return
 	}
-	autoPair := map[string]string{
-		"(": ")",
-		"{": "}",
-		"[": "]",
-		`"`: `"`,
-	}
-	if closeCh, ok := autoPair[ch]; ok {
-		b.pushUndoCoalesced()
-		cur := b.Lines[b.Cursor.Line]
-		b.Lines[b.Cursor.Line] = cur[:b.Cursor.Col] + ch + closeCh + cur[b.Cursor.Col:]
-		b.Cursor.Col += len(ch)
-		b.Dirty = true
+	if ch == "" || strings.ContainsAny(ch, "\r\n") {
+		b.InsertText(ch)
 		return
 	}
-	if ch != "" && !strings.ContainsAny(ch, "\r\n") {
-		b.pushUndoCoalesced()
-		cur := b.Lines[b.Cursor.Line]
-		b.Lines[b.Cursor.Line] = cur[:b.Cursor.Col] + ch + cur[b.Cursor.Col:]
+	b.Clamp()
+	cur := b.Lines[b.Cursor.Line]
+	before, after := cur[:b.Cursor.Col], cur[b.Cursor.Col:]
+
+	// Typing a closer that is already under the cursor steps over it.
+	if strings.Contains(`)]}"`, ch) && strings.HasPrefix(after, ch) && !strings.HasSuffix(before, `\`) {
 		b.Cursor.Col += len(ch)
-		b.Dirty = true
-		b.Clamp()
 		return
 	}
-	b.InsertText(ch)
+	b.pushUndoCoalesced()
+	insert := ch
+	if closeCh, ok := autoPairs[ch]; ok && shouldAutoPair(ch, before, after) {
+		insert += closeCh
+	}
+	b.Lines[b.Cursor.Line] = before + insert + after
+	b.Cursor.Col += len(ch)
+	b.Dirty = true
 }
 
-// InsertNewline breaks the current line and preserves leading indentation (+ extra tab after '{').
+var autoPairs = map[string]string{"(": ")", "{": "}", "[": "]", `"`: `"`}
+
+// shouldAutoPair avoids closing a bracket or quote glued to a word, an escape, or an open quote.
+func shouldAutoPair(ch, before, after string) bool {
+	if next, _ := utf8.DecodeRuneInString(after); after != "" && IsWordRune(next) {
+		return false
+	}
+	if ch != `"` {
+		return true
+	}
+	if prev, _ := utf8.DecodeLastRuneInString(before); before != "" && (IsWordRune(prev) || prev == '"' || prev == '\\') {
+		// String prefixes such as Python f"" / r"" / b"" still pair.
+		return len(before) > 0 && isStringPrefix(before)
+	}
+	return strings.Count(strings.ReplaceAll(before, `\"`, ""), `"`)%2 == 0
+}
+
+func isStringPrefix(before string) bool {
+	last := before[len(before)-1]
+	if !strings.ContainsRune("fFrRbBuUL", rune(last)) {
+		return false
+	}
+	prev, _ := utf8.DecodeLastRuneInString(before[:len(before)-1])
+	return len(before) == 1 || !IsWordRune(prev) && prev != '"'
+}
+
+// IsWordRune reports whether r can be part of an identifier.
+func IsWordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// IndentUnit returns one indentation level for this file ("\t", or spaces when the file uses them).
+func (b *Buffer) IndentUnit() string {
+	for i, ln := range b.Lines {
+		if i > 400 {
+			break
+		}
+		if strings.HasPrefix(ln, "\t") {
+			return "\t"
+		}
+		if strings.HasPrefix(ln, "  ") && strings.TrimSpace(ln) != "" {
+			if n := len(ln) - len(strings.TrimLeft(ln, " ")); n == 2 || n == 4 || n == 8 {
+				return strings.Repeat(" ", n)
+			}
+		}
+	}
+	switch strings.ToLower(filepath.Ext(b.FilePath)) {
+	case ".py":
+		return "    "
+	case ".yaml", ".yml", ".json", ".js", ".ts", ".html", ".css":
+		return "  "
+	}
+	return "\t"
+}
+
+// InsertNewline breaks the current line, keeps its indentation, indents after an opening bracket
+// (or a Python ':'), and splits an empty bracket pair onto three lines.
 func (b *Buffer) InsertNewline() {
 	b.PushUndo()
 	b.DeleteSelection()
+	b.Clamp()
 	cur := b.Lines[b.Cursor.Line]
 	before := cur[:b.Cursor.Col]
 	after := cur[b.Cursor.Col:]
 
-	indent := leadingWhitespace(before)
-	if strings.HasSuffix(strings.TrimSpace(before), "{") {
-		indent += "\t"
+	base := leadingWhitespace(before)
+	trimmed := strings.TrimRight(before, " \t")
+	indent := base
+	opener := ""
+	if trimmed != "" {
+		opener = trimmed[len(trimmed)-1:]
+	}
+	closer := map[string]string{"{": "}", "(": ")", "[": "]"}[opener]
+	isPyBlock := opener == ":" && strings.HasSuffix(strings.ToLower(b.FilePath), ".py")
+	if opener == "{" || isPyBlock || (closer != "" && strings.HasPrefix(after, closer)) {
+		indent += b.IndentUnit()
 	}
 
-	nextLines := make([]string, 0, len(b.Lines)+1)
-	nextLines = append(nextLines, b.Lines[:b.Cursor.Line]...)
-	nextLines = append(nextLines, before, indent+after)
-	if b.Cursor.Line+1 < len(b.Lines) {
-		nextLines = append(nextLines, b.Lines[b.Cursor.Line+1:]...)
+	inserted := []string{before, indent + after}
+	if closer != "" && strings.HasPrefix(after, closer) {
+		inserted = []string{before, indent, base + after}
 	}
+	nextLines := make([]string, 0, len(b.Lines)+2)
+	nextLines = append(nextLines, b.Lines[:b.Cursor.Line]...)
+	nextLines = append(nextLines, inserted...)
+	nextLines = append(nextLines, b.Lines[b.Cursor.Line+1:]...)
 	b.Lines = nextLines
 	b.Cursor.Line++
 	b.Cursor.Col = len(indent)
@@ -424,7 +537,12 @@ func (b *Buffer) Backspace() {
 		b.pushUndoCoalesced()
 		cur := b.Lines[b.Cursor.Line]
 		prevCol := StepColLeft(cur, b.Cursor.Col, 1)
-		b.Lines[b.Cursor.Line] = cur[:prevCol] + cur[b.Cursor.Col:]
+		rest := cur[b.Cursor.Col:]
+		// Deleting the opener of an empty auto-pair removes its closer too.
+		if closeCh, ok := autoPairs[cur[prevCol:b.Cursor.Col]]; ok && strings.HasPrefix(rest, closeCh) {
+			rest = rest[len(closeCh):]
+		}
+		b.Lines[b.Cursor.Line] = cur[:prevCol] + rest
 		b.Cursor.Col = prevCol
 	} else {
 		b.PushUndo()
@@ -498,14 +616,7 @@ func (b *Buffer) DuplicateLine() {
 // ToggleComment toggles the language-idiomatic line comment prefix (// for Go/C, # for Python/GAS, ; for NASM .asm).
 func (b *Buffer) ToggleComment() {
 	b.PushUndo()
-	prefix := "//"
-	lowerPath := strings.ToLower(b.FilePath)
-	switch {
-	case strings.HasSuffix(lowerPath, ".py"), strings.HasSuffix(lowerPath, ".s"):
-		prefix = "#"
-	case strings.HasSuffix(lowerPath, ".asm"), strings.HasSuffix(lowerPath, ".inc"):
-		prefix = ";"
-	}
+	prefix := lineCommentPrefix(b.FilePath)
 	startLine, endLine := b.Cursor.Line, b.Cursor.Line
 	if s, e, ok := b.SelectionBounds(); ok {
 		startLine, endLine = s.Line, e.Line
@@ -531,6 +642,22 @@ func (b *Buffer) ToggleComment() {
 	}
 	b.Dirty = true
 	b.Clamp()
+}
+
+func lineCommentPrefix(filePath string) string {
+	switch strings.ToLower(filepath.Ext(filePath)) {
+	case ".py", ".s", ".sh", ".bash", ".zsh", ".rb", ".pl", ".yaml", ".yml", ".toml", ".conf", ".mk", ".cmake", ".http":
+		return "#"
+	case ".asm", ".inc", ".ini":
+		return ";"
+	case ".sql", ".lua":
+		return "--"
+	}
+	switch strings.ToLower(filepath.Base(filePath)) {
+	case "makefile", "dockerfile", ".gitignore", ".env", "cmakelists.txt":
+		return "#"
+	}
+	return "//"
 }
 
 // MoveLine moves the current line up (-1) or down (+1).
@@ -584,6 +711,12 @@ func (b *Buffer) FindAll(query string) []FindMatch {
 	var matches []FindMatch
 	for li, line := range b.Lines {
 		ll := strings.ToLower(line)
+		if len(ll) != len(line) || len(lq) != len(query) {
+			// Case folding changed byte offsets: match exactly instead of reporting wrong columns.
+			ll, lq = line, query
+		} else {
+			lq = strings.ToLower(query)
+		}
 		offset := 0
 		for {
 			idx := strings.Index(ll[offset:], lq)
@@ -661,7 +794,9 @@ func HelixHintMenu(leader string) (string, []HelixHint) {
 			{"c", "Toggle Comment"},
 			{"f", "Format File"},
 			{"i", "Organize Imports"},
-			{"h", "Line Start"},
+			{"h", "Call Hierarchy"},
+			{"H", "Line Start"},
+			{"I", "Implementations"},
 			{"l", "Line End"},
 		}
 	default:

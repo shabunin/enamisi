@@ -457,16 +457,15 @@ func SliceANSI(s string, skipCols, maxCols int) string {
 			b.WriteString(s[start:i])
 			continue
 		}
-		var r rune
 		var size int
 		var rw int
 		if ch < 0x80 {
-			r = rune(ch)
 			size = 1
 			if ch >= 0x20 && ch != 0x7f {
 				rw = 1
 			}
 		} else {
+			var r rune
 			r, size = utf8.DecodeRuneInString(s[i:])
 			rw = RuneWidth(r)
 		}
@@ -938,9 +937,9 @@ func RenderSettingRow(body Rect, rowOffset int, spec SettingRowSpec, sink Hitbox
 
 	// Render the interactive control at its exact screen column and register its hitboxes
 	if spec.Control == SettingControlToggle {
-		ctrlStr, ctrlW = RenderToggleSwitch(screenRow, ctrlCol, spec.BoolValue, spec.Selected, spec.ToggleKind, spec.Key, spec.Index, sink)
+		ctrlStr, _ = RenderToggleSwitch(screenRow, ctrlCol, spec.BoolValue, spec.Selected, spec.ToggleKind, spec.Key, spec.Index, sink)
 	} else {
-		ctrlStr, ctrlW = RenderStepper(screenRow, ctrlCol, spec.DisplayValue, spec.ValueColor, spec.Selected, spec.PrevKind, spec.NextKind, spec.Key, spec.Index, sink)
+		ctrlStr, _ = RenderStepper(screenRow, ctrlCol, spec.DisplayValue, spec.ValueColor, spec.Selected, spec.PrevKind, spec.NextKind, spec.Key, spec.Index, sink)
 	}
 
 	// Register left/middle row selection hitbox

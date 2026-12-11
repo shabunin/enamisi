@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/gob"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -242,7 +243,7 @@ func LoadStdlibDocsWithProgress(fsys fs.FileSystem, forceRescan bool, onProgress
 			GoRootSrc: goRootSrc,
 			CachePath: cachePath,
 			Elapsed:   time.Since(start),
-			Err:       fmt.Errorf("Go stdlib sources not found at %s (run install-suite)", goRootSrc),
+			Err:       errors.New("Go is not installed, or not its sources"),
 		}
 	}
 
@@ -343,13 +344,13 @@ func (idx *StdlibDocIndex) LookupPackage(pkg string) (importPath string, syms []
 	if list, ok := idx.Packages[pkg]; ok {
 		return pkg, list, idx.PackageDocs[pkg]
 	}
-	if alias, ok := commonStdlibImportAliases[pkg]; ok {
-		if list, ok2 := idx.Packages[alias]; ok2 {
-			return alias, list, idx.PackageDocs[alias]
-		}
-	}
 	if cands := idx.ByShortName[pkg]; len(cands) > 0 {
 		best := cands[0]
+		for _, c := range cands {
+			if strings.Count(c, "/") < strings.Count(best, "/") {
+				best = c
+			}
+		}
 		return best, idx.Packages[best], idx.PackageDocs[best]
 	}
 	return "", nil, ""

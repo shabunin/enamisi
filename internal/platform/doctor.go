@@ -201,6 +201,14 @@ func RunDoctor() *DoctorReport {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "make", Status: StatusOptional, Required: false, Detail: "Optional Makefile build runner"})
 	}
 
+	for _, name := range []string{"cmake", "ctest"} {
+		if bin := ResolveTool(name); bin != "" {
+			add(DoctorCheck{Category: "Assembly & Binutils", Name: name, Status: StatusOK, Path: bin, Version: ToolVersion(bin, "--version")})
+		} else {
+			add(DoctorCheck{Category: "Assembly & Binutils", Name: name, Status: StatusOptional, Detail: "For C projects with a CMakeLists.txt"})
+		}
+	}
+
 	// 4. Python Toolchain
 	pyBin := ResolveTool("python3")
 	if pyBin != "" {
@@ -391,7 +399,7 @@ func osInstallCommands(osPretty string) []string {
 	default:
 		switch {
 		case strings.Contains(low, "alpine"):
-			return []string{"apk add go gcc musl-dev binutils python3 gdb make git  # or run `install-suite`"}
+			return []string{"apk add go gcc musl-dev binutils python3 gdb make git"}
 		case strings.Contains(low, "ubuntu") || strings.Contains(low, "debian"):
 			return []string{"sudo apt update && sudo apt install -y golang-go build-essential binutils python3 gdb make"}
 		case strings.Contains(low, "fedora") || strings.Contains(low, "red hat") || strings.Contains(low, "centos"):

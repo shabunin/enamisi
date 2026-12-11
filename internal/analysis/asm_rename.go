@@ -1,0 +1,65 @@
+package analysis
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"charm-ide/internal/fs"
+)
+
+// Comments and strings, or a symbol.
+var reAsmSymbol = regexp.MustCompile(`(?m)//.*|/\*[\s\S]*?\*/|;.*|^\s*#.*|#\s.*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)'|([A-Za-z_.$][\w.$]*)`)
+
+var reAsmName = regexp.MustCompile(`^[A-Za-z_.$][\w.$]*$`)
+
+// RenameAssembly renames a symbol of the assembler in all files, as symbols have no scopes there.
+func RenameAssembly(fsys fs.FileSystem, _ string, files []string, overrides map[string]string, filePath string, _, _ int, oldName, newName string) (RenameResult, error) {
+	var none RenameResult
+	if !reAsmName.MatchString(newName) {
+		return none, fmt.Errorf("%q is not a valid symbol", newName)
+	}
+	res := RenameResult{Files: make(map[string]string)}
+	rename := func(fp string) error {
+		src, open := overrides[fp]
+		if !open {
+			var err error
+			if src, err = fsys.ReadFile(fp); err != nil {
+				return nil
+			}
+		}
+		var b strings.Builder
+		last, count := 0, 0
+		for _, m := range reAsmSymbol.FindAllStringSubmatchIndex(src, -1) {
+			if m[2] < 0 {
+				continue
+			}
+			// The dot of a local label may or may not be taken as part of its name.
+			name, dot := src[m[2]:m[3]], ""
+			if !strings.HasPrefix(oldName, ".") && strings.HasPrefix(name, ".") {
+				name, dot = name[1:], "."
+			}
+			switch name {
+			case newName:
+				return fmt.Errorf("there is already a %s in %s", newName, fp)
+			case oldName:
+				b.WriteString(src[last:m[2]] + dot + newName)
+				last = m[3]
+				count++
+			}
+		}
+		if count > 0 {
+			res.Files[fp] = b.String() + src[last:]
+			res.Count += count
+		}
+		return nil
+	}
+	for _, fp := range files {
+		if DetectLang(fp) == LangASM || DetectLang(fp) == LangC && strings.HasSuffix(fp, ".S") {
+			if err := rename(fp); err != nil {
+				return none, err
+			}
+		}
+	}
+	return res, nil
+}

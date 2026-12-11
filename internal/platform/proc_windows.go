@@ -34,3 +34,25 @@ func ConfigureProcessGroup(cmd *exec.Cmd) {
 	}
 	cmd.WaitDelay = 2 * time.Second
 }
+
+// ProcessAlive reports whether a process with this pid exists.
+func ProcessAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	_ = p.Release()
+	return true
+}
+
+// StopGracefully has no Windows equivalent of SIGTERM to use; the process group is killed on cancel.
+func StopGracefully(*exec.Cmd) {}
+
+// UserShell returns the user's interactive shell.
+func UserShell() string { return ShellName() }
+
+// ShellArgv is the command line that has the command interpreter run a script.
+func ShellArgv(script string) []string { return []string{ShellName(), "/C", script} }

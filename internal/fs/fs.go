@@ -8,6 +8,16 @@ import (
 	"strings"
 )
 
+// maxWalkFiles bounds how much of a huge tree (such as a home directory) is listed.
+const maxWalkFiles = 20000
+
+// skippedWalkDirs lists dependency, cache, and build-output directories that are never indexed.
+var skippedWalkDirs = map[string]bool{
+	".git": true, ".hg": true, ".svn": true, "node_modules": true, "dist": true, "bin": true,
+	".venv": true, "venv": true, "__pycache__": true, ".tox": true, ".mypy_cache": true,
+	".pytest_cache": true, ".ruff_cache": true, "target": true, ".idea": true, ".vscode": true, ".cache": true,
+}
+
 // Entry represents a real file or directory entry on disk.
 type Entry struct {
 	Path  string
@@ -81,7 +91,7 @@ func (o *OSFS) WriteFile(p string, content string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(p, []byte(content), 0o644)
+	return writeFileSafe(p, []byte(content), 0o644)
 }
 
 func (o *OSFS) WriteBinary(p string, data []byte, exec bool) error {
@@ -166,6 +176,17 @@ func (o *OSFS) ReadDir(p string) ([]Entry, error) {
 	return out, nil
 }
 
+// isGenerated reports whether a directory is full of what CMake, Meson, a Python virtual environment
+// or something else that says so has put there.
+func isGenerated(dir string) bool {
+	for _, mark := range []string{"CMakeCache.txt", "meson-info", "pyvenv.cfg", "CACHEDIR.TAG"} {
+		if _, err := os.Lstat(filepath.Join(dir, mark)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (o *OSFS) WalkFiles(root string) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(root, func(p string, d iofs.DirEntry, err error) error {
@@ -174,12 +195,15 @@ func (o *OSFS) WalkFiles(root string) ([]string, error) {
 		}
 		if d.IsDir() {
 			name := d.Name()
-			if name == ".git" || name == "node_modules" || name == "dist" || name == "bin" {
+			if p != root && (skippedWalkDirs[name] || isGenerated(p)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		out = append(out, p)
+		if len(out) >= maxWalkFiles {
+			return filepath.SkipAll
+		}
 		return nil
 	})
 	sort.Strings(out)

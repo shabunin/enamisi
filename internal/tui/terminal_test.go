@@ -1,0 +1,304 @@
+package tui
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"charm-ide/internal/fs"
+	"charm-ide/internal/term"
+	"charm-ide/internal/ui"
+)
+
+// terminalApp is an IDE with a plain POSIX shell in its Terminal tab.
+func terminalApp(t *testing.T, files map[string]string) (*App, string) {
+	t.Helper()
+	if !term.Supported() {
+		t.Skip("no pseudo-terminals here")
+	}
+	t.Setenv("PS1", "ready> ")
+	t.Setenv("ENV", "")
+	app, root := newProject(t, files)
+	app.Settings.TerminalShell = "/bin/sh"
+	t.Cleanup(app.CloseTerminals)
+	return app, root
+}
+
+func newProject(t *testing.T, files map[string]string) (*App, string) {
+	t.Helper()
+	root := t.TempDir()
+	for name, src := range files {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return NewApp(fs.NewOSFS(), 120, 40, OutputCallbacks{}, root), root
+}
+
+func press(app *App, keys ...string) {
+	for _, k := range keys {
+		app.HandleKey(k)
+	}
+}
+
+func typeKeys(app *App, text string) {
+	for _, r := range text {
+		app.HandleKey(string(r))
+	}
+}
+
+// until handles background events until cond holds.
+func until(t *testing.T, app *App, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.After(15 * time.Second)
+	for !cond() {
+		select {
+		case fn := <-app.Events:
+			fn()
+		case <-time.After(10 * time.Millisecond):
+		case <-deadline:
+			t.Fatalf("no %s; status %q; terminal:\n%s\noutput:\n%s", what, app.StatusMsg, app.TerminalText(), strings.Join(app.OutputLines, "\n"))
+		}
+	}
+}
+
+func terminalShows(app *App, text string) func() bool {
+	return func() bool { return strings.Contains(app.TerminalText(), text) }
+}
+
+// frame returns the screen as plain text, as the user sees it.
+func frame(app *App) string {
+	app.RenderFrame()
+	var sb strings.Builder
+	for _, ln := range strings.Split(app.composeTiledCanvas().RenderANSI(), "\r\n") {
+		sb.WriteString(ui.StripANSI(ln))
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+func openTerminal(t *testing.T, app *App) {
+	t.Helper()
+	app.FocusPanel("terminal")
+	app.Render()
+	until(t, app, "prompt", terminalShows(app, "ready>"))
+}
+
+func TestTerminalRunsARealShell(t *testing.T) {
+	app, root := terminalApp(t, map[string]string{"a.txt": "\n"})
+	openTerminal(t, app)
+
+	typeKeys(app, "pwd; stty size; cd /; export X=kept")
+	press(app, "\r")
+	until(t, app, "project directory", terminalShows(app, "\n"+root))
+	r := app.shellPane.rect
+	until(t, app, "panel size", terminalShows(app, "\n"+strconv.Itoa(r.H)+" "+strconv.Itoa(r.W)))
+	typeKeys(app, `echo "$PWD $X"`)
+	press(app, "\r")
+	until(t, app, "shell state", terminalShows(app, "\n/ kept"))
+
+	// A program that reads its input, and Ctrl+D to end it.
+	typeKeys(app, `printf 'Name: '; read n; echo "Hi $n"; cat; echo end`)
+	press(app, "\r")
+	until(t, app, "question", terminalShows(app, "\nName:"))
+	typeKeys(app, "Їжак")
+	press(app, "\r")
+	until(t, app, "greeting", terminalShows(app, "\nHi Їжак"))
+	press(app, "\x04")
+	until(t, app, "end", terminalShows(app, "\nend"))
+
+	// Esc at the prompt goes back to the editor, also while a program runs; Ctrl+C stops it.
+	typeKeys(app, "sleep 100")
+	press(app, "\r")
+	until(t, app, "sleep", func() bool { name, _, ok := app.terminalTask(); return ok && name == "sleep" })
+	if app.ActiveTaskCount() != 1 {
+		t.Errorf("%d tasks, want the sleep", app.ActiveTaskCount())
+	}
+	press(app, "\x1b")
+	if app.Focus != "editor" {
+		t.Fatalf("Esc left the focus in %q", app.Focus)
+	}
+	app.FocusPanel("terminal")
+	press(app, "\x03")
+	until(t, app, "interrupt", func() bool { return !app.terminalBusy() })
+
+	typeKeys(app, "sleep 100")
+	press(app, "\r")
+	until(t, app, "sleep", app.terminalBusy)
+	app.executeExCommand("stop")
+	until(t, app, ":stop", func() bool { return !app.terminalBusy() })
+
+	// When the shell ends, Enter starts another.
+	typeKeys(app, "exit 7")
+	press(app, "\r")
+	until(t, app, "exit", func() bool { return strings.Contains(frame(app), "exit status 7") })
+	press(app, "\r")
+	until(t, app, "new shell", func() bool { return app.shellPane.live() && strings.Contains(app.TerminalText(), "ready>") })
+}
+
+func TestTerminalRunsFullScreenPrograms(t *testing.T) {
+	if _, err := exec.LookPath("vim"); err != nil {
+		t.Skip("vim is not installed")
+	}
+	app, root := terminalApp(t, map[string]string{"a.txt": "\n"})
+	openTerminal(t, app)
+	typeKeys(app, "vim -u NONE -N -i NONE note.txt")
+	press(app, "\r")
+	until(t, app, "vim", func() bool { return app.shellPane.sess.State().AltScreen && strings.Contains(frame(app), `"note.txt"`) })
+
+	// Esc and everything else is vim's, until Ctrl+\.
+	typeKeys(app, "ihello")
+	press(app, "\x1b")
+	typeKeys(app, ":w")
+	press(app, "\r")
+	until(t, app, "saved file", func() bool { b, _ := os.ReadFile(filepath.Join(root, "note.txt")); return string(b) == "hello\n" })
+	if app.Focus != "bottom" || !strings.Contains(frame(app), "hello") {
+		t.Fatalf("focus %q", app.Focus)
+	}
+	press(app, keyLeaveTerminal)
+	if app.Focus != "editor" {
+		t.Fatalf(`Ctrl+\ left the focus in %q`, app.Focus)
+	}
+	app.leftTerminalAt = time.Time{}
+	press(app, keyLeaveTerminal)
+	if app.Focus != "bottom" {
+		t.Fatalf(`Ctrl+\ did not return to the terminal`)
+	}
+	typeKeys(app, ":q")
+	press(app, "\r")
+	until(t, app, "vim to exit", func() bool { return !app.shellPane.sess.State().AltScreen && !app.terminalBusy() })
+}
+
+func TestTerminalMouse(t *testing.T) {
+	app, _ := terminalApp(t, map[string]string{"a.txt": "\n"})
+	var copied string
+	app.CB.CopyClip = func(s string) { copied = s }
+	openTerminal(t, app)
+	typeKeys(app, "clear; seq 1 100; echo selectable")
+	press(app, "\r")
+	until(t, app, "output", terminalShows(app, "\nselectable"))
+	app.Render()
+	r := app.shellPane.rect
+
+	// The wheel scrolls back.
+	for range 5 {
+		app.HandleTerminalMouse(64, r.X+2, r.Y+1, true)
+	}
+	if app.shellPane.off != 15 {
+		t.Errorf("scrolled %d lines, want 15", app.shellPane.off)
+	}
+	for range 9 {
+		app.HandleTerminalMouse(65, r.X+2, r.Y+1, true)
+	}
+
+	// Dragging selects and copies.
+	row := -1
+	for y, ln := range app.shellPane.sess.View(0, false, nil) {
+		if strings.HasPrefix(ln, "selectable") {
+			row = r.Y + y
+		}
+	}
+	app.HandleTerminalMouse(0, r.X, row, true)
+	app.HandleTerminalMouse(32, r.X+5, row, true)
+	app.HandleTerminalMouse(0, r.X+5, row, false)
+	if copied != "select" {
+		t.Errorf("copied %q", copied)
+	}
+
+	// Outside the terminal the mouse is the IDE's, and inside it is the program's if it asks for it.
+	if app.HandleTerminalMouse(0, 1, 5, true) {
+		t.Error("took a click on the explorer")
+	}
+	typeKeys(app, `stty raw -echo; printf '\033[?1000h\033[?1006hgo'; head -c 9 | od -An -c; stty sane`)
+	press(app, "\r")
+	until(t, app, "mouse program", func() bool { return app.shellPane.sess.State().Mouse })
+	app.HandleTerminalMouse(0, r.X+3, r.Y+2, true)
+	until(t, app, "click", func() bool {
+		return strings.Contains(strings.Join(strings.Fields(app.TerminalText()), ""), "033[<0;4;3M")
+	})
+}
+
+func TestRunIsInteractive(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	app, root := terminalApp(t, map[string]string{"ask.py": "import sys\nprint(sys.stdin.isatty(), sys.stdout.isatty())\nn = input('Name? ')\nprint('Hi', n)\nundefined_name\n"})
+	app.OpenFile(filepath.Join(root, "ask.py"))
+	app.Render()
+	app.RunActiveTarget("")
+	until(t, app, "question", terminalShows(app, "True True\nName?"))
+	app.FocusPanel("output")
+	typeKeys(app, "Ann")
+	press(app, "\r")
+	until(t, app, "end", func() bool { return app.runPane == nil })
+	out := ui.StripANSI(strings.Join(app.OutputLines, "\n"))
+	for _, want := range []string{"ask.py", "Hi Ann", "NameError", "exit status 1"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+
+	// Output arrives while a program runs, and :stop ends it.
+	app.executeExCommand(`!echo started; sleep 100`)
+	until(t, app, "output", terminalShows(app, "started"))
+	if !strings.Contains(frame(app), "started") {
+		t.Error("the Output tab does not show a running program")
+	}
+	app.executeExCommand("stop")
+	until(t, app, "stop", func() bool { return app.runPane == nil })
+	if out := strings.Join(app.OutputLines, "\n"); !strings.Contains(out, "cancelled") {
+		t.Errorf("after :stop:\n%s", out)
+	}
+}
+
+func TestDebuggedProgramHasATerminal(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	app, root := terminalApp(t, map[string]string{"ask.py": "n = input('Name? ')\nprint('Hi', n)\nx = 1\nwhile x:\n    pass\n"})
+	app.OpenFile(filepath.Join(root, "ask.py"))
+	app.Render()
+	app.StartDebugger("")
+	until(t, app, "session", func() bool { return app.Debug != nil })
+	if app.Debug.Exited || !app.isDebugMode() {
+		t.Fatalf("%+v", app.Debug.CurrentStep())
+	}
+
+	// The program waits for input, and the IDE does not wait for it.
+	press(app, "n")
+	if !app.Debug.Running || !strings.Contains(frame(app), "Running") {
+		t.Fatal("the program does not run")
+	}
+	app.FocusPanel("output")
+	until(t, app, "question", func() bool { return strings.Contains(frame(app), "Name?") })
+	typeKeys(app, "Ann")
+	press(app, "\r")
+	until(t, app, "next line", func() bool { return !app.Debug.Running })
+	if st := app.Debug.CurrentStep(); st.Line != 2 {
+		t.Fatalf("at line %d: %s", st.Line, app.StatusMsg)
+	}
+
+	// Let it loop, pause it, and stop it while it loops again.
+	app.Focus = "editor"
+	press(app, "c")
+	until(t, app, "greeting", terminalShows(app, "Hi Ann"))
+	press(app, "c")
+	until(t, app, "pause", func() bool { return !app.Debug.Running })
+	if st := app.Debug.CurrentStep(); app.Debug.Exited || st.Line < 4 {
+		t.Fatalf("paused at %+v", st)
+	}
+	press(app, "c")
+	press(app, "x")
+	if app.Debug != nil {
+		t.Fatal("not stopped")
+	}
+	until(t, app, "output", func() bool { return strings.Contains(strings.Join(app.OutputLines, "\n"), "Hi Ann") })
+}

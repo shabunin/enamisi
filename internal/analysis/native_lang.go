@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"charm-ide/internal/cbuild"
 	"charm-ide/internal/platform"
 )
 
@@ -782,7 +783,8 @@ func LookupCachedNativeDiagnostics(filePath, src string) ([]Diagnostic, bool) {
 		}
 		return pyResToDiags(filePath, res), true
 	case LangC:
-		key := contentHashKey("gccdiag", filePath, src)
+		flags := CIncludeFlags(filePath)
+		key := contentHashKey("gccdiag", filePath, strings.Join(flags, "\x00")+"\x00"+src)
 		nativeCacheMu.RLock()
 		cached, ok := cDiagCache[key]
 		nativeCacheMu.RUnlock()
@@ -888,7 +890,7 @@ func pyResToSymbols(filePath, src string, res *pyASTResult) []Symbol {
 	return out
 }
 
-// AnalyzePythonNative runs real `python3` AST analysis + QuickFixes (zero simulated regex fallback).
+// AnalyzePythonNative runs real `python3` AST analysis and offers fixes.
 func AnalyzePythonNative(filePath, src string) []Diagnostic {
 	res := inspectPythonAST(filePath, src)
 	if res == nil {
@@ -955,19 +957,29 @@ func PythonASTSpansAt(filePath, src string, lineNum int) []NativeASTSpan {
 
 var reGCCDiag = regexp.MustCompile(`^(?:<stdin>|[^:\n]+):(\d+):(\d+):\s*(fatal error|error|warning):\s*(.+)$`)
 
-var cHeaderHintMap = map[string]string{
-	"printf": "<stdio.h>", "fprintf": "<stdio.h>", "sprintf": "<stdio.h>", "snprintf": "<stdio.h>",
-	"puts": "<stdio.h>", "fgets": "<stdio.h>", "fopen": "<stdio.h>", "fclose": "<stdio.h>", "FILE": "<stdio.h>",
-	"malloc": "<stdlib.h>", "calloc": "<stdlib.h>", "realloc": "<stdlib.h>", "free": "<stdlib.h>",
-	"exit": "<stdlib.h>", "atoi": "<stdlib.h>", "strtol": "<stdlib.h>", "qsort": "<stdlib.h>",
-	"strlen": "<string.h>", "strcmp": "<string.h>", "strncmp": "<string.h>", "strcpy": "<string.h>",
-	"strncpy": "<string.h>", "memcpy": "<string.h>", "memmove": "<string.h>", "memset": "<string.h>",
-	"uint8_t": "<stdint.h>", "uint16_t": "<stdint.h>", "uint32_t": "<stdint.h>", "uint64_t": "<stdint.h>",
-	"int32_t": "<stdint.h>", "int64_t": "<stdint.h>", "uintptr_t": "<stdint.h>",
-	"bool": "<stdbool.h>", "true": "<stdbool.h>", "false": "<stdbool.h>",
-	"sqrt": "<math.h>", "pow": "<math.h>", "sin": "<math.h>", "cos": "<math.h>", "fabs": "<math.h>",
-	"assert": "<assert.h>", "read": "<unistd.h>", "write": "<unistd.h>", "close": "<unistd.h>",
-	"clock_gettime": "<time.h>", "time": "<time.h>",
+// What compilers say when a standard header is missing.
+var reCMissingHeader = regexp.MustCompile(`note: (?:include (?:the header )?['‘]?|.* is defined in header ['‘])(<[a-z0-9_/.]+\.h>)`)
+
+// MissingCHeader returns the standard header that a line of a compiler's output suggests to include.
+func MissingCHeader(line string) string {
+	if m := reCMissingHeader.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// CIncludeFlags returns the compiler options that say where a C file's headers are and what else
+// its build defines.
+func CIncludeFlags(filePath string) []string {
+	var args []string
+	seen := make(map[string]bool)
+	for _, dir := range append([]string{filepath.Dir(filePath)}, ProjectCIncludeDirsForFile(filePath)...) {
+		if filepath.IsAbs(dir) && !seen[dir] {
+			seen[dir] = true
+			args = append(args, "-I", dir)
+		}
+	}
+	return append(cbuild.Flags(filePath), args...)
 }
 
 // AnalyzeCNative runs real `gcc`/`clang` `-fsyntax-only -Wall -Wextra` via stdin pipe with content-hash caching.
@@ -976,7 +988,8 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 	if gccBin == "" {
 		return nil
 	}
-	key := contentHashKey("gccdiag", filePath, src)
+	flags := CIncludeFlags(filePath)
+	key := contentHashKey("gccdiag", filePath, strings.Join(flags, "\x00")+"\x00"+src)
 	nativeCacheMu.RLock()
 	if cached, ok := cDiagCache[key]; ok {
 		nativeCacheMu.RUnlock()
@@ -985,16 +998,9 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 	nativeCacheMu.RUnlock()
 
 	args := []string{"-fsyntax-only", "-Wall", "-Wextra", "-fdiagnostics-color=never"}
-	seenInc := make(map[string]bool)
-	if dir := filepath.Dir(filePath); dir != "" && dir != "." {
-		args = append(args, "-I", dir)
-		seenInc[dir] = true
-	}
-	for _, incDir := range ProjectCIncludeDirsForFile(filePath) {
-		if incDir != "" && !seenInc[incDir] {
-			seenInc[incDir] = true
-			args = append(args, "-I", incDir)
-		}
+	args = append(args, flags...)
+	if platform.IsGCC(gccBin) {
+		args = append(args, "-fdiagnostics-column-unit=byte")
 	}
 	args = append(args, "-x", "c", "-")
 
@@ -1002,6 +1008,7 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, gccBin, args...)
 	cmd.Stdin = strings.NewReader(src)
+	cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	_ = cmd.Run()
@@ -1010,6 +1017,14 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 	seen := make(map[string]bool)
 	lines := strings.Split(src, "\n")
 	for _, raw := range strings.Split(stderr.String(), "\n") {
+		if hdr := MissingCHeader(raw); hdr != "" && len(diags) > 0 && diags[len(diags)-1].Fix == nil {
+			diags[len(diags)-1].Fix = &QuickFix{
+				Title:       fmt.Sprintf("Add `#include %s` at top of file", hdr),
+				Line:        1,
+				Replacement: "#include " + hdr + "\n" + lines[0],
+			}
+			continue
+		}
 		m := reGCCDiag.FindStringSubmatch(strings.TrimSpace(raw))
 		if len(m) != 5 {
 			continue
@@ -1036,21 +1051,6 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 			FilePath: filePath,
 			Line:     max(1, ln),
 			Col:      max(1, col),
-		}
-		// Attach real QuickFix for missing standard #include
-		for sym, hdr := range cHeaderHintMap {
-			if (strings.Contains(msg, "'"+sym+"'") || strings.Contains(msg, "`"+sym+"'")) && !strings.Contains(src, "#include "+hdr) {
-				firstLine := ""
-				if len(lines) > 0 {
-					firstLine = lines[0]
-				}
-				d.Fix = &QuickFix{
-					Title:       fmt.Sprintf("Add `#include %s` at top of file", hdr),
-					Line:        1,
-					Replacement: fmt.Sprintf("#include %s\n%s", hdr, firstLine),
-				}
-				break
-			}
 		}
 		diags = append(diags, d)
 	}

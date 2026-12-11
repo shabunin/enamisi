@@ -290,7 +290,8 @@ func (a *App) FocusPanel(target string) {
 		a.BottomVisible = true
 		a.BottomTab = "terminal"
 		a.Focus = "bottom"
-		a.StatusMsg = "Terminal · Esc editor"
+		a.ensureTerminal()
+		a.StatusMsg = `Terminal · Ctrl+\ editor`
 	case "output":
 		a.ZenMode = false
 		if a.MaximizedPanel != "" && a.MaximizedPanel != "bottom" {
@@ -438,7 +439,7 @@ func (a *App) ResizePanel(panel string, delta int) {
 		}
 		next := clampInt(cur+delta, 18, maxInt(18, a.Cols-24))
 		a.SidebarWidth = next
-		a.StatusMsg = fmt.Sprintf("Sidebar width resized (Space [ / ] or :resize reset)")
+		a.StatusMsg = "Sidebar width resized (Space [ / ] or :resize reset)"
 	case "bottom", "problems", "tests", "debugger", "profiler", "terminal", "output":
 		a.BottomVisible = true
 		a.syncWMLayout()
@@ -458,7 +459,7 @@ func (a *App) ResizePanel(panel string, delta int) {
 		}
 		next := clampInt(cur+delta, 6, maxInt(6, bodyH-5))
 		a.BottomHeight = next
-		a.StatusMsg = fmt.Sprintf("Bottom panel resized (Space { / } or :resize reset)")
+		a.StatusMsg = "Bottom panel resized (Space { / } or :resize reset)"
 	case "tasks", "jobs":
 		a.TasksOpen = true
 		a.syncWMLayout()
@@ -515,11 +516,8 @@ func (a *App) scrollFocusedPanel(direction int) {
 		if a.BottomTab == "problems" {
 			a.ProblemsIdx += direction * step
 			a.ensureProblemsVisible()
-		} else if a.BottomTab == "terminal" {
-			// Terminal scrollback offset counts lines UP from the bottom (0 = live bottom)
-			cur := a.bottomScrollOffset("terminal")
-			maxOff := maxInt(0, len(a.TermLines)-maxInt(1, visH-1))
-			a.setBottomScrollOffset("terminal", clampInt(cur-direction*step, 0, maxOff))
+		} else if p := a.bottomPane(); p != nil {
+			a.scrollPane(p, -direction*step)
 		} else if a.BottomTab == "debugger" && a.Debug != nil && a.Debug.ActiveSubView == "console" {
 			cur := a.bottomScrollOffset("dbg-console")
 			maxOff := maxInt(0, len(a.Debug.ConsoleLog)-maxInt(1, visH-3))
@@ -579,10 +577,8 @@ func (a *App) scrollPanelAt(col, row, delta int) bool {
 					a.ProblemsIdx = clampInt(a.ProblemsIdx+delta, 0, maxInt(0, len(diags)-1))
 					return true
 				}
-				if a.BottomTab == "terminal" {
-					cur := a.bottomScrollOffset("terminal")
-					maxOff := maxInt(0, len(a.TermLines)-maxInt(1, visH-1))
-					a.setBottomScrollOffset("terminal", clampInt(cur-delta, 0, maxOff))
+				if p := a.bottomPane(); p != nil {
+					a.scrollPane(p, -delta)
 					return true
 				}
 				if a.BottomTab == "debugger" && a.Debug != nil && a.Debug.ActiveSubView == "console" {
@@ -1060,9 +1056,10 @@ func (a *App) handleBottomPanelKey(raw string) {
 			cmd := strings.TrimSpace(a.DebugConsoleLine)
 			a.DebugConsoleLine = ""
 			if cmd != "" {
-				a.StatusMsg = a.Debug.RunConsoleCommand(cmd)
-				a.DebugConsoleHistIdx = len(a.Debug.ConsoleHistory)
-				a.syncEditorToActiveDebugFrame()
+				a.debugWait(a.Debug.StartConsoleCommand(cmd))
+				if a.Debug != nil {
+					a.DebugConsoleHistIdx = len(a.Debug.ConsoleHistory)
+				}
 			}
 			a.Focus = "bottom"
 		case "\x1b[A": // Up arrow -> previous console history
@@ -1088,10 +1085,10 @@ func (a *App) handleBottomPanelKey(raw string) {
 		case "\x7f", "\b":
 			a.setBottomScrollOffset("dbg-console", 0)
 			if len(a.DebugConsoleLine) > 0 {
-				a.DebugConsoleLine = a.DebugConsoleLine[:len(a.DebugConsoleLine)-1]
+				a.DebugConsoleLine = dropLastRune(a.DebugConsoleLine)
 			}
 		default:
-			if len(raw) == 1 && raw[0] >= 32 && raw[0] != 127 {
+			if isTypedText(raw) {
 				a.setBottomScrollOffset("dbg-console", 0)
 				a.DebugConsoleLine += raw
 			}
@@ -1331,16 +1328,10 @@ func (a *App) dispatchSpaceLeader(raw string) {
 		}
 	case "Z":
 		a.ToggleZenMode()
-	case "+":
-		a.SetTerminalFontSize("inc", 0)
 	case "=":
 		a.ExtendSelection()
 	case "_":
 		a.ShrinkSelection()
-	case "-":
-		a.SetTerminalFontSize("dec", 0)
-	case "0":
-		a.SetTerminalFontSize("reset", 14)
 	case ",":
 		a.OpenSettings()
 	case "/", " ":
@@ -1368,22 +1359,6 @@ func (a *App) dispatchSpaceLeader(raw string) {
 			a.OpenGitPanel(gitTabChanges)
 		}
 	}
-}
-
-func (a *App) panelMaxBadge(panel string, row, boxEndCol int) string {
-	badge := ui.Badge("⤢", ui.VariantSurface)
-	if a.MaximizedPanel == panel {
-		badge = ui.Badge("⤡ MAX", ui.VariantPrimary)
-	}
-	if hintLbl, ok := a.uiHintFor("panel-max", panel); ok {
-		badge = a.formatColorBadge(hintLbl, 208, "") + badge
-	}
-	w := ui.VisibleWidth(badge)
-	startCol := boxEndCol - 1 - w
-	if startCol >= 0 {
-		a.addHitbox(row, startCol, startCol+w-1, "panel-max", panel, 0)
-	}
-	return badge
 }
 
 // windowRightControls renders the unified [⤢] maximize + [×] close title-bar buttons

@@ -233,7 +233,6 @@ func (a *App) SplitWindow(dir SplitDir, targetArg string) {
 				initial = "package main\n\n"
 			}
 			buf := editor.NewBuffer(fp, initial)
-			buf.Dirty = true
 			a.Buffers[fp] = buf
 			a.OpenTabs = append(a.OpenTabs, fp)
 			newFile = fp
@@ -508,32 +507,6 @@ func (a *App) OpenBufferPicker() {
 	a.Overlay = OverlayBuffers
 	a.OverlayQuery = ""
 	a.OverlayIdx = 0
-}
-
-// windowAt returns whichever visible EditorWindow contains screen cell (col, row).
-func (a *App) windowAt(col, row int) *EditorWindow {
-	if a.WM != nil {
-		if n := a.WM.HitTest(col, row); n != nil && n.Leaf() && n.Pane.Kind == "editor" {
-			return a.findWindowByPaneID(n.Pane.ID)
-		}
-	}
-	for _, w := range a.allWindows() {
-		if w.Rect.Contains(col, row) {
-			return w
-		}
-	}
-	return nil
-}
-
-// renderEditorArea renders the active editor window (legacy fallback for Zen mode).
-func (a *App) renderEditorArea(ed Rect) []string {
-	a.syncActiveWindowFromBuffer()
-	win := a.activeWindow()
-	if win == nil {
-		return make([]string, ed.H)
-	}
-	win.Rect = ed
-	return a.renderWindowPane(win, 1, 1)
 }
 
 // renderWindowPane renders a single EditorWindow pane (used for both single-window and split views).

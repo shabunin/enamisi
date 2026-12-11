@@ -24,29 +24,15 @@ func (a *App) loadAndApplyConfig(applyLayout bool) config.LoadResult {
 	a.Settings = res.Config
 	a.ConfigPath = res.GlobalPath
 	a.ProjectConfigLoaded = res.ProjectLoaded
-	a.applyConfig(applyLayout, false)
+	a.applyConfig(applyLayout)
 	return res
 }
 
 // applyConfig propagates all settings into live rendering, editor, layout, and debugger subsystems.
-func (a *App) applyConfig(applyLayout bool, notifyFont bool) {
+func (a *App) applyConfig(applyLayout bool) {
 	a.Settings.Normalize()
 	setRenderSettings(a.Settings.Theme, a.Settings.TabWidth)
 	debugger.PreferredBackend = a.Settings.PreferDebugger
-
-	if notifyFont && a.Settings.FontSize != a.FontSize {
-		a.FontSize = a.Settings.FontSize
-		if a.CB.SetFontSize != nil {
-			if applied := a.CB.SetFontSize("set", a.FontSize); applied >= 9 && applied <= 32 {
-				a.FontSize = applied
-				a.Settings.FontSize = applied
-			}
-		}
-	} else if a.FontSize == 0 {
-		a.FontSize = a.Settings.FontSize
-	} else {
-		a.FontSize = a.Settings.FontSize
-	}
 
 	if applyLayout {
 		a.SidebarVisible = a.Settings.ShowSidebar
@@ -109,7 +95,7 @@ func (a *App) reloadConfigFromBuffer(filePath, content string) {
 		}
 		cfg.Normalize()
 		a.Settings = cfg
-		a.applyConfig(true, true)
+		a.applyConfig(true)
 		if a.Settings.LiveDiagnostics {
 			a.reanalyzeActive()
 		}
@@ -121,7 +107,7 @@ func (a *App) reloadConfigFromBuffer(filePath, content string) {
 		a.StatusMsg = "Config JSON error: " + res.Err.Error()
 		return
 	}
-	a.applyConfig(true, true)
+	a.applyConfig(true)
 	if a.Settings.LiveDiagnostics {
 		a.reanalyzeActive()
 	}
@@ -365,14 +351,6 @@ func (a *App) applySettingSideEffect(key string) {
 	switch key {
 	case "theme", "tab_width":
 		setRenderSettings(a.Settings.Theme, a.Settings.TabWidth)
-	case "font_size":
-		a.FontSize = a.Settings.FontSize
-		if a.CB.SetFontSize != nil {
-			if applied := a.CB.SetFontSize("set", a.FontSize); applied >= 9 && applied <= 32 {
-				a.FontSize = applied
-				a.Settings.FontSize = applied
-			}
-		}
 	case "scroll_off":
 		if buf := a.ActiveBuffer(); buf != nil {
 			a.ensureBufVisible(buf)
@@ -441,14 +419,14 @@ func (a *App) handleSettingsKey(raw string) {
 			a.SettingsFiltering = false
 		case "\x7f", "\b":
 			if len(a.SettingsFilter) > 0 {
-				a.SettingsFilter = a.SettingsFilter[:len(a.SettingsFilter)-1]
+				a.SettingsFilter = dropLastRune(a.SettingsFilter)
 				a.SettingsIdx = 0
 				a.SettingsScroll = 0
 			} else {
 				a.SettingsFiltering = false
 			}
 		default:
-			if len(raw) == 1 && raw[0] >= 32 {
+			if isTypedText(raw) {
 				a.SettingsFilter += raw
 				a.SettingsIdx = 0
 				a.SettingsScroll = 0
@@ -520,7 +498,7 @@ func (a *App) handleSettingsKey(raw string) {
 		}
 	case "D":
 		a.Settings = config.Default()
-		a.applyConfig(true, true)
+		a.applyConfig(true)
 		_ = a.saveConfig()
 		a.StatusMsg = "Reset all settings to defaults ✓"
 	case "R":
@@ -623,7 +601,7 @@ func (a *App) handleSettingsHitbox(hb Hitbox) bool {
 		case "reset-all":
 			a.SettingsFiltering = false
 			a.Settings = config.Default()
-			a.applyConfig(true, true)
+			a.applyConfig(true)
 			_ = a.saveConfig()
 			a.StatusMsg = "Reset all settings to defaults ✓"
 		case "close":
@@ -783,9 +761,6 @@ func (a *App) renderSettingsOverlay() string {
 func formatSettingDisplayVal(sp config.SettingSpec, val string) string {
 	if (sp.Key == "sidebar_width" || sp.Key == "bottom_height") && val == "0" {
 		return "auto"
-	}
-	if sp.Key == "font_size" {
-		return val + "px"
 	}
 	return val
 }

@@ -1,4 +1,4 @@
-//go:build !js && !windows
+//go:build !windows
 
 package main
 
@@ -13,7 +13,7 @@ func watchResizeAndSignals(onResize func(cols, rows int), onShutdown func()) fun
 	signal.Notify(winch, syscall.SIGWINCH)
 
 	sigTerm := make(chan os.Signal, 1)
-	signal.Notify(sigTerm, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(sigTerm, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 
 	done := make(chan struct{})
 	go func() {
@@ -24,7 +24,7 @@ func watchResizeAndSignals(onResize func(cols, rows int), onShutdown func()) fun
 				onResize(c, r)
 			case <-sigTerm:
 				onShutdown()
-				os.Exit(0)
+				os.Exit(143)
 			case <-done:
 				return
 			}

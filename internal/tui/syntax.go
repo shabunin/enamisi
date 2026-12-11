@@ -1,11 +1,14 @@
 package tui
 
 import (
+	"path"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"charm-ide/internal/analysis"
+	"charm-ide/internal/cbuild"
 )
 
 var cSyntaxKeywords = map[string]bool{
@@ -86,6 +89,9 @@ func HighlightLineForFile(filePath, raw string, selStart, selEnd int, cursorCol 
 // matching identifier occurrence highlight, visual selection, cursor, search, and jump hints.
 func HighlightLineWithContext(filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
 	lang := analysis.DetectLang(filePath)
+	if cbuild.IsBuildFile(filePath) {
+		lang = langBuild
+	}
 	if lang == analysis.LangGo || lang == analysis.LangOther {
 		return HighlightGoLineWithContext(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints)
 	}
@@ -138,9 +144,52 @@ func highlightMultiLangLine(lang analysis.Lang, raw string, selStart, selEnd, to
 		colorizePythonLine(runes, fg)
 	case analysis.LangASM:
 		colorizeAsmLine(runes, fg)
+	case langBuild:
+		colorizeBuildLine(runes, fg)
 	}
 
 	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints)
+}
+
+// langBuild is the language of makefiles and CMakeLists.txt, for highlighting.
+const langBuild analysis.Lang = "build"
+
+// needsTabs reports whether a file must be indented with tabs, as recipes of make must.
+func needsTabs(file string) bool {
+	return cbuild.IsBuildFile(file) && path.Base(file) != "CMakeLists.txt" && path.Ext(file) != ".cmake"
+}
+
+var (
+	reBuildTarget  = regexp.MustCompile(`^[^\s#=$][^#=$]*?::?(?:\s|$)`)
+	reBuildAssign  = regexp.MustCompile(`^(?:export |override )?[\w.-]+\s*(?:[:+?!]|::)?=`)
+	reBuildCommand = regexp.MustCompile(`^\s*(?:-?include|ifeq|ifneq|ifdef|ifndef|else|endif|define|endef|export|vpath)\b|^\s*\w+\s*\(`)
+	reBuildString  = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+	reBuildVar     = regexp.MustCompile(`\$(?:\([^()]*\)|\{[^{}]*\}|<[^<>]*>|[@<^+*?%])`)
+	reBuildComment = regexp.MustCompile(`(?:^|\s)#.*$`)
+)
+
+func colorizeBuildLine(runes []rune, fg []string) {
+	th := currentTheme()
+	line := string(runes)
+	paint := func(re *regexp.Regexp, color string) bool {
+		spans := re.FindAllStringIndex(line, -1)
+		for _, m := range spans {
+			from := utf8.RuneCountInString(line[:m[0]])
+			for i := range utf8.RuneCountInString(line[m[0]:m[1]]) {
+				if runes[from+i] != '(' || re != reBuildCommand {
+					fg[from+i] = color
+				}
+			}
+		}
+		return len(spans) > 0
+	}
+	if !paint(reBuildAssign, th.Type) {
+		paint(reBuildTarget, th.Func)
+	}
+	paint(reBuildCommand, th.Keyword)
+	paint(reBuildString, th.String)
+	paint(reBuildVar, th.Upper)
+	paint(reBuildComment, th.Comment)
 }
 
 func colorizeCLine(runes []rune, fg []string) {
