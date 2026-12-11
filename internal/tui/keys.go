@@ -99,11 +99,17 @@ func (a *App) handleIDEKey(raw string) {
 		}
 		return
 	case "\x1b[5~": // PageUp -> Scroll up 1 full page in whichever panel has focus
+		if a.Overlay == OverlayFindInFiles {
+			a.handleFindInFilesKey(raw)
+		}
 		if a.Overlay == OverlayNone {
 			a.scrollFocusedPanel(-1)
 		}
 		return
 	case "\x1b[6~": // PageDown -> Scroll down 1 full page in whichever panel has focus
+		if a.Overlay == OverlayFindInFiles {
+			a.handleFindInFilesKey(raw)
+		}
 		if a.Overlay == OverlayNone {
 			a.scrollFocusedPanel(1)
 		}
@@ -190,6 +196,10 @@ func (a *App) handleOverlayKey(raw string) {
 			a.SendDocScanToBackground()
 			return
 		}
+		if a.Overlay == OverlayFindInFiles && a.Find.confirm {
+			a.Find.confirm = false
+			return
+		}
 		a.Overlay = OverlayNone
 		return
 	}
@@ -224,6 +234,10 @@ func (a *App) handleOverlayKey(raw string) {
 
 	case OverlayDebugEval:
 		a.handleDebugEvalKey(raw)
+		return
+
+	case OverlayFindInFiles:
+		a.handleFindInFilesKey(raw)
 		return
 
 	case OverlayTodosBookmarks:
@@ -560,6 +574,13 @@ func (a *App) handleVimNormalOrVisual(buf *editor.Buffer, raw string) {
 			case "y":
 				a.Vim.ClearPending()
 				a.GotoTypeDefinition()
+			case "]", "[":
+				cnt := a.Vim.EffectiveCount()
+				a.Vim.ClearPending()
+				if raw == "[" {
+					cnt = -cnt
+				}
+				a.nextFound(cnt)
 			case "b":
 				a.Vim.ClearPending()
 				a.NavigateBack()

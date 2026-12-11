@@ -8,6 +8,7 @@ import (
 	"charm-ide/internal/vimperator"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -375,15 +376,15 @@ func (a *App) executePaletteItem(it PaletteItem) {
 			}{curBuf.FilePath, curBuf.Cursor.Line + 1})
 		}
 		a.OpenFile(it.FilePath)
+		a.foundIdx = slices.Index(a.found, it)
 		if buf := a.ActiveBuffer(); buf != nil && it.Line > 0 {
-			buf.Cursor = editor.Pos{Line: it.Line - 1, Col: maxInt(0, it.Col-1)}
+			buf.Cursor = editor.Pos{Line: lineNear(buf, it.Line, it.Detail) - 1, Col: maxInt(0, it.Col-1)}
 			buf.Clamp()
 			buf.EnsureVisible(a.editorViewportHeight())
 		}
 	}
 }
 
-// OpenFindReferences searches every Go file in the project for exact occurrences of the symbol at cursor.
 // OpenFindReferences lists the uses of the symbol at the cursor. For Go these are the uses of
 // that very declaration, as the type checker sees them, not of everything with the same name.
 func (a *App) OpenFindReferences() {
@@ -429,6 +430,7 @@ func (a *App) showReferences(name string, refs []analysis.SemReference) {
 			Col:      r.Col,
 		})
 	}
+	a.found, a.foundIdx = slices.Clone(a.PaletteItems), -1
 	a.StatusMsg = fmt.Sprintf("Found %d references to %q in %d file(s)", len(refs), name, len(files))
 }
 

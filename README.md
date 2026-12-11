@@ -25,8 +25,8 @@ Linux is the main platform. The code also compiles for macOS and Windows, but is
 [docs/platforms.md](docs/platforms.md) lists what to check.
 
 CharmIDE runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
-`gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3`, `git`; `dlv`, `gdb`, or `lldb` for debugging;
-`goimports`, `clang-format`, `ruff` or `black` for formatting.
+`gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3`, `git`; `dlv`, `gdb`, or `lldb`
+for debugging; `goimports`, `clang-format`, `ruff` or `black` for formatting.
 
 ## Keys
 
@@ -36,12 +36,19 @@ counts. No function keys or modifiers are needed. `:` opens the command menu, wh
 | Key | Action |
 |---|---|
 | `Space` | Leader menu: files, symbols, buffers, run, debug, Git, settings… |
-| `g` | Go to: `gd` definition, `gy` type of the expression, `gr` references, `gI` implementations, `gh` call hierarchy, `gb` back, `gt`/`gT` tabs |
+| `g` | Go to: `gd` definition, `gy` type of the expression, `gr` references, `gI` implementations, `gh` call hierarchy, `g]`/`g[` next/previous reference or place found, `gb` back, `gt`/`gT` tabs |
+| `Space /` | Find text in the files of the project; `Space R` replace it, `Space *` find the word under the cursor |
 | `f` / `F` | Jump to any code token / any part of the UI by label |
 | `K` | Documentation under the cursor |
 | `Enter` | Quick actions for the symbol under the cursor: rename, extract, fixes |
 | `u` / `U` | Undo / redo |
 | `Tab`, `Ctrl+Space`, `Ctrl+N` | Autocomplete while inserting (`Tab` only after a word or a dot); in Go a dot, and in C also an arrow, opens the list by itself (`auto_complete`) |
+
+**Find and replace in files** (`Space /`, `Space R`, or `:grep text`) leaves out what `.gitignore` does,
+and looks at unsaved files as they are in the editor. Small letters also find capital ones. `Tab` goes to the next field, such as which files to look in (`*.go, !*_test.go`),
+and then to the list, where `c`, `w` and `x` switch case, whole words and regular expressions. `Enter`
+opens a place; `g]` and `g[` then go from one to the next. When replacing, the list shows what the
+lines will be: `Space` leaves one out, `r` replaces it alone and `a` all.
 
 **Terminal** (`Space T`): your login shell on a pseudo-terminal, so that `vim`, `htop` or `tmux` work
 in it. `Esc` returns to the editor, or `Ctrl+\` when a full-screen program is running; `PgUp` scrolls

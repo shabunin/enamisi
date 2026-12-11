@@ -49,7 +49,7 @@ func (a *App) liveBufferContentsMap() map[string]string {
 }
 
 // ============================================================================
-// 1. SEARCH EVERYWHERE (Space / or Space Space or :se) & RECENT LOCATIONS (:recent / Space E)
+// 1. SEARCH EVERYWHERE (Space Space or :se) & RECENT LOCATIONS (:recent / Space E)
 // ============================================================================
 
 // OpenSearchEverywhere opens the unified JetBrains "Search Everywhere" modal across Files, AST Symbols,

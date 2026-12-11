@@ -64,6 +64,9 @@ func (a *App) paste(text string) {
 	case OverlayDebugEval:
 		a.DebugEvalQuery += oneLine(text)
 		return
+	case OverlayFindInFiles:
+		a.pasteFind(text)
+		return
 	case OverlayGotoFile, OverlayGotoSymbol, OverlayFind, OverlayRefs, OverlayExCmd, OverlayBuffers, OverlayTargets, OverlaySearchEverywhere:
 		if a.Overlay == OverlayExCmd {
 			a.editCommandLine(oneLine(text))

@@ -1334,8 +1334,14 @@ func (a *App) dispatchSpaceLeader(raw string) {
 		a.ShrinkSelection()
 	case ",":
 		a.OpenSettings()
-	case "/", " ":
+	case " ":
 		a.OpenSearchEverywhere()
+	case "/":
+		a.OpenFindInFiles("", false)
+	case "R":
+		a.OpenFindInFiles("", true)
+	case "*":
+		a.findWord()
 	case "E":
 		a.OpenRecentLocations()
 	case "h":

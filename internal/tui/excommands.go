@@ -672,6 +672,14 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.GotoDefinition()
 	case "refs":
 		a.OpenFindReferences()
+	case "grep":
+		a.OpenFindInFiles(arg, false)
+	case "replace":
+		a.OpenFindInFiles(arg, true)
+	case "cnext", "cn":
+		a.nextFound(1)
+	case "cprev", "cprevious", "cp":
+		a.nextFound(-1)
 	case "typedef":
 		a.GotoTypeDefinition()
 	case "implement", "extract-interface", "fillstruct", "inline", "safe-delete", "move":

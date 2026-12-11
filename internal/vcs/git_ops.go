@@ -138,6 +138,21 @@ func GitAvailable() bool {
 	return platform.ResolveTool("git") != ""
 }
 
+// GitIgnored returns the files and directories below dir that Git is told to ignore.
+func GitIgnored(dir string) map[string]bool {
+	out, _, err := runGit(dir, 10*time.Second, "", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil // it is not a repository, for example
+	}
+	ignored := make(map[string]bool)
+	for name := range strings.SplitSeq(out, "\x00") {
+		if name != "" {
+			ignored[filepath.Join(dir, filepath.FromSlash(name))] = true
+		}
+	}
+	return ignored
+}
+
 // GitStatus queries real repository status (`git status --porcelain=v2 --branch`) for projectRoot.
 func GitStatus(projectRoot string) GitRepoStatus {
 	st := GitRepoStatus{GitInstalled: GitAvailable()}

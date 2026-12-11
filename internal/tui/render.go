@@ -1871,6 +1871,9 @@ func (a *App) renderOverlay() string {
 	case OverlayRename:
 		return a.renderRenameOverlay()
 
+	case OverlayFindInFiles:
+		return a.renderFindInFiles()
+
 	case OverlaySettings:
 		return a.renderSettingsOverlay()
 

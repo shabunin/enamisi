@@ -69,6 +69,11 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		if kind == "wheel-down" {
 			delta = 3
 		}
+		if a.Overlay == OverlayFindInFiles {
+			a.moveFind(delta)
+			a.Render()
+			return
+		}
 		if a.scrollPanelAt(col, row, delta) {
 			a.Render()
 		}
@@ -306,7 +311,7 @@ func (a *App) executeHitbox(hb Hitbox) {
 		}
 		return
 	}
-	if a.handleSettingsHitbox(hb) {
+	if a.handleSettingsHitbox(hb) || a.handleFindHitbox(hb) {
 		return
 	}
 	if a.handleBgTasksHitbox(hb) {

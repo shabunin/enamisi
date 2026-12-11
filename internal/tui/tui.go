@@ -49,6 +49,7 @@ const (
 	OverlayRename           OverlayMode = "rename"
 	OverlaySettings         OverlayMode = "settings"
 	OverlaySearchEverywhere OverlayMode = "search-everywhere"
+	OverlayFindInFiles      OverlayMode = "find-in-files"
 	OverlayCallHierarchy    OverlayMode = "call-hierarchy"
 	OverlayImplementations  OverlayMode = "implementations"
 	OverlayLocalHistory     OverlayMode = "local-history"
@@ -240,6 +241,9 @@ type App struct {
 	refreshSeq      uint64
 	goDiagSeq       uint64
 	cSeq            uint64 // counts the questions about C files
+	Find            findState
+	found           []PaletteItem // places that g] and g[ go to
+	foundIdx        int           // where they went last, or -1
 	slowGoDirs      map[string]bool
 	gitBusy         string // Git operation in progress
 
