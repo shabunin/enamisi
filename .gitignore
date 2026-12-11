@@ -1,0 +1,7 @@
+/bin/
+/dist/
+*.test
+*.out
+*.prof
+*.wasm
+.charm-ide.json.bak

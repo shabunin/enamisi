@@ -1,0 +1,517 @@
+package tui
+
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"charm-ide/internal/analysis"
+)
+
+var cSyntaxKeywords = map[string]bool{
+	"auto": true, "break": true, "case": true, "const": true, "continue": true,
+	"default": true, "do": true, "else": true, "enum": true, "extern": true,
+	"for": true, "goto": true, "if": true, "inline": true, "register": true,
+	"return": true, "sizeof": true, "static": true, "struct": true, "switch": true,
+	"typedef": true, "union": true, "volatile": true, "while": true, "NULL": true,
+	"true": true, "false": true,
+}
+
+var cSyntaxTypes = map[string]bool{
+	"void": true, "char": true, "short": true, "int": true, "long": true,
+	"float": true, "double": true, "signed": true, "unsigned": true, "bool": true,
+	"size_t": true, "ssize_t": true, "int8_t": true, "int16_t": true, "int32_t": true,
+	"int64_t": true, "uint8_t": true, "uint16_t": true, "uint32_t": true, "uint64_t": true,
+	"uintptr_t": true, "FILE": true,
+}
+
+var pySyntaxKeywords = map[string]bool{
+	"False": true, "None": true, "True": true, "and": true, "as": true, "assert": true,
+	"async": true, "await": true, "break": true, "class": true, "continue": true,
+	"def": true, "del": true, "elif": true, "else": true, "except": true, "finally": true,
+	"for": true, "from": true, "global": true, "if": true, "import": true, "in": true,
+	"is": true, "lambda": true, "nonlocal": true, "not": true, "or": true, "pass": true,
+	"raise": true, "return": true, "try": true, "while": true, "with": true, "yield": true,
+	"self": true,
+}
+
+var pySyntaxTypes = map[string]bool{
+	"int": true, "float": true, "str": true, "bool": true, "list": true, "dict": true,
+	"set": true, "tuple": true, "bytes": true, "object": true, "Exception": true,
+	"print": true, "len": true, "range": true, "enumerate": true, "zip": true, "sum": true,
+}
+
+var asmSyntaxOpcodes = map[string]bool{
+	"mov": true, "movq": true, "movl": true, "movb": true, "movzx": true, "movsx": true,
+	"lea": true, "leaq": true, "add": true, "addq": true, "sub": true, "subq": true,
+	"imul": true, "mul": true, "idiv": true, "div": true, "inc": true, "dec": true,
+	"neg": true, "not": true, "and": true, "or": true, "xor": true, "xorq": true,
+	"shl": true, "shr": true, "sar": true, "rol": true, "ror": true,
+	"cmp": true, "cmpq": true, "test": true, "jmp": true, "je": true, "jne": true,
+	"jz": true, "jnz": true, "jg": true, "jge": true, "jl": true, "jle": true,
+	"ja": true, "jae": true, "jb": true, "jbe": true, "call": true, "ret": true,
+	"push": true, "pushq": true, "pop": true, "popq": true, "syscall": true, "int": true,
+	"nop": true, "hlt": true, "leave": true, "enter": true, "cdq": true, "cqo": true,
+	"ldr": true, "str": true, "bl": true, "b": true, "beq": true, "bne": true, "svc": true,
+}
+
+var asmSyntaxRegs = map[string]bool{
+	"rax": true, "eax": true, "ax": true, "al": true, "ah": true,
+	"rbx": true, "ebx": true, "bx": true, "bl": true,
+	"rcx": true, "ecx": true, "cx": true, "cl": true,
+	"rdx": true, "edx": true, "dx": true, "dl": true,
+	"rsi": true, "esi": true, "si": true, "rdi": true, "edi": true, "di": true,
+	"rsp": true, "esp": true, "sp": true, "rbp": true, "ebp": true, "bp": true,
+	"rip": true, "eip": true, "rflags": true,
+	"r8": true, "r9": true, "r10": true, "r11": true, "r12": true, "r13": true, "r14": true, "r15": true,
+	"r8d": true, "r9d": true, "r10d": true, "r11d": true, "r12d": true, "r13d": true, "r14d": true, "r15d": true,
+	"xmm0": true, "xmm1": true, "xmm2": true, "xmm3": true,
+	"x0": true, "x1": true, "x2": true, "x3": true, "x4": true, "x8": true, "lr": true, "xzr": true,
+}
+
+var asmSyntaxDirectives = map[string]bool{
+	"section": true, "global": true, "globl": true, "extern": true, "text": true,
+	"data": true, "bss": true, "rodata": true, "db": true, "dw": true, "dd": true, "dq": true,
+	"resb": true, "resw": true, "resd": true, "resq": true, "equ": true, "set": true,
+	"asciz": true, "ascii": true, "string": true, "quad": true, "long": true, "byte": true,
+	"align": true, "intel_syntax": true, "bits": true, "qword": true, "dword": true, "ptr": true,
+}
+
+// HighlightLineForFile renders syntax-highlighted code for ASM, C, Go, or Python with cursor, selection, search, and linked jump hints.
+func HighlightLineForFile(filePath, raw string, selStart, selEnd int, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
+	return HighlightLineWithContext(filePath, raw, selStart, selEnd, -1, -1, "", cursorCol, showCursor, findQuery, inlineHints)
+}
+
+// HighlightLineWithContext renders syntax-highlighted code for ASM, C, Go, or Python with active cursor-token highlight,
+// matching identifier occurrence highlight, visual selection, cursor, search, and jump hints.
+func HighlightLineWithContext(filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
+	lang := analysis.DetectLang(filePath)
+	if lang == analysis.LangGo || lang == analysis.LangOther {
+		return HighlightGoLineWithContext(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints)
+	}
+	return highlightMultiLangLine(lang, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints)
+}
+
+func highlightMultiLangLine(lang analysis.Lang, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
+	th := currentTheme()
+	tw := currentTabWidth()
+	expanded := strings.ReplaceAll(raw, "\t", currentTabSpaces())
+	if expanded == "" {
+		if showCursor {
+			return th.CursorBgFg + " \x1b[0m"
+		}
+		if selStart >= 0 && selEnd >= selStart {
+			return th.SelBg + " \x1b[0m"
+		}
+		return ""
+	}
+
+	mapCol := func(orig int) int {
+		return mapByteColToExpandedRuneIdx(raw, orig, tw)
+	}
+
+	expSelStart, expSelEnd := -1, -1
+	if selStart >= 0 && selEnd > selStart {
+		expSelStart = mapCol(selStart)
+		expSelEnd = mapCol(selEnd)
+	}
+	expTokStart, expTokEnd := -1, -1
+	if tokStart >= 0 && tokEnd > tokStart {
+		expTokStart = mapCol(tokStart)
+		expTokEnd = mapCol(tokEnd)
+	}
+	expCursor := -1
+	if showCursor {
+		expCursor = mapCol(cursorCol)
+	}
+
+	runes := []rune(expanded)
+	fg := make([]string, len(runes))
+	for i := range fg {
+		fg[i] = th.Ident
+	}
+
+	switch lang {
+	case analysis.LangC:
+		colorizeCLine(runes, fg)
+	case analysis.LangPython:
+		colorizePythonLine(runes, fg)
+	case analysis.LangASM:
+		colorizeAsmLine(runes, fg)
+	}
+
+	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints)
+}
+
+func colorizeCLine(runes []rune, fg []string) {
+	th := currentTheme()
+	trimmed := strings.TrimSpace(string(runes))
+	if strings.HasPrefix(trimmed, "#") {
+		for i := range fg {
+			fg[i] = th.Preproc
+		}
+		return
+	}
+	i := 0
+	for i < len(runes) {
+		if runes[i] == '/' && i+1 < len(runes) && runes[i+1] == '/' {
+			for j := i; j < len(runes); j++ {
+				fg[j] = th.Comment
+			}
+			break
+		}
+		if runes[i] == '/' && i+1 < len(runes) && runes[i+1] == '*' {
+			for i < len(runes) {
+				fg[i] = th.Comment
+				if runes[i] == '*' && i+1 < len(runes) && runes[i+1] == '/' {
+					fg[i+1] = th.Comment
+					i += 2
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if runes[i] == '"' || runes[i] == '\'' {
+			q := runes[i]
+			fg[i] = th.String
+			i++
+			for i < len(runes) {
+				fg[i] = th.String
+				if runes[i] == '\\' && i+1 < len(runes) {
+					i++
+					fg[i] = th.String
+					i++
+					continue
+				}
+				if runes[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if unicode.IsDigit(runes[i]) && (i == 0 || !unicode.IsLetter(runes[i-1])) {
+			for i < len(runes) && (unicode.IsDigit(runes[i]) || runes[i] == '.' || runes[i] == 'x' || runes[i] == 'X' || (runes[i] >= 'a' && runes[i] <= 'f') || (runes[i] >= 'A' && runes[i] <= 'F') || runes[i] == 'u' || runes[i] == 'U' || runes[i] == 'l' || runes[i] == 'L') {
+				fg[i] = th.Number
+				i++
+			}
+			continue
+		}
+		if unicode.IsLetter(runes[i]) || runes[i] == '_' {
+			start := i
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_') {
+				i++
+			}
+			word := string(runes[start:i])
+			color := th.Ident
+			if cSyntaxKeywords[word] {
+				color = th.Keyword
+			} else if cSyntaxTypes[word] {
+				color = th.Type
+			} else if i < len(runes) && runes[i] == '(' {
+				color = th.Func
+			} else if len(word) > 1 && word == strings.ToUpper(word) {
+				color = th.Upper
+			}
+			for j := start; j < i; j++ {
+				fg[j] = color
+			}
+			continue
+		}
+		i++
+	}
+}
+
+func colorizePythonLine(runes []rune, fg []string) {
+	th := currentTheme()
+	i := 0
+	for i < len(runes) {
+		if runes[i] == '#' {
+			for j := i; j < len(runes); j++ {
+				fg[j] = th.Comment
+			}
+			break
+		}
+		if runes[i] == '@' && (i == 0 || unicode.IsSpace(runes[i-1])) {
+			for i < len(runes) && !unicode.IsSpace(runes[i]) {
+				fg[i] = th.Number
+				i++
+			}
+			continue
+		}
+		if runes[i] == '"' || runes[i] == '\'' {
+			q := runes[i]
+			fg[i] = th.String
+			i++
+			for i < len(runes) {
+				fg[i] = th.String
+				if runes[i] == '\\' && i+1 < len(runes) {
+					i++
+					fg[i] = th.String
+					i++
+					continue
+				}
+				if runes[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		if unicode.IsDigit(runes[i]) && (i == 0 || !unicode.IsLetter(runes[i-1])) {
+			for i < len(runes) && (unicode.IsDigit(runes[i]) || runes[i] == '.' || runes[i] == '_') {
+				fg[i] = th.Number
+				i++
+			}
+			continue
+		}
+		if unicode.IsLetter(runes[i]) || runes[i] == '_' {
+			start := i
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_') {
+				i++
+			}
+			word := string(runes[start:i])
+			color := th.Ident
+			if pySyntaxKeywords[word] {
+				color = th.Keyword
+			} else if pySyntaxTypes[word] {
+				color = th.Type
+			} else if i < len(runes) && runes[i] == '(' {
+				color = th.Func
+			} else if len(word) > 0 && unicode.IsUpper(rune(word[0])) {
+				color = th.Upper
+			}
+			for j := start; j < i; j++ {
+				fg[j] = color
+			}
+			continue
+		}
+		i++
+	}
+}
+
+func colorizeAsmLine(runes []rune, fg []string) {
+	th := currentTheme()
+	i := 0
+	for i < len(runes) {
+		if runes[i] == ';' || runes[i] == '#' || (runes[i] == '/' && i+1 < len(runes) && runes[i+1] == '/') {
+			for j := i; j < len(runes); j++ {
+				fg[j] = th.Comment
+			}
+			break
+		}
+		if runes[i] == '"' || runes[i] == '\'' {
+			q := runes[i]
+			fg[i] = th.String
+			i++
+			for i < len(runes) {
+				fg[i] = th.String
+				if runes[i] == q {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		// AT&T register (%rax) or immediate ($0x10)
+		if runes[i] == '%' {
+			start := i
+			i++
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i])) {
+				i++
+			}
+			for j := start; j < i; j++ {
+				fg[j] = "\x1b[1m" + th.Type
+			}
+			continue
+		}
+		if runes[i] == '$' {
+			start := i
+			i++
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_' || runes[i] == '-') {
+				i++
+			}
+			for j := start; j < i; j++ {
+				fg[j] = th.Number
+			}
+			continue
+		}
+		// Directives (.text, .globl, .equ) or local labels (.loop:)
+		if runes[i] == '.' {
+			start := i
+			i++
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_') {
+				i++
+			}
+			word := strings.ToLower(string(runes[start+1 : i]))
+			color := th.Preproc
+			if i < len(runes) && runes[i] == ':' {
+				color = "\x1b[1m" + th.Upper
+				i++
+			} else if !asmSyntaxDirectives[word] {
+				color = th.Upper
+			}
+			for j := start; j < i; j++ {
+				fg[j] = color
+			}
+			continue
+		}
+		if unicode.IsDigit(runes[i]) && (i == 0 || !unicode.IsLetter(runes[i-1])) {
+			for i < len(runes) && (unicode.IsDigit(runes[i]) || runes[i] == 'x' || runes[i] == 'X' || (runes[i] >= 'a' && runes[i] <= 'f') || (runes[i] >= 'A' && runes[i] <= 'F') || runes[i] == 'h') {
+				fg[i] = th.Number
+				i++
+			}
+			continue
+		}
+		if unicode.IsLetter(runes[i]) || runes[i] == '_' {
+			start := i
+			for i < len(runes) && (unicode.IsLetter(runes[i]) || unicode.IsDigit(runes[i]) || runes[i] == '_') {
+				i++
+			}
+			word := string(runes[start:i])
+			lower := strings.ToLower(word)
+			color := th.Ident
+			if i < len(runes) && runes[i] == ':' {
+				color = "\x1b[1m" + th.Upper
+				i++
+			} else if asmSyntaxOpcodes[lower] {
+				color = "\x1b[1m" + th.Keyword
+			} else if asmSyntaxRegs[lower] {
+				color = "\x1b[1m" + th.Type
+			} else if asmSyntaxDirectives[lower] {
+				color = th.Preproc
+			}
+			for j := start; j < i; j++ {
+				fg[j] = color
+			}
+			continue
+		}
+		i++
+	}
+}
+
+func composeHighlightedRunesEx(
+	expanded string,
+	runes []rune,
+	fg []string,
+	expSelStart, expSelEnd int,
+	expTokStart, expTokEnd int,
+	matchWord string,
+	expCursor int,
+	showCursor bool,
+	findQuery string,
+	inlineHints map[int]InlineHint,
+) string {
+	th := currentTheme()
+	findBg := make([]bool, len(runes))
+	if findQuery != "" {
+		lowerLine := strings.ToLower(expanded)
+		lowerQ := strings.ToLower(findQuery)
+		off := 0
+		for {
+			idx := strings.Index(lowerLine[off:], lowerQ)
+			if idx < 0 {
+				break
+			}
+			rStart := utf8.RuneCountInString(lowerLine[:off+idx])
+			rLen := utf8.RuneCountInString(lowerQ)
+			for k := rStart; k < rStart+rLen && k < len(findBg); k++ {
+				findBg[k] = true
+			}
+			off += idx + len(lowerQ)
+			if off >= len(lowerLine) {
+				break
+			}
+		}
+	}
+
+	// Highlight whole-word occurrences of the active cursor token softly across the pane
+	var occBg []bool
+	if len(matchWord) >= 2 && len(inlineHints) == 0 {
+		occBg = make([]bool, len(runes))
+		isID := func(r rune) bool {
+			return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+		}
+		for i := 0; i < len(runes); {
+			if isID(runes[i]) {
+				st := i
+				for i < len(runes) && isID(runes[i]) {
+					i++
+				}
+				if string(runes[st:i]) == matchWord {
+					for k := st; k < i; k++ {
+						occBg[k] = true
+					}
+				}
+				continue
+			}
+			i++
+		}
+	}
+
+	var linkBg []string
+	if len(inlineHints) > 0 {
+		linkBg = make([]string, len(runes))
+		for startCol, h := range inlineHints {
+			if h.LinkBgANSI == "" || h.SymbolLen <= 0 {
+				continue
+			}
+			for k := startCol; k < startCol+h.SymbolLen && k < len(linkBg); k++ {
+				if k >= 0 {
+					linkBg[k] = h.LinkBgANSI
+				}
+			}
+		}
+	}
+
+	var out strings.Builder
+	for idx, r := range runes {
+		if len(inlineHints) > 0 {
+			if h, ok := inlineHints[idx]; ok {
+				out.WriteString(h.Badge)
+			}
+		}
+		if idx == expCursor {
+			out.WriteString(th.CursorBgFg)
+			out.WriteRune(r)
+			out.WriteString("\x1b[0m")
+		} else if expSelStart >= 0 && idx >= expSelStart && idx < expSelEnd {
+			out.WriteString(th.SelBg + "\x1b[38;5;255m")
+			out.WriteRune(r)
+			out.WriteString("\x1b[0m")
+		} else if findBg[idx] {
+			out.WriteString("\x1b[48;5;136;38;5;16m")
+			out.WriteRune(r)
+			out.WriteString("\x1b[0m")
+		} else if len(linkBg) > 0 && linkBg[idx] != "" {
+			out.WriteString(linkBg[idx])
+			out.WriteString(fg[idx])
+			out.WriteRune(r)
+			out.WriteString("\x1b[0m")
+		} else if expTokStart >= 0 && idx >= expTokStart && idx < expTokEnd {
+			// Active token under cursor: crisp teal tint + underline so current token stands out clearly!
+			out.WriteString("\x1b[48;5;23;4m")
+			out.WriteString(fg[idx])
+			out.WriteRune(r)
+			out.WriteString("\x1b[0m")
+		} else if len(occBg) > 0 && occBg[idx] {
+			// Subtle occurrence glow for other instances of the same identifier
+			out.WriteString("\x1b[48;5;238m")
+			out.WriteString(fg[idx])
+			out.WriteRune(r)
+			out.WriteString("\x1b[0m")
+		} else {
+			out.WriteString(fg[idx])
+			out.WriteRune(r)
+		}
+	}
+	if showCursor && expCursor >= len(runes) {
+		out.WriteString(th.CursorBgFg + " \x1b[0m")
+	}
+	out.WriteString("\x1b[0m")
+	return out.String()
+}

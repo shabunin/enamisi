@@ -1,0 +1,625 @@
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+// Config holds all persistent CharmIDE user & workspace settings.
+// Stored as human-editable JSON at ~/.config/charm-ide/config.json (or %APPDATA%\charm-ide\config.json on Windows)
+// with optional per-project overrides in <projectRoot>/.charm-ide.json.
+type Config struct {
+	// Appearance & Theme
+	Theme                string `json:"theme"`
+	FontSize             int    `json:"font_size"`
+	LineNumbers          string `json:"line_numbers"` // "absolute", "relative", "hybrid", "off"
+	ShowCodeLenses       bool   `json:"show_code_lenses"`
+	HighlightOccurrences bool   `json:"highlight_occurrences"`
+	HighlightCurrentLine bool   `json:"highlight_current_line"`
+
+	// Editor & Editing
+	TabWidth               int  `json:"tab_width"` // 2, 4, 8
+	ExpandTabs             bool `json:"expand_tabs"`
+	FormatOnSave           bool `json:"format_on_save"`
+	TrimTrailingWhitespace bool `json:"trim_trailing_whitespace"`
+	EnsureFinalNewline     bool `json:"ensure_final_newline"`
+	ScrollOff              int  `json:"scroll_off"` // 0..10
+
+	// Layout & Workspace
+	ShowSidebar     bool `json:"show_sidebar"`
+	ShowBottomPanel bool `json:"show_bottom_panel"`
+	SidebarWidth    int  `json:"sidebar_width"` // 0 = auto, or 18..48
+	BottomHeight    int  `json:"bottom_height"` // 0 = auto, or 6..24
+
+	// Diagnostics & Toolchains
+	LiveDiagnostics bool   `json:"live_diagnostics"`
+	AutoSaveOnRun   bool   `json:"auto_save_on_run"`
+	PreferDebugger  string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
+}
+
+// ValidThemes lists all built-in 256-color terminal palettes.
+var ValidThemes = []string{"charm", "tokyo-night", "gruvbox", "catppuccin", "monokai", "nord"}
+
+// ValidLineNumberModes lists supported gutter line numbering styles.
+var ValidLineNumberModes = []string{"absolute", "relative", "hybrid", "off"}
+
+// ValidDebuggers lists supported debugger backend preferences.
+var ValidDebuggers = []string{"auto", "dlv", "gdb", "lldb"}
+
+// Default returns the canonical out-of-the-box CharmIDE configuration.
+func Default() Config {
+	return Config{
+		Theme:                  "charm",
+		FontSize:               14,
+		LineNumbers:            "absolute",
+		ShowCodeLenses:         true,
+		HighlightOccurrences:   true,
+		HighlightCurrentLine:   true,
+		TabWidth:               4,
+		ExpandTabs:             false,
+		FormatOnSave:           false,
+		TrimTrailingWhitespace: true,
+		EnsureFinalNewline:     true,
+		ScrollOff:              3,
+		ShowSidebar:            true,
+		ShowBottomPanel:        true,
+		SidebarWidth:           0,
+		BottomHeight:           0,
+		LiveDiagnostics:        true,
+		AutoSaveOnRun:          true,
+		PreferDebugger:         "auto",
+	}
+}
+
+// Normalize clamps and validates every field in Config to safe, supported values.
+func (c *Config) Normalize() {
+	if !containsStr(ValidThemes, c.Theme) {
+		c.Theme = "charm"
+	}
+	if c.FontSize < 9 || c.FontSize > 32 {
+		c.FontSize = 14
+	}
+	if !containsStr(ValidLineNumberModes, c.LineNumbers) {
+		c.LineNumbers = "absolute"
+	}
+	if c.TabWidth != 2 && c.TabWidth != 4 && c.TabWidth != 8 {
+		if c.TabWidth <= 2 {
+			c.TabWidth = 2
+		} else if c.TabWidth >= 6 {
+			c.TabWidth = 8
+		} else {
+			c.TabWidth = 4
+		}
+	}
+	if c.ScrollOff < 0 {
+		c.ScrollOff = 0
+	}
+	if c.ScrollOff > 10 {
+		c.ScrollOff = 10
+	}
+	if c.SidebarWidth != 0 {
+		if c.SidebarWidth < 18 {
+			c.SidebarWidth = 18
+		}
+		if c.SidebarWidth > 48 {
+			c.SidebarWidth = 48
+		}
+	}
+	if c.BottomHeight != 0 {
+		if c.BottomHeight < 6 {
+			c.BottomHeight = 6
+		}
+		if c.BottomHeight > 24 {
+			c.BottomHeight = 24
+		}
+	}
+	if !containsStr(ValidDebuggers, c.PreferDebugger) {
+		c.PreferDebugger = "auto"
+	}
+}
+
+// GlobalPath resolves the user's persistent config file path across Linux, macOS, FreeBSD, and Windows.
+func GlobalPath() string {
+	if env := strings.TrimSpace(os.Getenv("CHARM_IDE_CONFIG")); env != "" {
+		return env
+	}
+	if runtime.GOOS != "windows" {
+		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+			return filepath.Join(xdg, "charm-ide", "config.json")
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, ".config", "charm-ide", "config.json")
+		}
+	}
+	if dir, err := os.UserConfigDir(); err == nil && dir != "" {
+		return filepath.Join(dir, "charm-ide", "config.json")
+	}
+	return filepath.Join(os.TempDir(), "charm-ide-config.json")
+}
+
+// ProjectPath returns the optional workspace-local override path (<projectRoot>/.charm-ide.json).
+func ProjectPath(projectRoot string) string {
+	if strings.TrimSpace(projectRoot) == "" {
+		return ""
+	}
+	return filepath.Join(projectRoot, ".charm-ide.json")
+}
+
+// LoadResult tracks loaded Config plus which files were read.
+type LoadResult struct {
+	Config        Config
+	GlobalPath    string
+	GlobalLoaded  bool
+	ProjectPath   string
+	ProjectLoaded bool
+	Err           error
+}
+
+// Load reads defaults, overlays the global user config file if it exists,
+// and then overlays <projectRoot>/.charm-ide.json if present.
+func Load(projectRoot string) LoadResult {
+	res := LoadResult{
+		Config:      Default(),
+		GlobalPath:  GlobalPath(),
+		ProjectPath: ProjectPath(projectRoot),
+	}
+
+	if data, err := os.ReadFile(res.GlobalPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+		if uerr := json.Unmarshal(data, &res.Config); uerr != nil {
+			res.Err = fmt.Errorf("parse %s: %w", res.GlobalPath, uerr)
+		} else {
+			res.GlobalLoaded = true
+		}
+	}
+
+	if res.ProjectPath != "" && res.ProjectPath != res.GlobalPath {
+		if data, err := os.ReadFile(res.ProjectPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+			if uerr := json.Unmarshal(data, &res.Config); uerr != nil {
+				res.Err = fmt.Errorf("parse %s: %w", res.ProjectPath, uerr)
+			} else {
+				res.ProjectLoaded = true
+			}
+		}
+	}
+
+	// Environment override for terminal font size (if user explicitly exported CHARM_FONT_SIZE)
+	if rawFont := os.Getenv("CHARM_FONT_SIZE"); rawFont != "" && !res.GlobalLoaded && !res.ProjectLoaded {
+		if n, err := strconv.Atoi(rawFont); err == nil && n >= 9 && n <= 32 {
+			res.Config.FontSize = n
+		}
+	}
+
+	res.Config.Normalize()
+	return res
+}
+
+// Save writes cfg atomically as formatted JSON to path (defaulting to GlobalPath() when path == "").
+func Save(path string, cfg Config) error {
+	if path == "" {
+		path = GlobalPath()
+	}
+	cfg.Normalize()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return os.WriteFile(path, data, 0o644)
+	}
+	return nil
+}
+
+// EnsureFile creates GlobalPath() with defaults if it does not yet exist and returns its path.
+func EnsureFile(cfg Config) (string, error) {
+	p := GlobalPath()
+	if _, err := os.Stat(p); os.IsNotExist(err) {
+		if serr := Save(p, cfg); serr != nil {
+			return p, serr
+		}
+	}
+	return p, nil
+}
+
+// SettingSpec describes one user-facing configurable option for UI menus, :set, and CLI.
+type SettingSpec struct {
+	Key         string
+	Label       string
+	Category    string
+	Type        string // "bool", "enum", "int"
+	Description string
+	Options     []string
+	Min         int
+	Max         int
+	Step        int
+}
+
+// Specs returns the ordered list of all configurable settings.
+func Specs() []SettingSpec {
+	return []SettingSpec{
+		// Appearance
+		{Key: "theme", Label: "Color Theme", Category: "Appearance", Type: "enum", Options: ValidThemes, Description: "Live 256-color terminal theme palette"},
+		{Key: "font_size", Label: "Font Size", Category: "Appearance", Type: "int", Min: 9, Max: 32, Step: 1, Description: "Terminal font size (9–32 px)"},
+		{Key: "line_numbers", Label: "Line Numbers", Category: "Appearance", Type: "enum", Options: ValidLineNumberModes, Description: "absolute, relative, hybrid, or off"},
+		{Key: "show_code_lenses", Label: "Code Lenses", Category: "Appearance", Type: "bool", Description: "Inline Run / Debug / Bench badges"},
+		{Key: "highlight_occurrences", Label: "Highlight Occurrences", Category: "Appearance", Type: "bool", Description: "Highlight matching symbol tokens"},
+		{Key: "highlight_current_line", Label: "Highlight Current Line", Category: "Appearance", Type: "bool", Description: "Highlight active cursor line"},
+
+		// Editor
+		{Key: "tab_width", Label: "Tab Width", Category: "Editor", Type: "enum", Options: []string{"2", "4", "8"}, Description: "Tab and indent width"},
+		{Key: "expand_tabs", Label: "Expand Tabs", Category: "Editor", Type: "bool", Description: "Insert spaces on Tab"},
+		{Key: "format_on_save", Label: "Format on Save", Category: "Editor", Type: "bool", Description: "Format file on :w (gofmt / ruff / clang-format)"},
+		{Key: "trim_trailing_whitespace", Label: "Trim Trailing Spaces", Category: "Editor", Type: "bool", Description: "Strip trailing spaces on save"},
+		{Key: "ensure_final_newline", Label: "Final Newline", Category: "Editor", Type: "bool", Description: "Ensure saved files end with newline"},
+		{Key: "scroll_off", Label: "Scroll Margin", Category: "Editor", Type: "int", Min: 0, Max: 10, Step: 1, Description: "Context lines kept around cursor"},
+
+		// Layout
+		{Key: "show_sidebar", Label: "Show Sidebar", Category: "Layout", Type: "bool", Description: "Open Explorer & Outline at startup"},
+		{Key: "show_bottom_panel", Label: "Show Bottom Panel", Category: "Layout", Type: "bool", Description: "Open bottom drawer at startup"},
+		{Key: "sidebar_width", Label: "Sidebar Width", Category: "Layout", Type: "int", Min: 0, Max: 48, Step: 2, Description: "Fixed width (0 = auto)"},
+		{Key: "bottom_height", Label: "Bottom Height", Category: "Layout", Type: "int", Min: 0, Max: 24, Step: 1, Description: "Fixed height (0 = auto)"},
+
+		// Toolchain
+		{Key: "live_diagnostics", Label: "Live Diagnostics", Category: "Toolchain", Type: "bool", Description: "Run go/parser, python3 ast, gcc & as checks"},
+		{Key: "auto_save_on_run", Label: "Auto-Save on Run", Category: "Toolchain", Type: "bool", Description: "Save buffer before Run, Debug, or Test"},
+		{Key: "prefer_debugger", Label: "Debugger", Category: "Toolchain", Type: "enum", Options: ValidDebuggers, Description: "auto, dlv, gdb, or lldb"},
+	}
+}
+
+// CanonicalKey resolves Vim-style aliases (e.g. "rnu", "relativenumber", "ts", "tabstop", "et", "so") to config keys.
+func CanonicalKey(raw string) (key string, negated bool) {
+	k := strings.ToLower(strings.TrimSpace(raw))
+	k = strings.ReplaceAll(k, "-", "_")
+	if strings.HasPrefix(k, "no") && len(k) > 2 {
+		base := k[2:]
+		switch base {
+		case "number", "nu", "relativenumber", "rnu", "expandtab", "et", "expand_tabs",
+			"format_on_save", "fos", "show_code_lenses", "lenses", "highlight_occurrences",
+			"highlight_current_line", "cursorline", "cul", "trim_trailing_whitespace",
+			"ensure_final_newline", "show_sidebar", "show_bottom_panel",
+			"live_diagnostics", "auto_save_on_run":
+			negated = true
+			k = base
+		}
+	}
+	aliases := map[string]string{
+		"colorscheme":    "theme",
+		"colors":         "theme",
+		"font":           "font_size",
+		"fontsize":       "font_size",
+		"number":         "line_numbers",
+		"nu":             "line_numbers",
+		"rnu":            "line_numbers",
+		"relativenumber": "line_numbers",
+		"lenses":         "show_code_lenses",
+		"codelenses":     "show_code_lenses",
+		"cursorline":     "highlight_current_line",
+		"cul":            "highlight_current_line",
+		"occurrences":    "highlight_occurrences",
+		"ts":             "tab_width",
+		"tabstop":        "tab_width",
+		"sw":             "tab_width",
+		"shiftwidth":     "tab_width",
+		"et":             "expand_tabs",
+		"expandtab":      "expand_tabs",
+		"fos":            "format_on_save",
+		"trim":           "trim_trailing_whitespace",
+		"newline":        "ensure_final_newline",
+		"so":             "scroll_off",
+		"scrolloff":      "scroll_off",
+		"sidebar":        "show_sidebar",
+		"bottom":         "show_bottom_panel",
+		"diagnostics":    "live_diagnostics",
+		"autosave":       "auto_save_on_run",
+		"debugger":       "prefer_debugger",
+	}
+	if mapped, ok := aliases[k]; ok {
+		return mapped, negated
+	}
+	return k, negated
+}
+
+// GetString returns the formatted string value of setting key.
+func (c *Config) GetString(key string) (string, bool) {
+	k, _ := CanonicalKey(key)
+	switch k {
+	case "theme":
+		return c.Theme, true
+	case "font_size":
+		return strconv.Itoa(c.FontSize), true
+	case "line_numbers":
+		return c.LineNumbers, true
+	case "show_code_lenses":
+		return strconv.FormatBool(c.ShowCodeLenses), true
+	case "highlight_occurrences":
+		return strconv.FormatBool(c.HighlightOccurrences), true
+	case "highlight_current_line":
+		return strconv.FormatBool(c.HighlightCurrentLine), true
+	case "tab_width":
+		return strconv.Itoa(c.TabWidth), true
+	case "expand_tabs":
+		return strconv.FormatBool(c.ExpandTabs), true
+	case "format_on_save":
+		return strconv.FormatBool(c.FormatOnSave), true
+	case "trim_trailing_whitespace":
+		return strconv.FormatBool(c.TrimTrailingWhitespace), true
+	case "ensure_final_newline":
+		return strconv.FormatBool(c.EnsureFinalNewline), true
+	case "scroll_off":
+		return strconv.Itoa(c.ScrollOff), true
+	case "show_sidebar":
+		return strconv.FormatBool(c.ShowSidebar), true
+	case "show_bottom_panel":
+		return strconv.FormatBool(c.ShowBottomPanel), true
+	case "sidebar_width":
+		return strconv.Itoa(c.SidebarWidth), true
+	case "bottom_height":
+		return strconv.Itoa(c.BottomHeight), true
+	case "live_diagnostics":
+		return strconv.FormatBool(c.LiveDiagnostics), true
+	case "auto_save_on_run":
+		return strconv.FormatBool(c.AutoSaveOnRun), true
+	case "prefer_debugger":
+		return c.PreferDebugger, true
+	default:
+		return "", false
+	}
+}
+
+// SetByKey updates a setting from a string key + value (supports Vim-style flags like `relativenumber`, `noexpandtab`, `tab_width=2`).
+func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
+	lowerRaw := strings.ToLower(strings.TrimSpace(rawKey))
+	key, negated := CanonicalKey(rawKey)
+	val := strings.TrimSpace(rawVal)
+
+	// Special Vim shorthand flags for line_numbers
+	if key == "line_numbers" && val == "" {
+		switch lowerRaw {
+		case "relativenumber", "rnu":
+			c.LineNumbers = "relative"
+			return key, c.LineNumbers, nil
+		case "norelativenumber", "nornu":
+			c.LineNumbers = "absolute"
+			return key, c.LineNumbers, nil
+		case "number", "nu":
+			c.LineNumbers = "absolute"
+			return key, c.LineNumbers, nil
+		case "nonumber", "nonu":
+			c.LineNumbers = "off"
+			return key, c.LineNumbers, nil
+		}
+	}
+
+	parseBoolVal := func(cur bool) (bool, error) {
+		if val == "" {
+			if negated {
+				return false, nil
+			}
+			return true, nil
+		}
+		switch strings.ToLower(val) {
+		case "true", "on", "yes", "1":
+			return true, nil
+		case "false", "off", "no", "0":
+			return false, nil
+		case "toggle", "!":
+			return !cur, nil
+		default:
+			return cur, fmt.Errorf("expected bool (true/false/on/off), got %q", val)
+		}
+	}
+
+	switch key {
+	case "theme":
+		if !containsStr(ValidThemes, val) {
+			return key, "", fmt.Errorf("unknown theme %q (valid: %s)", val, strings.Join(ValidThemes, ", "))
+		}
+		c.Theme = val
+	case "font_size":
+		n, err := strconv.Atoi(strings.TrimSuffix(strings.ToLower(val), "px"))
+		if err != nil || n < 9 || n > 32 {
+			return key, "", fmt.Errorf("font_size must be 9..32, got %q", val)
+		}
+		c.FontSize = n
+	case "line_numbers":
+		if !containsStr(ValidLineNumberModes, val) {
+			return key, "", fmt.Errorf("line_numbers must be one of %s", strings.Join(ValidLineNumberModes, ", "))
+		}
+		c.LineNumbers = val
+	case "show_code_lenses":
+		b, err := parseBoolVal(c.ShowCodeLenses)
+		if err != nil {
+			return key, "", err
+		}
+		c.ShowCodeLenses = b
+	case "highlight_occurrences":
+		b, err := parseBoolVal(c.HighlightOccurrences)
+		if err != nil {
+			return key, "", err
+		}
+		c.HighlightOccurrences = b
+	case "highlight_current_line":
+		b, err := parseBoolVal(c.HighlightCurrentLine)
+		if err != nil {
+			return key, "", err
+		}
+		c.HighlightCurrentLine = b
+	case "tab_width":
+		n, err := strconv.Atoi(val)
+		if err != nil || (n != 2 && n != 4 && n != 8) {
+			return key, "", fmt.Errorf("tab_width must be 2, 4, or 8")
+		}
+		c.TabWidth = n
+	case "expand_tabs":
+		b, err := parseBoolVal(c.ExpandTabs)
+		if err != nil {
+			return key, "", err
+		}
+		c.ExpandTabs = b
+	case "format_on_save":
+		b, err := parseBoolVal(c.FormatOnSave)
+		if err != nil {
+			return key, "", err
+		}
+		c.FormatOnSave = b
+	case "trim_trailing_whitespace":
+		b, err := parseBoolVal(c.TrimTrailingWhitespace)
+		if err != nil {
+			return key, "", err
+		}
+		c.TrimTrailingWhitespace = b
+	case "ensure_final_newline":
+		b, err := parseBoolVal(c.EnsureFinalNewline)
+		if err != nil {
+			return key, "", err
+		}
+		c.EnsureFinalNewline = b
+	case "scroll_off":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 0 || n > 10 {
+			return key, "", fmt.Errorf("scroll_off must be 0..10")
+		}
+		c.ScrollOff = n
+	case "show_sidebar":
+		b, err := parseBoolVal(c.ShowSidebar)
+		if err != nil {
+			return key, "", err
+		}
+		c.ShowSidebar = b
+	case "show_bottom_panel":
+		b, err := parseBoolVal(c.ShowBottomPanel)
+		if err != nil {
+			return key, "", err
+		}
+		c.ShowBottomPanel = b
+	case "sidebar_width":
+		n, err := strconv.Atoi(val)
+		if err != nil || (n != 0 && (n < 18 || n > 48)) {
+			return key, "", fmt.Errorf("sidebar_width must be 0 (auto) or 18..48")
+		}
+		c.SidebarWidth = n
+	case "bottom_height":
+		n, err := strconv.Atoi(val)
+		if err != nil || (n != 0 && (n < 6 || n > 24)) {
+			return key, "", fmt.Errorf("bottom_height must be 0 (auto) or 6..24")
+		}
+		c.BottomHeight = n
+	case "live_diagnostics":
+		b, err := parseBoolVal(c.LiveDiagnostics)
+		if err != nil {
+			return key, "", err
+		}
+		c.LiveDiagnostics = b
+	case "auto_save_on_run":
+		b, err := parseBoolVal(c.AutoSaveOnRun)
+		if err != nil {
+			return key, "", err
+		}
+		c.AutoSaveOnRun = b
+	case "prefer_debugger":
+		if !containsStr(ValidDebuggers, val) {
+			return key, "", fmt.Errorf("prefer_debugger must be one of %s", strings.Join(ValidDebuggers, ", "))
+		}
+		c.PreferDebugger = val
+	default:
+		return key, "", fmt.Errorf("unknown setting %q (run :settings to view all)", rawKey)
+	}
+	c.Normalize()
+	out, _ := c.GetString(key)
+	return key, out, nil
+}
+
+// Step adjusts a setting forward (delta=+1) or backward (delta=-1) for interactive UI navigation.
+func (c *Config) Step(key string, delta int) (string, error) {
+	for _, sp := range Specs() {
+		if sp.Key != key {
+			continue
+		}
+		cur, _ := c.GetString(key)
+		switch sp.Type {
+		case "bool":
+			_, v, err := c.SetByKey(key, "toggle")
+			return v, err
+		case "enum":
+			idx := 0
+			for i, o := range sp.Options {
+				if o == cur {
+					idx = i
+					break
+				}
+			}
+			nextIdx := (idx + delta) % len(sp.Options)
+			if nextIdx < 0 {
+				nextIdx += len(sp.Options)
+			}
+			_, v, err := c.SetByKey(key, sp.Options[nextIdx])
+			return v, err
+		case "int":
+			n, _ := strconv.Atoi(cur)
+			step := sp.Step
+			if step <= 0 {
+				step = 1
+			}
+			next := n + delta*step
+			if key == "sidebar_width" && n == 0 && delta > 0 {
+				next = 24
+			} else if key == "sidebar_width" && next < 18 && next > 0 {
+				if delta < 0 {
+					next = 0
+				} else {
+					next = 18
+				}
+			} else if key == "bottom_height" && n == 0 && delta > 0 {
+				next = 10
+			} else if key == "bottom_height" && next < 6 && next > 0 {
+				if delta < 0 {
+					next = 0
+				} else {
+					next = 6
+				}
+			}
+			if next < sp.Min {
+				next = sp.Min
+			}
+			if next > sp.Max {
+				next = sp.Max
+			}
+			_, v, err := c.SetByKey(key, strconv.Itoa(next))
+			return v, err
+		}
+	}
+	return "", fmt.Errorf("unknown setting %q", key)
+}
+
+// ResetKey resets a single setting back to its default value.
+func (c *Config) ResetKey(key string) (string, error) {
+	def := Default()
+	val, ok := def.GetString(key)
+	if !ok {
+		return "", fmt.Errorf("unknown setting %q", key)
+	}
+	_, out, err := c.SetByKey(key, val)
+	return out, err
+}
+
+func containsStr(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
+}
