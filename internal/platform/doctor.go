@@ -165,6 +165,12 @@ func RunDoctor() *DoctorReport {
 		add(DoctorCheck{Category: "C Toolchain", Name: "nm", Status: StatusOptional, Required: false, Detail: "Symbol size inspection for C profiler"})
 	}
 
+	if bin := ResolveTool("clangd"); bin != "" {
+		add(DoctorCheck{Category: "C Toolchain", Name: "clangd", Status: StatusOK, Required: false, Path: bin, Version: ToolVersion(bin, "--version")})
+	} else {
+		add(DoctorCheck{Category: "C Toolchain", Name: "clangd", Status: StatusOptional, Required: false, Detail: "Needed for exact completion, navigation and refactoring in C (dnf install clang-tools-extra · apt install clangd)"})
+	}
+
 	cfBin := ResolveTool("clang-format")
 	if cfBin != "" {
 		add(DoctorCheck{Category: "C Toolchain", Name: "clang-format", Status: StatusOK, Required: false, Path: cfBin, Version: ToolVersion(cfBin, "--version")})

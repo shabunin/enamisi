@@ -314,15 +314,14 @@ func (a *App) handleOverlayKey(raw string) {
 			}
 		case "\t": // Tab autocompletes selected command or file path
 			if a.OverlayIdx >= 0 && a.OverlayIdx < len(items) && items[a.OverlayIdx].InsertText != "" {
-				a.OverlayQuery = items[a.OverlayIdx].InsertText
-				a.OverlayIdx = 0
+				a.openCommandLine(items[a.OverlayIdx].InsertText)
 			}
 		case "\r", "\n":
 			q := strings.TrimSpace(a.OverlayQuery)
 			if q == "" && a.OverlayIdx >= 0 && a.OverlayIdx < len(items) {
 				sel := items[a.OverlayIdx]
 				if strings.HasSuffix(sel.InsertText, "/") || strings.HasSuffix(sel.InsertText, " ") {
-					a.OverlayQuery = sel.InsertText
+					a.openCommandLine(sel.InsertText)
 					return
 				}
 				q = sel.InsertText
@@ -346,7 +345,7 @@ func (a *App) handleOverlayKey(raw string) {
 				if a.OverlayIdx > 0 || (isFileArg && sel.Category == "File") || isPrefixCmd {
 					if sel.InsertText != "" {
 						if strings.HasSuffix(sel.InsertText, "/") || strings.HasSuffix(sel.InsertText, " ") {
-							a.OverlayQuery = sel.InsertText
+							a.openCommandLine(sel.InsertText)
 							return
 						}
 						q = sel.InsertText
@@ -357,18 +356,8 @@ func (a *App) handleOverlayKey(raw string) {
 			if q != "" {
 				a.executeExCommand(q)
 			}
-		case "\x7f", "\b":
-			if len(a.OverlayQuery) > 0 {
-				a.OverlayQuery = dropLastRune(a.OverlayQuery)
-				a.OverlayIdx = 0
-			} else {
-				a.Overlay = OverlayNone
-			}
 		default:
-			if isTypedText(raw) {
-				a.OverlayQuery += raw
-				a.OverlayIdx = 0
-			}
+			a.editCommandLine(raw)
 		}
 		return
 
@@ -500,7 +489,7 @@ func (a *App) handleEditorKey(raw string) {
 		if isTypedText(raw) {
 			buf.InsertChar(raw)
 			a.reanalyzeActive()
-			if raw == "." {
+			if raw == "." || raw == ">" {
 				a.completeAfterDot(buf)
 			}
 		}

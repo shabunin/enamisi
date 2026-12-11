@@ -15,8 +15,12 @@ const (
 	syncAnalysisFiles = 30
 	// slowGoCheck is how long a per-keystroke type check may take before its package moves to the background.
 	slowGoCheck = 25 * time.Millisecond
-	// slowScan is how long a workspace scan may take and still run inline.
-	slowScan = 40 * time.Millisecond
+	// slowScan is how long a workspace scan may take and still run inline, and fewChanges how many
+	// files it may have to parse.
+	slowScan   = 40 * time.Millisecond
+	fewChanges = 8
+	// fewLints is how many compilers may run inline.
+	fewLints = 4
 	// goCheckDebounce delays background type checks until typing pauses.
 	goCheckDebounce = 150 * time.Millisecond
 )
@@ -60,6 +64,11 @@ func (a *App) RefreshWorkspace() {
 	a.Files = files
 	a.refreshSeq++
 	analysis.InvalidateGo(a.ProjectRoot) // files may have been saved, added or removed
+	analysis.InvalidateC(a.ProjectRoot)
+	if analysis.ClangdReady(a.ProjectRoot) {
+		fsys, root := a.FS, a.ProjectRoot
+		a.background("clangd", func() { analysis.WarmC(fsys, root, files) })
+	}
 	a.watchProject()
 
 	sources := 0
@@ -75,9 +84,13 @@ func (a *App) RefreshWorkspace() {
 	if sources <= syncAnalysisFiles {
 		res := job.scan()
 		job.check(&res, false)
+		if len(res.stale) <= fewLints {
+			res.lint(job)
+		}
 		a.applyWorkspaceScan(res)
 		a.scannedRoot = a.ProjectRoot
 		a.saveIndexCache()
+		a.scheduleLint(job, res.stale)
 		return
 	}
 	if a.Index == nil {
@@ -90,7 +103,8 @@ func (a *App) RefreshWorkspace() {
 	// A project that was scanned before costs little to scan again, since only what changed is
 	// read: its index is brought up to date at once, and only the type check is left for later.
 	var res workspaceResult
-	scanned := a.scannedRoot == root && a.lastScanTook < slowScan
+	scanned := a.scannedRoot == root && a.lastScanTook < slowScan &&
+		analysis.WorkspaceFor(root).Changed(a.FS, files, job.overrides) <= fewChanges
 	if scanned {
 		start := time.Now()
 		res = job.scan()
@@ -111,6 +125,30 @@ func (a *App) RefreshWorkspace() {
 				return // a newer refresh supersedes this one
 			}
 			a.applyWorkspaceScan(res)
+			a.Render()
+			a.scheduleLint(job, res.stale)
+		})
+	})
+}
+
+// scheduleLint runs the compilers on the files that need it, in the background.
+func (a *App) scheduleLint(job workspaceScan, stale []analysis.LintJob) {
+	if len(stale) == 0 {
+		return
+	}
+	seq := a.refreshSeq
+	a.background("diagnostics", func() {
+		found := analysis.WorkspaceFor(job.root).Lint(job.app.FS, stale)
+		a.PostAsync(func() {
+			if seq != a.refreshSeq || a.ProjectRoot != job.root || !a.Settings.LiveDiagnostics {
+				return // what was found is remembered for the refresh that came after
+			}
+			for fp, diags := range found {
+				if b := a.Buffers[fp]; b != nil && b.Dirty && b.Content() != job.overrides[fp] {
+					continue
+				}
+				a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, diags))
+			}
 			a.Render()
 		})
 	})
@@ -136,12 +174,14 @@ type workspaceResult struct {
 	targets map[string][]analysis.RunTarget
 	diags   map[string][]analysis.Diagnostic
 	missing []string // Go files whose packages are not loaded yet
-	parsed  int      // files that had changed and were parsed
+	stale   []analysis.LintJob
+	parsed  int // files that had changed and were parsed
 	git     *vcs.GitRepoStatus
 	live    bool
 }
 
-// scan brings the index up to date: symbols, run targets and single-file diagnostics.
+// scan brings the index up to date: symbols, run targets, and those single-file diagnostics for
+// which no compiler has to run.
 func (w workspaceScan) scan() workspaceResult {
 	fsys := w.app.FS
 	res := workspaceResult{live: w.live}
@@ -149,11 +189,19 @@ func (w workspaceScan) scan() workspaceResult {
 		analysis.DiscoverProjectCIncludeDirs(w.root)
 	}
 	scan := analysis.WorkspaceFor(w.root).Scan(fsys, w.files, w.overrides, w.live)
-	res.index, res.targets, res.parsed, res.diags = scan.Index, scan.Targets, scan.Parsed, scan.Lint
+	res.index, res.targets, res.parsed, res.diags, res.stale = scan.Index, scan.Targets, scan.Parsed, scan.Lint, scan.Stale
 	if res.diags == nil {
 		res.diags = make(map[string][]analysis.Diagnostic)
 	}
 	return res
+}
+
+// lint runs the compilers that scan left out.
+func (r *workspaceResult) lint(w workspaceScan) {
+	for fp, diags := range analysis.WorkspaceFor(w.root).Lint(w.app.FS, r.stale) {
+		r.diags[fp] = diags
+	}
+	r.stale = nil
 }
 
 // check adds what needs the whole project: the type errors of the Go packages, and Git status.

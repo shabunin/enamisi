@@ -8,7 +8,6 @@ import (
 	"charm-ide/internal/vimperator"
 	"fmt"
 	"path"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -175,18 +174,29 @@ func (a *App) ApplyQuickFix() {
 			a.RunGoImports()
 			return
 		}
-		if d.Fix != nil && d.Fix.Line-1 >= 0 && d.Fix.Line-1 < len(buf.Lines) {
-			ln := d.Fix.Line - 1
-			buf.PushUndo()
-			buf.Lines = slices.Replace(buf.Lines, ln, ln+1, strings.Split(d.Fix.Replacement, "\n")...)
-			buf.Dirty = true
-			buf.Clamp()
-			a.reanalyzeActive()
-			a.StatusMsg = "Applied Quick Fix: " + d.Fix.Title
+		if d.Fix != nil {
+			a.applyFix(buf, d.Fix)
 			return
 		}
 	}
 	a.StatusMsg = "No automated quick fix on active file"
+}
+
+// applyFix changes a buffer as a diagnostic suggests.
+func (a *App) applyFix(buf *editor.Buffer, fix *analysis.QuickFix) {
+	next, ok := fix.Apply(buf.Lines)
+	if !ok {
+		a.StatusMsg = "The file has changed since: " + fix.Title
+		return
+	}
+	a.recordLocalHistory(buf.FilePath, "before-quickfix", buf.Content())
+	buf.PushUndo()
+	buf.Lines = next
+	buf.Dirty = true
+	buf.Clamp()
+	a.recordLocalHistory(buf.FilePath, "quickfix", buf.Content())
+	a.reanalyzeActive()
+	a.StatusMsg = "Applied Quick Fix: " + fix.Title
 }
 
 func (a *App) JumpFindMatch(delta int) {

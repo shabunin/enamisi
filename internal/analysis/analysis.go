@@ -9,6 +9,7 @@ import (
 	"go/scanner"
 	"go/token"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,6 +62,20 @@ type QuickFix struct {
 	Title       string
 	Line        int // 1-indexed
 	Replacement string
+	// Was is what the fix replaces: whole lines. If it is empty, the fix replaces one line.
+	Was string
+}
+
+// Apply returns lines with the fix applied. It fails if they have changed since it was made.
+func (f *QuickFix) Apply(lines []string) ([]string, bool) {
+	first, n := f.Line-1, 1
+	if f.Was != "" {
+		n = strings.Count(f.Was, "\n") + 1
+	}
+	if first < 0 || first+n > len(lines) || f.Was != "" && strings.Join(lines[first:first+n], "\n") != f.Was {
+		return lines, false
+	}
+	return slices.Replace(slices.Clone(lines), first, first+n, strings.Split(f.Replacement, "\n")...), true
 }
 
 // Diagnostic represents a real syntax or AST-level static analysis finding.
@@ -104,6 +119,8 @@ type CompletionItem struct {
 	Score      int
 	// AddImport is an import path to add to the file when the item is accepted.
 	AddImport string
+	// Edits are what else is to be changed, above the cursor, when the item is accepted.
+	Edits []TextEdit
 	// ReplaceLen is how many bytes before the cursor InsertText replaces. Zero or less means
 	// the identifier being typed.
 	ReplaceLen int

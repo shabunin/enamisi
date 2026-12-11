@@ -489,6 +489,10 @@ func TestCallHierarchy(t *testing.T) {
 	if len(callees) != 1 || callees[0].Name != "Sprint" || callees[0].Receiver != "fmt" {
 		t.Errorf("callees: %+v", callees)
 	}
+	// What calls the caller is found from where that begins.
+	if up, _, _, err := s.CallHierarchy(main, callers[0].FuncLine-1, 0); err != nil || up == nil || up.Name != "main" {
+		t.Errorf("the function at the caller: %+v %v", up, err)
+	}
 }
 
 func TestSignatureHintsTokens(t *testing.T) {

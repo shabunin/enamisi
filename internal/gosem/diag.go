@@ -22,6 +22,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/directive"
 	"golang.org/x/tools/go/analysis/passes/errorsas"
 	"golang.org/x/tools/go/analysis/passes/hostport"
+	"golang.org/x/tools/go/analysis/passes/httpmux"
 	"golang.org/x/tools/go/analysis/passes/httpresponse"
 	"golang.org/x/tools/go/analysis/passes/ifaceassert"
 	"golang.org/x/tools/go/analysis/passes/loopclosure"
@@ -31,10 +32,12 @@ import (
 	"golang.org/x/tools/go/analysis/passes/nilness"
 	"golang.org/x/tools/go/analysis/passes/printf"
 	"golang.org/x/tools/go/analysis/passes/reflectvaluecompare"
+	"golang.org/x/tools/go/analysis/passes/scannererr"
 	"golang.org/x/tools/go/analysis/passes/shift"
 	"golang.org/x/tools/go/analysis/passes/sigchanyzer"
 	"golang.org/x/tools/go/analysis/passes/slog"
 	"golang.org/x/tools/go/analysis/passes/sortslice"
+	"golang.org/x/tools/go/analysis/passes/sqlrowserr"
 	"golang.org/x/tools/go/analysis/passes/stdmethods"
 	"golang.org/x/tools/go/analysis/passes/stringintconv"
 	"golang.org/x/tools/go/analysis/passes/structtag"
@@ -173,7 +176,7 @@ var vetAnalyzers = []*analysis.Analyzer{
 	sortslice.Analyzer, stdmethods.Analyzer, stringintconv.Analyzer, structtag.Analyzer,
 	testinggoroutine.Analyzer, tests.Analyzer, timeformat.Analyzer, unmarshal.Analyzer,
 	unreachable.Analyzer, unsafeptr.Analyzer, unusedresult.Analyzer, unusedwrite.Analyzer,
-	waitgroup.Analyzer,
+	waitgroup.Analyzer, httpmux.Analyzer, scannererr.Analyzer, sqlrowserr.Analyzer,
 }
 
 // Analyze runs the vet and modernize analyzers on the package of file and returns their findings
@@ -186,10 +189,10 @@ func (s *Snapshot) Analyze(file string) (map[string][]Diagnostic, error) {
 		if len(view.errs) > 0 || view.broken {
 			continue
 		}
-		for _, d := range s.runAnalyzers(view, vetAnalyzers, "warning") {
+		for _, d := range s.runAnalyzers(view, vetAnalyzers, "warning", nil) {
 			out[d.File] = append(out[d.File], d)
 		}
-		for _, d := range s.runAnalyzers(view, modernize.Suite, "info") {
+		for _, d := range s.runAnalyzers(view, modernize.Suite, "info", nil) {
 			out[d.File] = append(out[d.File], d)
 		}
 	}
@@ -206,12 +209,14 @@ func (s *Snapshot) Analyze(file string) (map[string][]Diagnostic, error) {
 
 type factKey struct {
 	obj types.Object
+	at  objKey // in place of obj where it has a position, which is the same in every package
 	pkg *types.Package
 	typ reflect.Type
 }
 
-// runAnalyzers is a small driver for go/analysis: one package, facts kept only within it.
-func (s *Snapshot) runAnalyzers(view *View, analyzers []*analysis.Analyzer, severity string) []Diagnostic {
+// runAnalyzers is a small driver for go/analysis: one package, facts kept only within it, or in
+// facts if that is not nil.
+func (s *Snapshot) runAnalyzers(view *View, analyzers []*analysis.Analyzer, severity string, facts map[factKey]analysis.Fact) []Diagnostic {
 	e := s.e
 	var files []*ast.File
 	for _, pf := range view.files {
@@ -224,7 +229,15 @@ func (s *Snapshot) runAnalyzers(view *View, analyzers []*analysis.Analyzer, seve
 		mod = &analysis.Module{Path: m.path, GoVersion: m.goVersion}
 	}
 	sizes := types.SizesFor("gc", runtime.GOARCH)
-	facts := map[factKey]analysis.Fact{}
+	if facts == nil {
+		facts = map[factKey]analysis.Fact{}
+	}
+	about := func(obj types.Object, fact analysis.Fact) factKey {
+		if at, ok := e.keyOf(obj.Pos()); ok {
+			return factKey{at: at, typ: reflect.TypeOf(fact)}
+		}
+		return factKey{obj: obj, typ: reflect.TypeOf(fact)}
+	}
 	results := map[*analysis.Analyzer]any{}
 	failed := map[*analysis.Analyzer]bool{}
 	var out []Diagnostic
@@ -253,13 +266,13 @@ func (s *Snapshot) runAnalyzers(view *View, analyzers []*analysis.Analyzer, seve
 			ResultOf:   map[*analysis.Analyzer]any{},
 			ReadFile:   func(name string) ([]byte, error) { return s.read(filepath.Clean(name)) },
 			ImportObjectFact: func(obj types.Object, fact analysis.Fact) bool {
-				return loadFact(facts, factKey{obj: obj, typ: reflect.TypeOf(fact)}, fact)
+				return loadFact(facts, about(obj, fact), fact)
 			},
 			ImportPackageFact: func(pkg *types.Package, fact analysis.Fact) bool {
 				return loadFact(facts, factKey{pkg: pkg, typ: reflect.TypeOf(fact)}, fact)
 			},
 			ExportObjectFact: func(obj types.Object, fact analysis.Fact) {
-				facts[factKey{obj: obj, typ: reflect.TypeOf(fact)}] = fact
+				facts[about(obj, fact)] = fact
 			},
 			AllObjectFacts:  func() []analysis.ObjectFact { return nil },
 			AllPackageFacts: func() []analysis.PackageFact { return nil },

@@ -21,13 +21,37 @@ type command struct {
 type database struct {
 	modified time.Time
 	commands []command
+	byFile   map[string]int // index into commands
 }
 
 var (
 	flagsMu   sync.Mutex
 	databases = make(map[string]database) // by path of the compile_commands.json
 	made      = make(map[string][]string) // flags that make told us, by file
+
+	// nearby remembers for a moment which databases there are in and below a directory, as a lot of
+	// files may ask at once.
+	nearby = make(map[string]struct {
+		paths []string
+		until time.Time
+	})
 )
+
+// databasesIn returns the compile_commands.json files of a directory and those one level down.
+func databasesIn(dir string) []string {
+	flagsMu.Lock()
+	have, ok := nearby[dir]
+	flagsMu.Unlock()
+	if ok && time.Now().Before(have.until) {
+		return have.paths
+	}
+	found, _ := filepath.Glob(filepath.Join(dir, "*", "compile_commands.json"))
+	have.paths, have.until = append([]string{filepath.Join(dir, "compile_commands.json")}, found...), time.Now().Add(2*time.Second)
+	flagsMu.Lock()
+	nearby[dir] = have
+	flagsMu.Unlock()
+	return have.paths
+}
 
 // Databases returns the compile_commands.json files that a directory has.
 func Databases(dir string) []string {
@@ -52,11 +76,14 @@ func Flags(file string) []string {
 	for dir := filepath.Dir(file); dir != home && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		var all []command
 		// Not two levels down here, as that may be a lot of files for each directory.
-		found, _ := filepath.Glob(filepath.Join(dir, "*", "compile_commands.json"))
-		for _, path := range append([]string{filepath.Join(dir, "compile_commands.json")}, found...) {
-			all = append(all, readDatabase(path)...)
+		for _, path := range databasesIn(dir) {
+			db := readDatabase(path)
+			if i, ok := db.byFile[file]; ok {
+				return db.commands[i].Flags
+			}
+			all = append(all, db.commands...)
 		}
-		if flags, ok := choose(all, file); ok {
+		if flags, ok := nearest(all, file); ok {
 			return flags
 		}
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
@@ -66,13 +93,29 @@ func Flags(file string) []string {
 	return nil
 }
 
-// choose returns the flags for a file, or for a header those of the source file that is nearest.
-func choose(all []command, file string) ([]string, bool) {
+// Listed reports whether clangd finds out by itself how a file is compiled: there is a
+// compile_commands.json, where it looks, that has the file. Of a header it guesses.
+func Listed(file string) bool {
+	for dir := filepath.Dir(file); ; dir = filepath.Dir(dir) {
+		for _, p := range []string{filepath.Join(dir, "compile_commands.json"), filepath.Join(dir, "build", "compile_commands.json")} {
+			db := readDatabase(p)
+			if _, ok := db.byFile[file]; ok || filepath.Ext(file) == ".h" && len(db.commands) > 0 {
+				return true
+			}
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+	}
+}
+
+// nearest returns the flags of the source file that is nearest to a header.
+func nearest(all []command, file string) ([]string, bool) {
+	if filepath.Ext(file) != ".h" {
+		return nil, false
+	}
 	best, length := -1, -1
 	for i, c := range all {
-		if c.File == file {
-			return c.Flags, true
-		}
 		n := 0
 		for n < len(c.File) && n < len(file) && c.File[n] == file[n] {
 			n++
@@ -81,38 +124,39 @@ func choose(all []command, file string) ([]string, bool) {
 			best, length = i, n
 		}
 	}
-	if best < 0 || filepath.Ext(file) != ".h" {
+	if best < 0 {
 		return nil, false
 	}
 	return all[best].Flags, true
 }
 
-func readDatabase(path string) []command {
+func readDatabase(path string) database {
 	st, err := os.Stat(path)
 	if err != nil {
-		return nil
+		return database{}
 	}
 	flagsMu.Lock()
 	defer flagsMu.Unlock()
 	if db, ok := databases[path]; ok && db.modified.Equal(st.ModTime()) {
-		return db.commands
+		return db
 	}
 	var entries []struct {
 		Directory, File, Command string
 		Arguments                []string
 	}
-	db := database{modified: st.ModTime()}
+	db := database{modified: st.ModTime(), byFile: make(map[string]int)}
 	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &entries) == nil {
 		for _, e := range entries {
 			args := e.Arguments
 			if len(args) == 0 {
 				args = SplitWords(e.Command)
 			}
+			db.byFile[absolute(e.Directory, e.File)] = len(db.commands)
 			db.commands = append(db.commands, command{absolute(e.Directory, e.File), meaningful(args, e.Directory)})
 		}
 	}
 	databases[path] = db
-	return db.commands
+	return db
 }
 
 // meaningful keeps the options that say what a source file means. Others could even run programs.

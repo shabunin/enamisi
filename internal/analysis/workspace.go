@@ -35,7 +35,8 @@ type fileFacts struct {
 	Words   []uint64 // sorted hashes of the identifiers in the file
 
 	lint    []Diagnostic // AnalyzeFile of the file; not stored on disk
-	hasLint bool
+	hasLint bool         // lint is up to date as far as the content goes
+	lintKey string       // what else it depends on, see LintJob
 }
 
 var (
@@ -62,8 +63,11 @@ func WorkspaceFor(root string) *Workspace {
 type ScanResult struct {
 	Index   *ProjectIndex
 	Targets map[string][]RunTarget
-	// Lint holds the single-file diagnostics (AnalyzeFile) of every analyzed file; nil unless asked for.
+	// Lint holds the single-file diagnostics (AnalyzeFile) of every analyzed file; nil unless asked
+	// for. Those of the files in Stale are out of date, or missing.
 	Lint map[string][]Diagnostic
+	// Stale lists the files to pass to Lint.
+	Stale []LintJob
 	// Parsed is how many files had to be read and parsed; the rest were unchanged.
 	Parsed int
 }
@@ -87,8 +91,8 @@ func contentStamp(src string) string {
 }
 
 // Scan brings the facts up to date with files, whose unsaved contents are in overrides, and
-// returns the index built from them. With lint it also returns the single-file diagnostics.
-// It may be called from any goroutine.
+// returns the index built from them. With lint it also returns the single-file diagnostics, as far
+// as they are known without running a compiler. It may be called from any goroutine.
 func (w *Workspace) Scan(fsys fs.FileSystem, files []string, overrides map[string]string, lint bool) ScanResult {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -107,49 +111,89 @@ func (w *Workspace) Scan(fsys fs.FileSystem, files []string, overrides map[strin
 	}
 	live := make(map[string]bool, len(files))
 	idx := res.Index
+
+	// What has changed is read and parsed first, several files at a time.
+	changed := w.changedLocked(fsys, files, overrides)
+	fresh := make([]*fileFacts, len(changed))
+	inParallel(len(changed), func(i int) {
+		c := &changed[i]
+		if !c.unsaved {
+			var err error
+			if c.src, err = fsys.ReadFile(c.file); err != nil {
+				return
+			}
+			if c.stamp == "" {
+				c.stamp = contentStamp(c.src)
+			}
+		}
+		if f := w.facts[c.file]; f != nil && f.Stamp == c.stamp {
+			fresh[i] = f
+			return
+		}
+		f := &fileFacts{Stamp: c.stamp, Targets: FindRunTargets(c.file, c.src), Words: wordHashes(c.src)}
+		if IsSupportedSource(c.file) {
+			f.Symbols = ExtractFileSymbols(c.file, c.src)
+		}
+		fresh[i] = f
+	})
+	sources := make(map[string]string, len(changed))
+	for i, c := range changed {
+		f, old := fresh[i], w.facts[c.file]
+		switch {
+		case f == nil:
+			delete(w.facts, c.file)
+			continue
+		case f != old:
+			if old != nil {
+				f.lint = old.lint // until there is something better
+			}
+			w.facts[c.file] = f
+			w.dirty = true
+			res.Parsed++
+		}
+		sources[c.file] = c.src
+	}
+
 	for _, fp := range files {
-		source, http := IsSupportedSource(fp), IsHTTPFile(fp)
-		if !source && !http {
+		source := IsSupportedSource(fp)
+		if !source && !IsHTTPFile(fp) {
+			continue
+		}
+		f := w.facts[fp]
+		if f == nil {
 			continue
 		}
 		live[fp] = true
-		src, unsaved := overrides[fp]
-		stamp, known := "", false
-		if unsaved {
-			stamp, known = contentStamp(src), true
-		} else {
-			stamp, known = diskStamp(fsys, fp)
-		}
-		f := w.facts[fp]
-		if f == nil || !known || f.Stamp != stamp {
-			if !unsaved {
-				var err error
-				if src, err = fsys.ReadFile(fp); err != nil {
-					delete(w.facts, fp)
-					continue
-				}
-				if !known {
-					stamp = contentStamp(src)
-				}
-			}
-			if f == nil || f.Stamp != stamp {
-				f = &fileFacts{Stamp: stamp, Targets: FindRunTargets(fp, src), Words: wordHashes(src)}
-				if source {
-					f.Symbols = ExtractFileSymbols(fp, src)
-				}
-				w.facts[fp] = f
-				w.dirty = true
-				res.Parsed++
-			}
-		}
 		if lint {
-			// What a file says on its own is as good as the content it was computed from. (The
-			// native checkers key their own caches by content in the same way.)
-			if !f.hasLint {
-				if !unsaved && src == "" {
+			src, known := sources[fp]
+			override, unsaved := overrides[fp]
+			if unsaved {
+				src, known = override, true
+			}
+			read := func() string {
+				if !known {
 					src, _ = fsys.ReadFile(fp)
 				}
-				f.lint, f.hasLint = AnalyzeFile(fp, src), true
+				return src
+			}
+			if lintedByTool(fp) {
+				key := ""
+				if DetectLang(fp) == LangC && fsys.IsOS() {
+					if !known {
+						key = cHeaderKeyOf(fp, f.Stamp)
+					} else {
+						key = cHeaderKey(fp, src)
+					}
+				}
+				if !f.hasLint || f.lintKey != key {
+					job := LintJob{File: fp, stamp: f.Stamp, key: key, unsaved: unsaved}
+					if unsaved {
+						job.src = override
+					}
+					res.Stale = append(res.Stale, job)
+				}
+			} else if !f.hasLint {
+				f.lint, f.hasLint = AnalyzeFile(fp, read()), true
 			}
 			res.Lint[fp] = f.lint
 		}
@@ -183,6 +227,39 @@ func (w *Workspace) Scan(fsys fs.FileSystem, files []string, overrides map[strin
 		return idx.Symbols[i].FilePath < idx.Symbols[j].FilePath
 	})
 	return res
+}
+
+// changedFile is a file that has to be parsed.
+type changedFile struct {
+	file, src, stamp string // the stamp is empty if it is not known
+	unsaved          bool
+}
+
+// changedLocked lists the files whose facts are out of date.
+func (w *Workspace) changedLocked(fsys fs.FileSystem, files []string, overrides map[string]string) []changedFile {
+	var out []changedFile
+	for _, fp := range files {
+		if !IsSupportedSource(fp) && !IsHTTPFile(fp) {
+			continue
+		}
+		c := changedFile{file: fp}
+		if c.src, c.unsaved = overrides[fp]; c.unsaved {
+			c.stamp = contentStamp(c.src)
+		} else {
+			c.stamp, _ = diskStamp(fsys, fp)
+		}
+		if f := w.facts[fp]; f == nil || c.stamp == "" || f.Stamp != c.stamp {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Changed returns how many files a Scan would have to parse.
+func (w *Workspace) Changed(fsys fs.FileSystem, files []string, overrides map[string]string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.changedLocked(fsys, files, overrides))
 }
 
 // --- The words of a file ---
@@ -237,7 +314,9 @@ func (w *Workspace) HasWord(fsys fs.FileSystem, path, word string) (has, known b
 	if !ok {
 		return false, false
 	}
-	w.mu.Lock()
+	if !w.mu.TryLock() {
+		return false, false // a scan is going on
+	}
 	defer w.mu.Unlock()
 	f := w.facts[path]
 	if f == nil || f.Stamp != stamp {

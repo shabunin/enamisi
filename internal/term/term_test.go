@@ -195,9 +195,10 @@ func TestSessionIsARealTerminal(t *testing.T) {
 	s.Send("stty size\r")
 	waitFor(t, s, "new size", shows(s, "\n20 77"))
 
-	if pgid, other := s.Foreground(); pgid != s.cmd.Process.Pid || other {
-		t.Errorf("foreground %d %v, want the shell %d", pgid, other, s.cmd.Process.Pid)
-	}
+	waitFor(t, s, "shell in the foreground again", func() bool {
+		pgid, other := s.Foreground()
+		return pgid == s.cmd.Process.Pid && !other
+	})
 	s.Send("sleep 100; echo after\r")
 	waitFor(t, s, "sleep in the foreground", func() bool { _, other := s.Foreground(); return other })
 	s.Send("\x03")

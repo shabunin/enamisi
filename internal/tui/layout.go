@@ -245,6 +245,35 @@ func HighlightGoLineWithContext(raw string, selStart, selEnd, tokStart, tokEnd i
 	return highlightGoLine(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, nil)
 }
 
+// colorizeNames gives the names of a line the colors of what they denote. mapCol converts the byte
+// columns of raw into indexes of fg.
+func colorizeNames(raw string, fg []string, sem []analysis.SemToken, mapCol func(int) int) {
+	th := currentTheme()
+	for _, tok := range sem {
+		end := tok.Col + len(tok.Name)
+		if tok.Col < 0 || end > len(raw) || raw[tok.Col:end] != tok.Name {
+			continue // the line changed since it was classified
+		}
+		if end < len(raw) && (raw[end] == '_' || raw[end] >= 0x80 || unicode.IsLetter(rune(raw[end])) || unicode.IsDigit(rune(raw[end]))) {
+			continue // now part of a longer name
+		}
+		if tok.Kind == "inactive" {
+			for i := range fg {
+				fg[i] = th.Comment
+			}
+			return
+		}
+		color := semColor(th, tok.Kind)
+		at := mapCol(tok.Col)
+		if color == "" || at < 0 || at >= len(fg) || fg[at] == th.Comment || fg[at] == th.String {
+			continue
+		}
+		for j, n := at, utf8.RuneCountInString(tok.Name); j < at+n && j < len(fg); j++ {
+			fg[j] = color
+		}
+	}
+}
+
 // semColor returns the color of an identifier the type checker classified, or "" to keep the
 // color its spelling gave it.
 func semColor(th ui.ThemePalette, kind string) string {
@@ -257,7 +286,7 @@ func semColor(th ui.ThemePalette, kind string) string {
 		return th.Number
 	case "field", "global":
 		return th.Upper
-	case "package":
+	case "package", "macro":
 		return th.Preproc
 	case "param":
 		return th.Ident
@@ -373,23 +402,7 @@ func highlightGoLine(raw string, selStart, selEnd, tokStart, tokEnd int, matchWo
 		i++
 	}
 
-	for _, tok := range sem {
-		end := tok.Col + len(tok.Name)
-		if tok.Col < 0 || end > len(raw) || raw[tok.Col:end] != tok.Name {
-			continue // the line changed since it was classified
-		}
-		if end < len(raw) && (raw[end] == '_' || raw[end] >= 0x80 || unicode.IsLetter(rune(raw[end])) || unicode.IsDigit(rune(raw[end]))) {
-			continue // now part of a longer name
-		}
-		color := semColor(th, tok.Kind)
-		at := mapCol(tok.Col)
-		if color == "" || at < 0 || at >= len(runes) || fg[at] == th.Comment || fg[at] == th.String {
-			continue
-		}
-		for j, n := at, utf8.RuneCountInString(tok.Name); j < at+n && j < len(runes); j++ {
-			fg[j] = color
-		}
-	}
+	colorizeNames(raw, fg, sem, mapCol)
 	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints)
 }
 

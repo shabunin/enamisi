@@ -35,30 +35,46 @@ def shorten(text, limit=80):
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def describe(frame):
+def own(frame):
+    """Tells whether a frame belongs to the debugger and not to the program."""
+    return frame.f_globals is globals() or frame.f_globals is vars(bdb)
+
+
+def stack(frame):
+    """Lists the frames that the IDE shows, the innermost first."""
     frames = []
     while frame is not None and len(frames) < 64:
-        code = frame.f_code
-        if not code.co_filename.startswith("<") and not code.co_filename.endswith("bdb.py"):
-            variables = []
-            for name, value in list(frame.f_locals.items())[:64]:
-                if name.startswith("__"):
-                    continue
-                try:
-                    text = shorten(repr(value))
-                except Exception as e:
-                    text = "<%s>" % type(e).__name__
-                variables.append({"name": name, "type": type(value).__name__, "value": text, "scope": "local"})
-            frames.append({
-                "index": len(frames), "func": code.co_name, "file": os.path.abspath(code.co_filename),
-                "line": frame.f_lineno, "vars": variables,
-            })
+        if not own(frame) and not frame.f_code.co_filename.startswith("<"):
+            frames.append(frame)
         frame = frame.f_back
+    return frames
+
+
+def describe(frame):
+    frames = []
+    for frame in stack(frame):
+        variables = []
+        for name, value in list(frame.f_locals.items())[:64]:
+            if name.startswith("__"):
+                continue
+            try:
+                text = shorten(repr(value))
+            except Exception as e:
+                text = "<%s>" % type(e).__name__
+            variables.append({"name": name, "type": type(value).__name__, "value": text, "scope": "local"})
+        frames.append({
+            "index": len(frames), "func": frame.f_code.co_name, "file": os.path.abspath(frame.f_code.co_filename),
+            "line": frame.f_lineno, "vars": variables,
+        })
     return frames
 
 
 class Debugger(bdb.Bdb):
     started = False
+
+    def stop_here(self, frame):
+        # A pause can begin while the debugger itself is at work.
+        return not own(frame) and super().stop_here(frame)
 
     def user_line(self, frame):
         if not self.started:
@@ -75,9 +91,8 @@ class Debugger(bdb.Bdb):
         while True:
             req = receive()
             cmd = req["cmd"]
-            chosen = frame
-            for _ in range(req.get("frame", 0)):
-                chosen = chosen.f_back or chosen
+            frames = stack(frame) or [frame]
+            chosen = frames[min(req.get("frame", 0), len(frames) - 1)]
             if cmd == "next":
                 return self.set_next(frame)
             if cmd == "step":

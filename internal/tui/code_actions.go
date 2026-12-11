@@ -8,7 +8,6 @@ import (
 	"go/token"
 	"maps"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,7 +50,9 @@ func (a *App) OpenCodeActions() {
 		a.Diagnostics[buf.FilePath],
 		a.RunTargets[buf.FilePath],
 	)
-	if !hasSel {
+	if hasSel {
+		ctx.Actions = append(a.refactoringActions(buf), ctx.Actions...)
+	} else {
 		ctx.Actions = append(ctx.Actions, a.refactoringActions(buf)...)
 	}
 	if len(ctx.Actions) == 0 {
@@ -119,6 +120,16 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 		return
 	}
 	switch act.Kind {
+	case analysis.ActionKindChange:
+		var res analysis.RefactorResult
+		sel := selectionOf(buf)
+		a.soon("refactor", act.Title, func() (err error) {
+			res, err = act.Do()
+			return err
+		}, func(err error) {
+			a.finishRefactoring(buf, "refactor", sel, res, err)
+		})
+
 	case analysis.ActionKindGotoDef:
 		a.GotoDefinition()
 
@@ -260,28 +271,19 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 		a.OpenScratchFile(act.Payload)
 
 	case analysis.ActionKindExCommand:
-		a.clearVisualSelection(buf)
+		if !strings.HasPrefix(act.Payload, "extract-") || act.Payload == "extract-interface " {
+			a.clearVisualSelection(buf)
+		}
 		if strings.HasSuffix(act.Payload, " ") {
 			// It needs an argument: leave the command line open with the command typed.
-			a.Overlay = OverlayExCmd
-			a.OverlayQuery = act.Payload
-			a.OverlayIdx = 0
+			a.openCommandLine(act.Payload)
 			return
 		}
 		a.executeExCommand(act.Payload)
 
 	case analysis.ActionKindDiagnosticFix:
 		if act.DiagFix != nil {
-			a.recordLocalHistory(buf.FilePath, "before-quickfix", buf.Content())
-			buf.PushUndo()
-			ln := act.DiagFix.Line - 1
-			if ln >= 0 && ln < len(buf.Lines) {
-				buf.Lines = slices.Replace(buf.Lines, ln, ln+1, strings.Split(act.DiagFix.Replacement, "\n")...)
-				buf.Dirty = true
-				a.recordLocalHistory(buf.FilePath, "quickfix", buf.Content())
-				a.reanalyzeActive()
-				a.StatusMsg = "Applied QuickFix: " + act.DiagFix.Title
-			}
+			a.applyFix(buf, act.DiagFix)
 		} else {
 			a.ApplyQuickFix()
 		}
@@ -394,33 +396,42 @@ func (a *App) startRename(oldName, newName string) {
 	if !ok {
 		return
 	}
-	type outcome struct {
-		res analysis.RenameResult
-		err error
-	}
-	ch := make(chan outcome, 1)
+	var res analysis.RenameResult
+	a.soon("rename", "Rename "+oldName, func() (err error) {
+		res, err = job()
+		return err
+	}, func(err error) {
+		a.finishRename(oldName, newName, res, err)
+	})
+}
+
+// soon runs work, which computes a change to the project, off the UI thread, and done with its
+// error on it. If it takes long it goes on as a background job, whose result is of no use if files
+// were edited meanwhile.
+func (a *App) soon(kind, label string, work func() error, done func(error)) {
 	before := a.openBufferOverrides("")
+	ch := make(chan error, 1)
 	go func() {
-		o := outcome{err: errors.New("internal error")}
+		err := errors.New("internal error")
 		defer func() {
 			if p := recover(); p != nil {
-				o.err = fmt.Errorf("internal error: %v", p)
+				err = fmt.Errorf("internal error: %v", p)
 			}
-			ch <- o
+			ch <- err
 		}()
-		o.res, o.err = job()
+		err = work()
 	}()
 	select {
-	case o := <-ch:
-		a.finishRename(oldName, newName, o.res, o.err)
+	case err := <-ch:
+		done(err)
 	case <-time.After(gitSyncWait):
-		a.startBgJob("rename", "Rename "+oldName, "", func(context.Context) func() {
-			o := <-ch
+		a.startBgJob(kind, label, "", func(context.Context) func() {
+			err := <-ch
 			return func() {
-				if o.err == nil && !maps.Equal(before, a.openBufferOverrides("")) {
-					o.err = errors.New("files were edited meanwhile, please try again")
+				if err == nil && !maps.Equal(before, a.openBufferOverrides("")) {
+					err = errors.New("files were edited meanwhile, please try again")
 				}
-				a.finishRename(oldName, newName, o.res, o.err)
+				done(err)
 			}
 		})
 	}

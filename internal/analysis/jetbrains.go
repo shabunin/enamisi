@@ -764,6 +764,7 @@ type CallHierarchyEdge struct {
 	FilePath string
 	Line     int // 1-indexed
 	Col      int // 1-indexed
+	FuncLine int // where the calling function begins, 0 if unknown
 	Preview  string
 }
 

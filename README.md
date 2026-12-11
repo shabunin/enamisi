@@ -1,9 +1,9 @@
 # CharmIDE
 
 A modal terminal IDE for **Go**, **C**, **Python**, and **assembly** (x86-64/ARM64), written in pure
-Go. It builds to one static binary and talks to no language server: Go code is understood by a type
-checker that runs inside the editor. The only modules it depends on are `golang.org/x/tools` and
-`golang.org/x/mod`.
+Go. It builds to one static binary. Go code is understood by a type checker that runs inside the
+editor, C by `clangd` if it is installed. The only modules it depends on are `golang.org/x/tools`
+and `golang.org/x/mod`.
 
 ## Install
 
@@ -25,7 +25,7 @@ Linux is the main platform. The code also compiles for macOS and Windows, but is
 [docs/platforms.md](docs/platforms.md) lists what to check.
 
 CharmIDE runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
-`gcc`/`clang`, `make`, `cmake`, `as`/`ld`, `python3`, `git`; `dlv`, `gdb`, or `lldb` for debugging;
+`gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3`, `git`; `dlv`, `gdb`, or `lldb` for debugging;
 `goimports`, `clang-format`, `ruff` or `black` for formatting.
 
 ## Keys
@@ -41,7 +41,7 @@ counts. No function keys or modifiers are needed. `:` opens the command menu, wh
 | `K` | Documentation under the cursor |
 | `Enter` | Quick actions for the symbol under the cursor: rename, extract, fixes |
 | `u` / `U` | Undo / redo |
-| `Tab`, `Ctrl+Space`, `Ctrl+N` | Autocomplete while inserting (`Tab` only after a word or a dot); in Go a dot opens the list by itself (`auto_complete`) |
+| `Tab`, `Ctrl+Space`, `Ctrl+N` | Autocomplete while inserting (`Tab` only after a word or a dot); in Go a dot, and in C also an arrow, opens the list by itself (`auto_complete`) |
 
 **Terminal** (`Space T`): your login shell on a pseudo-terminal, so that `vim`, `htop` or `tmux` work
 in it. `Esc` returns to the editor, or `Ctrl+\` when a full-screen program is running; `PgUp` scrolls
@@ -61,11 +61,14 @@ run on the package in the background (`code_inspections`, or `:inspect`); what t
 offers to fix. The packages of a project are loaded in the background when it is opened, which takes
 a second or so; until then these features fall back to an index of names.
 
-**Refactorings for Go** (`Enter` lists those that apply): `:inline` a local variable or constant,
-`:implement io.Reader` to add the methods a type lacks, `:extract-interface Name`, `:fillstruct` for
-the fields a struct literal leaves out, `:move file.go` for a declaration with the imports it needs,
-`:safe-delete` for a declaration that nothing uses (otherwise it shows what does). Each is checked
-before it is applied: a change after which the package would not compile is refused.
+**Refactorings for Go** (`Enter` lists those that apply): `:inline` a local variable, a call, or on
+the declaration of a function all of its calls; `:extract-function name` and `:extract-variable name`
+for selected code; `:signature` to change the parameters of a function together with its calls, and
+with the methods that implement the same interface; `:implement io.Reader` to add the methods a type
+lacks, `:extract-interface Name`, `:fillstruct` for the fields a struct literal leaves out, `:move
+file.go` for a declaration with the imports it needs, `:safe-delete` for a declaration that nothing
+uses (otherwise it shows what does). Each is checked before it is applied: a change after which the
+program would not compile is refused.
 
 **Rename** (`:rename`, or `Enter` on a name) changes what a name refers to and not its namesakes: Go
 with the type checker, Python with its syntax tree, C by scope. A rename that would break the program
@@ -73,6 +76,15 @@ or change what it does is refused; for C the files are compiled before and after
 
 **Tests** (`:test`, `:bench`, `:race`, `:cover`, `:fuzz`, `:flame`): `go test`, pytest or unittest, the
 exit status of a C program, `ctest`, `make test`.
+
+**C** is read by `clangd` (Fedora: `dnf install clang-tools-extra`, Debian: `apt install clangd`).
+Definitions, references and the call hierarchy then follow what a name stands for, across the
+project; completion knows the members of the value before the dot or the arrow and adds the
+`#include` that a function needs; signatures, colors and code that the preprocessor leaves out are
+shown as in Go, and `K` on a macro shows what it expands to. `Enter` offers the fixes clangd knows
+(a missing `;` or header, an unused `#include`) and its refactorings: `:extract-variable name`,
+expanding a macro, the missing cases of a `switch`. Without `clangd` all of this falls back to an
+index of names.
 
 **C projects**: with a `CMakeLists.txt` or a `Makefile`, `:make [target]` builds, `:run` and `:debug`
 build and start the program that the file belongs to, and `:target` chooses another one. `:cmake

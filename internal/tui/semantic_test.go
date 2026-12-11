@@ -276,3 +276,75 @@ func TestExternalChangeIsNoticed(t *testing.T) {
 		}
 	}
 }
+
+// `:signature` offers the parameters there are in the command line, where they can be edited, and
+// changes every call, also in buffers with unsaved edits.
+func TestChangeSignatureCommand(t *testing.T) {
+	app, mainPath := semApp(t)
+	other := filepath.Join(filepath.Dir(mainPath), "other.go")
+	if err := app.FS.WriteFile(other, "package main\n\nfunc scale(n int) int { return n }\n\nvar x = scale(1)\n"); err != nil {
+		t.Fatal(err)
+	}
+	app.OpenFile(other)
+	buf := app.ActiveBuffer()
+	buf.Lines = append(buf.Lines[:len(buf.Lines)-1], "", "var unsaved = scale(2)", "")
+	buf.Dirty = true
+
+	cursorAt(t, buf, "func scale", 6)
+	app.executeExCommand("signature")
+	if app.Overlay != OverlayExCmd || app.OverlayQuery != "signature (n int)" {
+		t.Fatalf("command line: %q (%s)", app.OverlayQuery, app.StatusMsg)
+	}
+	for _, key := range []string{",", " ", "by int = 10", "\x1b[H", "\x1b[F", "\x1b[D", "\x7f", "\x7f", "3", "0", "\r"} {
+		app.HandleKey(key)
+	}
+	want := "package main\n\nfunc scale(n int, by int) int { return n }\n\nvar x = scale(1, 30)\n\nvar unsaved = scale(2, 30)\n"
+	if got := buf.Content(); got != want {
+		t.Fatalf("after :signature (%s):\n%s", app.StatusMsg, got)
+	}
+	if disk, _ := app.FS.ReadFile(other); strings.Contains(disk, "unsaved") || !buf.Dirty {
+		t.Error("unsaved edits were saved")
+	}
+}
+
+// Selected code becomes a function from the command line and from the menu of actions.
+func TestExtractCommands(t *testing.T) {
+	app, mainPath := semApp(t)
+	file := filepath.Join(filepath.Dir(mainPath), "other.go")
+	src := "package main\n\nfunc scale(n int) int {\n\tm := n * 2\n\tm += 5\n\treturn m\n}\n"
+	if err := app.FS.WriteFile(file, src); err != nil {
+		t.Fatal(err)
+	}
+	app.OpenFile(file)
+	buf := app.ActiveBuffer()
+	keys := func(list ...string) {
+		for _, k := range list {
+			app.HandleKey(k)
+		}
+	}
+	cursorAt(t, buf, "m := n", 0)
+	keys("V", "j", ":", "extract-function x-y", "\r")
+	if !strings.Contains(app.StatusMsg, "valid Go identifier") || buf.Content() != src || buf.Anchor == nil {
+		t.Fatalf("with a bad name (%s):\n%s", app.StatusMsg, buf.Content())
+	}
+	keys(":", "extract-function double", "\r")
+	want := "package main\n\nfunc scale(n int) int {\n\tm := double(n)\n\treturn m\n}\n\nfunc double(n int) int {\n\tm := n * 2\n\tm += 5\n\treturn m\n}\n"
+	if got := buf.Content(); got != want {
+		t.Fatalf("after :extract-function (%s):\n%s", app.StatusMsg, got)
+	}
+	if buf.Anchor != nil || app.Vim.Mode != editor.VimNormal || buf.Cursor.Line != 3 {
+		t.Errorf("selection %v, mode %v, cursor %v", buf.Anchor, app.Vim.Mode, buf.Cursor)
+	}
+
+	cursorAt(t, buf, "n * 2", 0)
+	keys("v", "l", "l", "l", "l", "\r")
+	for i, act := range app.CodeActionCtx.Actions {
+		if act.ID == "go-extract-variable" {
+			app.CodeActionIdx = i
+		}
+	}
+	keys("\r", "twice", "\r")
+	if got := buf.Content(); !strings.Contains(got, "\ttwice := n * 2\n\tm := twice\n") {
+		t.Fatalf("after extracting a variable (%s):\n%s", app.StatusMsg, got)
+	}
+}

@@ -12,13 +12,85 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // OpenCommandMenu opens the unified `:` Command Menu.
-func (a *App) OpenCommandMenu() {
+func (a *App) OpenCommandMenu() { a.openCommandLine("") }
+
+// openCommandLine opens the command line with a command typed already.
+func (a *App) openCommandLine(cmd string) {
 	a.Overlay = OverlayExCmd
-	a.OverlayQuery = ""
+	a.OverlayQuery = cmd
+	a.overlayTail = ""
 	a.OverlayIdx = 0
+}
+
+// commandLineTail returns what is after the cursor of the command line.
+func (a *App) commandLineTail() string {
+	if !strings.HasSuffix(a.OverlayQuery, a.overlayTail) {
+		a.overlayTail = "" // it is another text by now
+	}
+	return a.overlayTail
+}
+
+// commandLineText draws the command line with its cursor.
+func (a *App) commandLineText() string {
+	tail := a.commandLineTail()
+	_, n := utf8.DecodeRuneInString(tail)
+	under := " "
+	if n > 0 {
+		under = tail[:n]
+	}
+	return strings.TrimSuffix(a.OverlayQuery, tail) + "\x1b[48;5;220;38;5;16m" + under + "\x1b[0m" + tail[n:]
+}
+
+// editCommandLine handles the keys that edit the command line, and reports whether raw is one.
+func (a *App) editCommandLine(raw string) bool {
+	tail := a.commandLineTail()
+	head := strings.TrimSuffix(a.OverlayQuery, tail)
+	next := head
+	switch raw {
+	case "\x1b[D", "\x1bOD":
+		next = dropLastRune(head)
+		a.overlayTail = head[len(next):] + tail
+		return true
+	case "\x1b[C", "\x1bOC":
+		_, n := utf8.DecodeRuneInString(tail)
+		a.overlayTail = tail[n:]
+		return true
+	case "\x1b[H", "\x1bOH", "\x1b[1~", "\x01":
+		a.overlayTail = a.OverlayQuery
+		return true
+	case "\x1b[F", "\x1bOF", "\x1b[4~", "\x05":
+		a.overlayTail = ""
+		return true
+	case "\x1b[3~": // Delete
+		_, n := utf8.DecodeRuneInString(tail)
+		a.overlayTail = tail[n:]
+	case "\x7f", "\b":
+		if a.OverlayQuery == "" {
+			a.Overlay = OverlayNone
+			return true
+		}
+		next = dropLastRune(head)
+	case "\x17": // Ctrl-W
+		next = strings.TrimRight(head, " ")
+		next = next[:strings.LastIndexAny(next, " ,(")+1]
+		if next == strings.TrimRight(head, " ") {
+			next = dropLastRune(next)
+		}
+	case "\x15": // Ctrl-U
+		next = ""
+	default:
+		if !isTypedText(raw) {
+			return false
+		}
+		next = head + raw
+	}
+	a.OverlayQuery = next + a.overlayTail
+	a.OverlayIdx = 0
+	return true
 }
 
 func (a *App) filteredExCommands() []editor.ExCommandItem {
@@ -604,6 +676,10 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.GotoTypeDefinition()
 	case "implement", "extract-interface", "fillstruct", "inline", "safe-delete", "move":
 		a.runRefactoring(head, arg)
+	case "extract", "extract-function", "extract-method":
+		a.extract("extract-function", arg)
+	case "extract-variable", "extract-var", "extract-constant":
+		a.extract("extract-variable", arg)
 	case "inspect":
 		if buf := a.ActiveBuffer(); buf != nil {
 			a.scheduleGoVet(buf.FilePath)
@@ -727,27 +803,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 	case "calls", "hierarchy", "callhierarchy":
 		a.OpenCallHierarchy(arg)
 	case "signature", "changesig", "change-signature":
-		if a.isDebugMode() {
-			a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode before changing signature"
-			return
-		}
-		if buf == nil || strings.TrimSpace(arg) == "" {
-			a.StatusMsg = "Usage: :signature <param1 type1, param2 type2 [= default]>"
-			return
-		}
-		updatedFiles, fnName, callsUpdated, filesTouched := analysis.ApplyChangeSignature(
-			a.FS, a.ProjectRoot, buf.FilePath, buf.Content(), buf.Cursor.Line, arg,
-		)
-		if len(updatedFiles) == 0 || fnName == "" {
-			a.StatusMsg = "Place cursor inside a Go function declaration to run :signature"
-			return
-		}
-		if err := a.applyFileEdits(updatedFiles, "signature"); err != nil {
-			a.StatusMsg = "Signature change incomplete: " + err.Error()
-			return
-		}
-		a.reanalyzeActive()
-		a.StatusMsg = fmt.Sprintf("Changed signature of %s(%s) and updated %d call site(s) across %d file(s)", fnName, strings.TrimSpace(arg), callsUpdated, filesTouched)
+		a.changeSignature(arg)
 	case "impl", "implementations":
 		a.OpenImplementations(arg)
 	case "history", "lh", "localhistory":

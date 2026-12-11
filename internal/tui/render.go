@@ -1770,7 +1770,7 @@ func (a *App) renderOverlay() string {
 				if len(rows) >= innerH {
 					break
 				}
-				detail := c.Detail
+				detail := strings.Join(strings.Fields(c.Detail), " ")
 				if c.AddImport != "" {
 					detail = strings.TrimSpace(detail + "  +import " + strconv.Quote(c.AddImport))
 				}
@@ -1790,7 +1790,7 @@ func (a *App) renderOverlay() string {
 		y := maxInt(2, (a.Rows-h)/2)
 		ui.RenderModal(&out, x, y, w, h, " Command Menu (:) ", func(innerW, innerH int) []string {
 			rows := []string{
-				" \x1b[1;38;5;220m:\x1b[0m" + a.OverlayQuery + "\x1b[48;5;220;38;5;16m \x1b[0m",
+				" \x1b[1;38;5;220m:\x1b[0m" + a.commandLineText(),
 				ui.HorizontalRule(innerW, ""),
 			}
 			start := 0

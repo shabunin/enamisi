@@ -19,7 +19,9 @@ type Reference struct {
 	Preview string // the line, trimmed
 	Decl    bool   // the declaration itself
 	Func    string // the function it is in, as Name or Recv.Name
-	Call    bool   // the name is being called here
+	// FuncLine is the line on which that function begins.
+	FuncLine int
+	Call     bool // the name is being called here
 }
 
 // isLocal reports whether obj can only be named inside the file that declares it.
@@ -209,16 +211,16 @@ func (v *View) collect(name string, keys map[objKey]bool, lc *lineCache, seen ma
 			}
 			ranges[p.Filename] = rs
 		}
-		fn := ""
+		fn, fnLine := "", 0
 		for _, r := range rs {
 			if r.start <= id.Pos() && id.Pos() < r.end {
-				fn = r.name
+				fn, fnLine = r.name, e.fset.Position(r.start).Line
 				break
 			}
 		}
 		*out = append(*out, Reference{
 			Loc: Loc{File: p.Filename, Line: p.Line, Col: p.Column}, Preview: lc.preview(p.Filename, p.Line),
-			Decl: decl, Func: fn, Call: calls[id],
+			Decl: decl, Func: fn, FuncLine: fnLine, Call: calls[id],
 		})
 	}
 	for id, obj := range v.Info.Defs {
@@ -536,6 +538,7 @@ type Call struct {
 	Loc             // the call site for a caller, the declaration for a callee
 	Name     string // the calling function, or the function called
 	Receiver string
+	FuncLine int // where the calling function begins, 0 if the call is in none
 	Preview  string
 }
 
@@ -571,7 +574,7 @@ func (s *Snapshot) CallHierarchy(file string, line, col int) (target *Object, ca
 		if name == "" {
 			name = "(package level)"
 		}
-		callers = append(callers, Call{Loc: r.Loc, Name: name, Receiver: recv, Preview: r.Preview})
+		callers = append(callers, Call{Loc: r.Loc, Name: name, Receiver: recv, FuncLine: r.FuncLine, Preview: r.Preview})
 	}
 
 	// The callees are read from the body of the declaration.

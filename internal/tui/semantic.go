@@ -52,6 +52,61 @@ func (a *App) refreshSemDecor(fp, src string) {
 	}
 }
 
+// UseClangd has clangd, if it is installed, answer questions about C.
+func (a *App) UseClangd() {
+	analysis.UseClangd(func(file string) { a.PostAsync(func() { a.showClangDiagnostics(file) }) })
+	a.reanalyzeActive()
+}
+
+// refreshC asks clangd, in the background, about a C file that is being edited. What is wrong with
+// the file it says when it has found out.
+func (a *App) refreshC(fp string) {
+	if a.FS == nil || !a.FS.IsOS() {
+		return
+	}
+	a.cSeq++
+	seq := a.cSeq
+	time.AfterFunc(60*time.Millisecond, func() {
+		a.PostAsync(func() {
+			buf := a.Buffers[fp]
+			if seq != a.cSeq || buf == nil {
+				return
+			}
+			sem, src, files := a.sem(), buf.Content(), a.Files
+			sem.Wait = 30 * time.Second
+			warm := !analysis.ClangdReady(a.ProjectRoot)
+			a.background("clangd", func() {
+				if warm {
+					analysis.WarmC(sem.FS, sem.Root, files)
+				}
+				d, ok := computeSemDecor(sem, fp, src)
+				a.PostAsync(func() {
+					if ok && seq == a.cSeq {
+						a.setSemDecor(fp, d)
+						a.Render()
+					}
+				})
+			})
+		})
+	})
+}
+
+// showClangDiagnostics shows what clangd has found wrong with a file.
+func (a *App) showClangDiagnostics(fp string) {
+	diags, src, ok := analysis.CDiagnostics(a.ProjectRoot, fp)
+	if buf := a.Buffers[fp]; !ok || buf == nil || buf.Content() != src {
+		return
+	}
+	if a.VetDiagnostics == nil {
+		a.VetDiagnostics = make(map[string]vetResult)
+	}
+	a.VetDiagnostics[fp] = vetResult{src, diags}
+	if known, ok := analysis.LookupCachedNativeDiagnostics(fp, src); ok && a.Settings.LiveDiagnostics {
+		a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, known))
+		a.Render()
+	}
+}
+
 func computeSemDecor(sem analysis.Sem, fp, src string) (*semDecor, bool) {
 	tokens, ok := sem.SemanticTokens(fp, src)
 	if !ok {
@@ -133,9 +188,13 @@ func insideCall(buf *editor.Buffer) bool {
 // signatureTip returns the signature of the call being written, while inserting text.
 func (a *App) signatureTip() *analysis.SignatureInfo {
 	buf := a.ActiveBuffer()
+	lang := analysis.LangOther
+	if buf != nil {
+		lang = analysis.DetectLang(buf.FilePath)
+	}
 	if buf == nil || a.Vim == nil || a.Vim.Mode != editor.VimInsert || a.Focus != "editor" ||
 		(a.Overlay != OverlayNone && a.Overlay != OverlayComplete) ||
-		analysis.DetectLang(buf.FilePath) != analysis.LangGo ||
+		lang != analysis.LangGo && lang != analysis.LangC ||
 		buf.Cursor.Line < 0 || buf.Cursor.Line >= len(buf.Lines) || !insideCall(buf) {
 		a.sigKey, a.sigInfo = "", nil
 		return nil
@@ -143,6 +202,20 @@ func (a *App) signatureTip() *analysis.SignatureInfo {
 	key := fmt.Sprintf("%s|%d|%d|%d|%s", buf.FilePath, buf.Cursor.Line, buf.Cursor.Col, len(buf.Lines), buf.Lines[buf.Cursor.Line])
 	if key != a.sigKey {
 		a.sigKey = key
+		if lang == analysis.LangC {
+			// Another program answers. Until it has, there is what was known before.
+			sem, fp, src, at := a.sem(), buf.FilePath, buf.Content(), buf.Cursor
+			a.background("signature help", func() {
+				sig := sem.SignatureHelp(fp, src, at.Line, at.Col)
+				a.PostAsync(func() {
+					if key == a.sigKey {
+						a.sigInfo = sig
+						a.Render()
+					}
+				})
+			})
+			return a.sigInfo
+		}
 		a.sigInfo = a.sem().SignatureHelp(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	}
 	return a.sigInfo
@@ -215,6 +288,9 @@ func (a *App) withInspections(fp string, diags []analysis.Diagnostic) []analysis
 	if buf := a.Buffers[fp]; buf != nil && buf.Content() != v.src {
 		return diags
 	}
+	if analysis.DetectLang(fp) == analysis.LangC {
+		return analysis.MergeCDiagnostics(diags, v.diags)
+	}
 	return analysis.MergeDiagnostics(diags, v.diags)
 }
 
@@ -278,9 +354,14 @@ func (a *App) scheduleGoVet(fp string) {
 // on the same text. It reports whether the buffer changed.
 func (a *App) addImport(buf *editor.Buffer, importPath string) bool {
 	next, added := analysis.AddGoImport(buf.Content(), importPath)
-	if !added {
-		return false
+	if added {
+		a.replaceAbove(buf, next)
 	}
+	return added
+}
+
+// replaceAbove gives buf a content that differs only above the cursor, which stays on its line.
+func (a *App) replaceAbove(buf *editor.Buffer, next string) {
 	lines := strings.Split(next, "\n")
 	grown := len(lines) - len(buf.Lines)
 	buf.Lines = lines
@@ -290,7 +371,6 @@ func (a *App) addImport(buf *editor.Buffer, importPath string) bool {
 	}
 	buf.ScrollTop += grown
 	buf.Dirty = true
-	return true
 }
 
 // watchProject starts watching the project for changes made by other programs: a checkout, a
@@ -368,7 +448,10 @@ func completionKindBadge(kind analysis.SymbolKind) string {
 // whose command ends with a space need an argument, which is then typed in the command line.
 var refactoringTitles = map[string]struct{ title, detail, cmd string }{
 	"fillstruct":        {"Fill in the missing fields (:fillstruct)", "Adds every field of the struct with its zero value", "fillstruct"},
+	"extract-function":  {"Extract a function (:extract-function name)", "Calls it in place of the selection, with what it needs as parameters", "extract-function "},
+	"extract-variable":  {"Extract a variable (:extract-variable name)", "Gives the selected expression a name", "extract-variable "},
 	"inline":            {"Inline `%s` (:inline)", "Puts its value where it is used and removes the declaration", "inline"},
+	"signature":         {"Change the signature of `%s` (:signature)", "Changes the parameters, and all calls accordingly", "signature"},
 	"implement":         {"Implement an interface on `%s` (:implement io.Reader)", "Generates the methods that are missing", "implement "},
 	"extract-interface": {"Extract an interface from `%s` (:extract-interface Name)", "Declares an interface with its exported methods", "extract-interface "},
 	"move":              {"Move `%s` to another file (:move file.go)", "Takes the imports it needs along", "move "},
@@ -377,11 +460,20 @@ var refactoringTitles = map[string]struct{ title, detail, cmd string }{
 
 // refactoringActions returns the Quick Actions for the refactorings that apply at the cursor.
 func (a *App) refactoringActions(buf *editor.Buffer) []analysis.CodeAction {
-	if analysis.DetectLang(buf.FilePath) != analysis.LangGo {
+	src := buf.Content()
+	switch analysis.DetectLang(buf.FilePath) {
+	case analysis.LangGo:
+	case analysis.LangC:
+		return a.sem().CActions(buf.FilePath, src, selectionOf(buf))
+	default:
 		return nil
 	}
-	src := buf.Content()
-	applicable := a.sem().RefactoringsAt(buf.FilePath, src, buf.Cursor.Line, buf.Cursor.Col)
+	var applicable []string
+	if buf.Anchor != nil {
+		applicable = a.sem().ExtractionsAt(buf.FilePath, src, selectionOf(buf))
+	} else {
+		applicable = a.sem().RefactoringsAt(buf.FilePath, src, buf.Cursor.Line, buf.Cursor.Col)
+	}
 	if len(applicable) == 0 {
 		return nil
 	}
@@ -407,7 +499,7 @@ func (a *App) refactoringActions(buf *editor.Buffer) []analysis.CodeAction {
 }
 
 // runRefactoring applies one of the type-aware Go refactorings at the cursor. The engine
-// refuses a change after which the package would not compile, so nothing is half done.
+// refuses a change after which the program would not compile, so nothing is half done.
 func (a *App) runRefactoring(kind, arg string) {
 	buf := a.ActiveBuffer()
 	if buf == nil {
@@ -417,7 +509,69 @@ func (a *App) runRefactoring(kind, arg string) {
 		a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
 		return
 	}
-	res, err := a.sem().Refactor(kind, buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col, arg)
+	sem, src, at, sel := a.sem(), buf.Content(), buf.Cursor, selectionOf(buf)
+	var res analysis.RefactorResult
+	a.soon("refactor", "Refactoring", func() (err error) {
+		res, err = sem.Refactor(kind, buf.FilePath, src, at.Line, at.Col, sel, arg)
+		return err
+	}, func(err error) {
+		a.finishRefactoring(buf, kind, sel, res, err)
+	})
+}
+
+func selectionOf(buf *editor.Buffer) analysis.Selection {
+	start, end, ok := buf.SelectionBounds()
+	if !ok {
+		start, end = buf.Cursor, buf.Cursor
+	}
+	return analysis.Selection{Line: start.Line, Col: start.Col, EndLine: end.Line, EndCol: end.Col}
+}
+
+// extract implements `:extract-function` and `:extract-variable` for the selection. Without a name
+// it asks for one in the command line.
+func (a *App) extract(kind, name string) {
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
+	if lang := analysis.DetectLang(buf.FilePath); lang != analysis.LangGo && (lang != analysis.LangC || kind != "extract-variable") {
+		a.StatusMsg = "Refused: code can be extracted like this in Go files"
+		return
+	}
+	if buf.Anchor == nil {
+		a.StatusMsg = "Select the code first (v or V)"
+		return
+	}
+	if name == "" {
+		a.openCommandLine(kind + " ")
+		return
+	}
+	a.runRefactoring(kind, name)
+}
+
+// changeSignature implements `:signature`. Without parameters it puts the ones that the function
+// has into the command line, to be changed there.
+func (a *App) changeSignature(params string) {
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
+	if params != "" {
+		a.runRefactoring("signature", params)
+		return
+	}
+	params, err := a.sem().Parameters(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	if err != nil {
+		a.StatusMsg = "Refused: " + err.Error()
+		return
+	}
+	a.openCommandLine("signature (" + params + ")")
+	a.editCommandLine("\x1b[D") // into the parentheses
+	a.StatusMsg = "Change the parameters; `= value` after a new one is what calls will pass for it"
+}
+
+// finishRefactoring applies what a refactoring of buf came up with.
+func (a *App) finishRefactoring(buf *editor.Buffer, kind string, sel analysis.Selection, res analysis.RefactorResult, err error) {
 	if err != nil {
 		var used *analysis.StillUsedError
 		if errors.As(err, &used) && len(used.Refs) > 0 {
@@ -439,8 +593,13 @@ func (a *App) runRefactoring(kind, arg string) {
 			failed = fmt.Errorf("%s: %s", path.Base(fp), errText(err))
 		}
 	}
+	selecting := buf.Anchor != nil
 	if err := a.applyFileEdits(edits, kind); err != nil && failed == nil {
 		failed = err
+	}
+	if selecting {
+		a.clearVisualSelection(buf)
+		buf.Cursor = editor.Pos{Line: sel.Line, Col: sel.Col}
 	}
 	buf.Clamp()
 	a.RefreshWorkspace()
@@ -454,5 +613,8 @@ func (a *App) runRefactoring(kind, arg string) {
 	a.StatusMsg = res.Title
 	if n := len(res.Files); n > 1 {
 		a.StatusMsg += fmt.Sprintf(" (%d files)", n)
+	}
+	if len(res.Left) > 0 {
+		a.StatusMsg += " — have a look at " + strings.Join(res.Left, ", ")
 	}
 }

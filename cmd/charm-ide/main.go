@@ -108,11 +108,13 @@ func main() {
 		app = tui.NewApp(osfs, cols, rows, callbacks, resolved)
 	}
 	app.AutoStartShell = true
+	app.UseClangd()
 	app.StartStatusTicker()
 	defer func() {
 		app.StopStatusTicker()
 		app.CancelBgJobs()
 		app.CloseTerminals()
+		analysis.StopClangd()
 		if app.Debug != nil {
 			app.Debug.Close()
 		}

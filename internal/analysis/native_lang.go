@@ -783,8 +783,7 @@ func LookupCachedNativeDiagnostics(filePath, src string) ([]Diagnostic, bool) {
 		}
 		return pyResToDiags(filePath, res), true
 	case LangC:
-		flags := CIncludeFlags(filePath)
-		key := contentHashKey("gccdiag", filePath, strings.Join(flags, "\x00")+"\x00"+src)
+		key := contentHashKey("gccdiag", filePath, cHeaderKey(filePath, src)+"\x00"+src)
 		nativeCacheMu.RLock()
 		cached, ok := cDiagCache[key]
 		nativeCacheMu.RUnlock()
@@ -842,7 +841,7 @@ func inspectPythonAST(filePath, src string) *pyASTResult {
 	}
 
 	nativeCacheMu.Lock()
-	if len(pyASTCache) > 64 {
+	if len(pyASTCache) > 512 {
 		pyASTCache = make(map[string]*pyASTResult)
 	}
 	pyASTCache[key] = &res
@@ -989,7 +988,7 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 		return nil
 	}
 	flags := CIncludeFlags(filePath)
-	key := contentHashKey("gccdiag", filePath, strings.Join(flags, "\x00")+"\x00"+src)
+	key := contentHashKey("gccdiag", filePath, cHeaderKey(filePath, src)+"\x00"+src)
 	nativeCacheMu.RLock()
 	if cached, ok := cDiagCache[key]; ok {
 		nativeCacheMu.RUnlock()
@@ -1056,7 +1055,7 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 	}
 
 	nativeCacheMu.Lock()
-	if len(cDiagCache) > 64 {
+	if len(cDiagCache) > 512 {
 		cDiagCache = make(map[string][]Diagnostic)
 	}
 	cDiagCache[key] = diags
@@ -1114,7 +1113,7 @@ func AnalyzeAsmNative(filePath, src string) []Diagnostic {
 	}
 
 	nativeCacheMu.Lock()
-	if len(asmDiagCache) > 64 {
+	if len(asmDiagCache) > 512 {
 		asmDiagCache = make(map[string][]Diagnostic)
 	}
 	asmDiagCache[key] = diags

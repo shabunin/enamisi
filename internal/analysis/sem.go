@@ -7,14 +7,15 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"charm-ide/internal/fs"
 	"charm-ide/internal/gosem"
 )
 
 // Sem answers questions about what source code means: what a name refers to, what can be typed
-// at the cursor, where something is used. Go is answered by the type checker (package gosem);
-// the other languages by their indexes. Every editor feature asks through it, so a language
+// at the cursor, where something is used. Go is answered by the type checker (package gosem), C by
+// clangd if it is installed, the other languages by their indexes. Every editor feature asks through it, so a language
 // gets smarter in one place.
 type Sem struct {
 	FS    fs.FileSystem
@@ -22,6 +23,8 @@ type Sem struct {
 	Index *ProjectIndex
 	// Unsaved holds the content of open buffers that differ from the files on disk.
 	Unsaved map[string]string
+	// Wait is how long another program may take for an answer, if not a moment.
+	Wait time.Duration
 }
 
 // osFS is the real filesystem, which is the only one the Go engine reads.
@@ -124,6 +127,12 @@ func (s Sem) Definition(file, src string, line, col int) *Symbol {
 			return objectSymbol(o)
 		}
 	}
+	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		if sym := q.definition(); sym != nil {
+			return sym
+		}
+	}
 	return ResolveDefinition(s.FS, file, src, line, col, s.Index)
 }
 
@@ -133,6 +142,10 @@ func (s Sem) TypeDefinition(file, src string, line, col int) *Symbol {
 		if o, err := snap.TypeDefinition(file, line, col); err == nil && o != nil && o.Decl.Valid() {
 			return objectSymbol(o)
 		}
+	}
+	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		return q.typeDefinition()
 	}
 	return nil
 }
@@ -144,6 +157,12 @@ func (s Sem) Hover(file, src string, line, col int) *Symbol {
 			return objectSymbol(o)
 		}
 	}
+	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		if sym := q.hover(); sym != nil {
+			return sym
+		}
+	}
 	return ResolveHover(s.FS, file, src, line, col, s.Index)
 }
 
@@ -153,6 +172,12 @@ const maxCompletions = 60
 // Complete returns completion candidates for the cursor. ready is false when the Go packages
 // are still loading and the answer came from the name index instead; WarmGo then helps.
 func (s Sem) Complete(file, src string, line, col int) (items []CompletionItem, ready bool) {
+	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		if items, err := q.complete(); err == nil {
+			return items, true
+		}
+	}
 	switch DetectLang(file) {
 	case LangASM, LangC, LangPython:
 		return CompleteNative(file, src, line, col, s.Index), true
@@ -188,8 +213,8 @@ type SemReference struct {
 	Func string // the enclosing function
 }
 
-// References finds the uses of the name at the cursor. For Go these are exactly the identifiers
-// that denote the same declaration; for other languages, the occurrences of the name.
+// References finds the uses of the name at the cursor. For Go, and for C with clangd, these are
+// exactly the identifiers that denote the same declaration; otherwise, the occurrences of the name.
 func (s Sem) References(file, src string, line, col int) (name string, refs []SemReference) {
 	if snap := s.goSnap(file, src); snap != nil {
 		if target, found, err := snap.References(file, line, col); err == nil && target != nil {
@@ -200,6 +225,12 @@ func (s Sem) References(file, src string, line, col int) (name string, refs []Se
 				})
 			}
 			return target.Name, refs
+		}
+	}
+	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		if refs := q.references(); len(refs) > 0 {
+			return NameAt(src, line, col), refs
 		}
 	}
 	name = WordAt(src, line, col)
@@ -256,7 +287,7 @@ func (s Sem) CallHierarchy(file, src string, line, col int) CallHierarchyResult 
 		if target, callers, callees, err := snap.CallHierarchy(file, line, col); err == nil && target != nil {
 			res := CallHierarchyResult{TargetName: target.Name, TargetFile: target.Decl.File, TargetLine: target.Decl.Line}
 			edge := func(c gosem.Call) CallHierarchyEdge {
-				return CallHierarchyEdge{FuncName: c.Name, Receiver: c.Receiver, FilePath: c.File, Line: c.Line, Col: c.Col, Preview: c.Preview}
+				return CallHierarchyEdge{FuncName: c.Name, Receiver: c.Receiver, FilePath: c.File, Line: c.Line, Col: c.Col, FuncLine: c.FuncLine, Preview: c.Preview}
 			}
 			for _, c := range callers {
 				res.Callers = append(res.Callers, edge(c))
@@ -264,6 +295,12 @@ func (s Sem) CallHierarchy(file, src string, line, col int) CallHierarchyResult 
 			for _, c := range callees {
 				res.Callees = append(res.Callees, edge(c))
 			}
+			return res
+		}
+	}
+	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		if res, ok := q.callHierarchy(); ok {
 			return res
 		}
 	}
@@ -280,6 +317,10 @@ type SignatureInfo struct {
 
 // SignatureHelp describes the call around the cursor, or returns nil.
 func (s Sem) SignatureHelp(file, src string, line, col int) *SignatureInfo {
+	if q, cancel := s.clangd(file, src, line, col); q != nil {
+		defer cancel()
+		return q.signature()
+	}
 	snap := s.goSnap(file, src)
 	if snap == nil {
 		return nil
@@ -323,12 +364,16 @@ func (s Sem) InlayHints(file, src string) []InlayHint {
 type SemToken struct {
 	Col  int // 0-based byte column
 	Name string
-	Kind string // type, interface, typeparam, func, method, param, field, const, global, package, builtin
+	Kind string // type, interface, typeparam, func, method, param, field, const, global, package, builtin, macro, inactive
 }
 
 // SemanticTokens classifies the identifiers of file, by 0-based line. ok is false when there is
 // no answer (yet), in which case the caller keeps what it has.
 func (s Sem) SemanticTokens(file, src string) (byLine map[int][]SemToken, ok bool) {
+	if q, cancel := s.clangd(file, src, 0, 0); q != nil {
+		defer cancel()
+		return q.tokens()
+	}
 	snap := s.goSnap(file, src)
 	if snap == nil {
 		return nil, false
@@ -357,8 +402,8 @@ func goTypeDiagnostics(list []gosem.Diagnostic) []Diagnostic {
 }
 
 // AnalyzeGoVet runs the vet and modernize analyzers on the package of file and returns their
-// findings by file. Findings that can be fixed by rewriting one line carry the fix. It loads
-// what it needs, so call it off the UI thread.
+// findings by file, with the fixes for those that can be fixed in the file itself. It loads what
+// it needs, so call it off the UI thread.
 func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[string]string) map[string][]Diagnostic {
 	snap := goSnapshot(fsys, root, file, src, overlays)
 	if snap == nil {
@@ -393,7 +438,7 @@ func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[strin
 	return out
 }
 
-// lineFix turns an analyzer's fix into a QuickFix when it rewrites a single run of lines of fp.
+// lineFix turns an analyzer's fix of fp into a QuickFix.
 func lineFix(content, fp string, fix gosem.Fix) *QuickFix {
 	for _, ed := range fix.Edits {
 		if ed.File != fp {
@@ -401,7 +446,19 @@ func lineFix(content, fp string, fix gosem.Fix) *QuickFix {
 		}
 	}
 	next, ok := gosem.ApplyEdits(content, fix.Edits)
-	if !ok || next == content {
+	if !ok {
+		return nil
+	}
+	title := fix.Title
+	if title == "" {
+		title = "Apply fix"
+	}
+	return linesFix(title, content, next)
+}
+
+// linesFix returns the QuickFix that makes the text next of content.
+func linesFix(title, content, next string) *QuickFix {
+	if next == content {
 		return nil
 	}
 	oldLines, newLines := strings.Split(content, "\n"), strings.Split(next, "\n")
@@ -413,14 +470,16 @@ func lineFix(content, fp string, fix gosem.Fix) *QuickFix {
 	for tail < len(oldLines)-first && tail < len(newLines)-first && oldLines[len(oldLines)-1-tail] == newLines[len(newLines)-1-tail] {
 		tail++
 	}
-	if len(oldLines)-first-tail != 1 {
-		return nil // QuickFix replaces exactly one line (by one or more)
+	// Lines that are only added or removed need one to stand for them.
+	if first+tail >= len(oldLines) || first+tail >= len(newLines) {
+		if tail > 0 {
+			tail--
+		} else {
+			first--
+		}
 	}
-	title := fix.Title
-	if title == "" {
-		title = "Apply fix"
-	}
-	return &QuickFix{Title: title, Line: first + 1, Replacement: strings.Join(newLines[first:len(newLines)-tail], "\n")}
+	return &QuickFix{Title: title, Line: first + 1, Replacement: strings.Join(newLines[first:len(newLines)-tail], "\n"),
+		Was: strings.Join(oldLines[first:len(oldLines)-tail], "\n")}
 }
 
 // RefactorResult is what a refactoring changes: the new content of files, and the files among
@@ -429,6 +488,7 @@ type RefactorResult struct {
 	Title   string
 	Files   map[string]string
 	Created map[string]bool
+	Left    []string // places to have a look at, which were not changed
 }
 
 // StillUsedError says that a declaration cannot be deleted, and what uses it.
@@ -445,8 +505,11 @@ func (e *StillUsedError) Error() string {
 	return fmt.Sprintf("%s is still used in %d place(s)", e.Name, len(e.Refs))
 }
 
+// Selection is a part of a file: 0-based lines and byte columns.
+type Selection struct{ Line, Col, EndLine, EndCol int }
+
 // Refactorings names the type-aware refactorings of Go, in the order they are offered.
-var Refactorings = []string{"fillstruct", "inline", "implement", "extract-interface", "move", "safe-delete"}
+var Refactorings = []string{"extract-function", "extract-variable", "fillstruct", "inline", "signature", "implement", "extract-interface", "move", "safe-delete"}
 
 // RefactoringsAt returns the refactorings that make sense at the cursor.
 func (s Sem) RefactoringsAt(file, src string, line, col int) []string {
@@ -457,14 +520,43 @@ func (s Sem) RefactoringsAt(file, src string, line, col int) []string {
 	return snap.Applicable(file, line, col)
 }
 
-// Refactor computes one of Refactorings at the cursor. arg is the interface to implement, the
-// name of the interface to extract, or the file to move to. The result was type-checked: a
-// change after which the package would not compile is refused.
-func (s Sem) Refactor(kind, file, src string, line, col int, arg string) (RefactorResult, error) {
-	var none RefactorResult
+// Parameters returns the parameters of the Go function that the cursor is on or in, as they are
+// written.
+func (s Sem) Parameters(file, src string, line, col int) (string, error) {
 	snap := s.goSnap(file, src)
 	if snap == nil {
-		return none, fmt.Errorf("this refactoring is for Go files")
+		return "", errors.New("signatures can be changed in Go files")
+	}
+	_, params, err := snap.Parameters(file, line, col)
+	return params, err
+}
+
+// ExtractionsAt returns the refactorings that make sense for selected code.
+func (s Sem) ExtractionsAt(file, src string, sel Selection) []string {
+	snap := s.goSnap(file, src)
+	if snap == nil {
+		return nil
+	}
+	return snap.Extractable(file, gosem.Span(sel))
+}
+
+// Refactor computes one of Refactorings at the cursor. arg is the interface to implement, the
+// name of the interface to extract, the file to move to, or the new parameters of a function. sel
+// is the selected code, for what extracts it: arg is the name then. The result was type-checked: a
+// change after which the program would not compile is refused.
+func (s Sem) Refactor(kind, file, src string, line, col int, sel Selection, arg string) (RefactorResult, error) {
+	var none RefactorResult
+	if DetectLang(file) == LangC && kind == "extract-variable" {
+		q, cancel := s.clangd(file, src, line, col)
+		if q == nil {
+			return none, errors.New("for this in C, clangd has to be installed")
+		}
+		defer cancel()
+		return q.extractVariable(sel, arg)
+	}
+	snap := s.goSnap(file, src)
+	if snap == nil {
+		return none, errors.New("this refactoring is for Go files")
 	}
 	var c *gosem.Change
 	var err error
@@ -476,11 +568,17 @@ func (s Sem) Refactor(kind, file, src string, line, col int, arg string) (Refact
 	case "fillstruct":
 		c, err = snap.FillStruct(file, line, col)
 	case "inline":
-		c, err = snap.InlineVariable(file, line, col)
+		c, err = snap.Inline(file, line, col)
 	case "safe-delete":
 		c, err = snap.SafeDelete(file, line, col)
 	case "move":
 		c, err = snap.MoveDeclaration(file, line, col, arg)
+	case "signature":
+		c, err = snap.ChangeSignature(file, line, col, arg)
+	case "extract-function":
+		c, err = snap.ExtractFunction(file, gosem.Span(sel), arg)
+	case "extract-variable":
+		c, err = snap.ExtractVariable(file, gosem.Span(sel), arg)
 	default:
 		return none, fmt.Errorf("unknown refactoring %q", kind)
 	}
@@ -498,11 +596,11 @@ func (s Sem) Refactor(kind, file, src string, line, col int, arg string) (Refact
 		}
 		return none, err
 	}
-	files, err := snap.Apply(c)
+	files, err := changedFiles(snap, c)
 	if err != nil {
 		return none, err
 	}
-	res := RefactorResult{Title: c.Title, Files: files, Created: make(map[string]bool)}
+	res := RefactorResult{Title: c.Title, Files: files, Created: make(map[string]bool), Left: c.Notes}
 	for p := range c.Create {
 		res.Created[p] = true
 	}

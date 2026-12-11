@@ -195,9 +195,7 @@ func (a *App) executeSearchEverywhereItem(it PaletteItem) {
 	case strings.HasPrefix(it.ID, "cmd:"):
 		cmdText := strings.TrimSpace(strings.TrimPrefix(it.ID, "cmd:"))
 		if strings.HasSuffix(it.ID, " ") || strings.HasSuffix(it.ID, "/") {
-			a.Overlay = OverlayExCmd
-			a.OverlayQuery = strings.TrimPrefix(it.ID, "cmd:")
-			a.OverlayIdx = 0
+			a.openCommandLine(strings.TrimPrefix(it.ID, "cmd:"))
 			return
 		}
 		if cmdText != "" {
@@ -506,7 +504,11 @@ func (a *App) handleCallHierarchyKey(raw string) {
 		if a.CallHierarchyIdx >= 0 && a.CallHierarchyIdx < len(list) {
 			it := list[a.CallHierarchyIdx]
 			content := a.readCurrentContent(it.FilePath)
-			next := analysis.BuildCallHierarchy(a.FS, a.ProjectRoot, a.Index, it.FilePath, content, maxInt(0, it.Line-1), maxInt(0, it.Col-1))
+			line, col := it.Line, it.Col
+			if !a.CallHierarchyOutgoing && it.FuncLine > 0 {
+				line, col = it.FuncLine, 1 // the function that has the call, not the one that is called
+			}
+			next := a.sem().CallHierarchy(it.FilePath, content, maxInt(0, line-1), maxInt(0, col-1))
 			if next.TargetName != "" {
 				a.CallHierarchy = next
 				a.CallHierarchyIdx = 0

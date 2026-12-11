@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // Lang identifies a first-class supported language in CharmIDE (ASM, C, Go, Python).
@@ -98,6 +100,27 @@ var cNonFuncKeywords = map[string]bool{
 }
 
 func extractCSymbols(filePath, src string) []Symbol {
+	l := &lastCSymbols
+	l.Lock()
+	known, syms := l.file == filePath && l.src == src, l.syms
+	l.Unlock()
+	if !known {
+		syms = scanCSymbols(filePath, src)
+		l.Lock()
+		l.file, l.src, l.syms = filePath, src, syms
+		l.Unlock()
+	}
+	return slices.Clone(syms)
+}
+
+// lastCSymbols remembers the symbols of a file, which several ask for after each key.
+var lastCSymbols struct {
+	sync.Mutex
+	file, src string
+	syms      []Symbol
+}
+
+func scanCSymbols(filePath, src string) []Symbol {
 	lines := strings.Split(src, "\n")
 	var out []Symbol
 

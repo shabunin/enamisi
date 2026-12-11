@@ -104,10 +104,10 @@ func highlightLine(filePath, raw string, selStart, selEnd, tokStart, tokEnd int,
 	if lang == analysis.LangOther {
 		return HighlightGoLineWithContext(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints)
 	}
-	return highlightMultiLangLine(lang, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints)
+	return highlightMultiLangLine(lang, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem)
 }
 
-func highlightMultiLangLine(lang analysis.Lang, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
+func highlightMultiLangLine(lang analysis.Lang, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken) string {
 	th := currentTheme()
 	tw := currentTabWidth()
 	expanded := strings.ReplaceAll(raw, "\t", currentTabSpaces())
@@ -156,6 +156,7 @@ func highlightMultiLangLine(lang analysis.Lang, raw string, selStart, selEnd, to
 	case langBuild:
 		colorizeBuildLine(runes, fg)
 	}
+	colorizeNames(raw, fg, sem, mapCol)
 
 	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints)
 }

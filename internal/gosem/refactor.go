@@ -20,6 +20,8 @@ type Change struct {
 	Title  string
 	Edits  []Edit
 	Create map[string]string
+	Count  int      // the names or calls that were changed
+	Notes  []string // places to have a look at, which were left alone
 }
 
 // UsedError says why a declaration cannot be deleted.
@@ -47,7 +49,13 @@ type refactoring struct {
 }
 
 func (s *Snapshot) refactorAt(file string, line, col int) (*refactoring, error) {
-	h, err := s.at(filepath.Clean(file), line, col, true)
+	return s.refactorSoon(file, line, col, true)
+}
+
+// refactorSoon is refactorAt, which fails if it would have to wait for packages to load unless
+// block is set.
+func (s *Snapshot) refactorSoon(file string, line, col int, block bool) (*refactoring, error) {
+	h, err := s.at(filepath.Clean(file), line, col, block)
 	if err != nil {
 		return nil, err
 	}
@@ -140,43 +148,66 @@ func (s *Snapshot) Apply(c *Change) (map[string]string, error) { return s.apply(
 // check refuses a change after which a touched package has a syntax or type error that it did
 // not have before.
 func (s *Snapshot) check(c *Change) error {
+	_, err := s.checkAlso(c, nil, nil)
+	return err
+}
+
+// checkAlso is check for a change that can break the packages in dirs, too, even if it does not
+// touch them. reword says how a message that there was before reads after the change. It returns
+// the project with the change made.
+func (s *Snapshot) checkAlso(c *Change, dirs []string, reword func(string) string) (*Snapshot, error) {
 	files, err := s.apply(c)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ov := make(map[string]string, len(s.ov)+len(files))
 	for p, o := range s.ov {
 		ov[p] = o.src
 	}
-	dirs := map[string]bool{}
+	all := map[string]bool{}
+	for _, dir := range dirs {
+		all[dir] = true
+	}
 	for p, content := range files {
 		if _, err := parser.ParseFile(token.NewFileSet(), p, content, parser.SkipObjectResolution); err != nil {
-			return fmt.Errorf("the result would not parse: %v", err)
+			return nil, fmt.Errorf("the result would not parse: %v", err)
 		}
 		ov[p] = content
-		dirs[filepath.Dir(p)] = true
+		all[filepath.Dir(p)] = true
 	}
-	next := s.e.Snapshot(ov)
-	for dir := range dirs {
+	sorted := make([]string, 0, len(all))
+	for dir := range all {
+		sorted = append(sorted, dir)
+	}
+	sort.Strings(sorted)
+	if reword == nil {
+		reword = func(msg string) string { return msg }
+	}
+	// All of what is there now comes first: going back and forth would check everything anew.
+	had := map[string]map[string]int{}
+	for _, dir := range sorted {
 		before, _ := s.PackageDiagnostics(dir, true)
-		after, _ := next.PackageDiagnostics(dir, true)
-		had := map[string]int{}
+		had[dir] = map[string]int{}
 		for _, list := range before {
 			for _, d := range list {
-				had[d.Message]++
-			}
-		}
-		for _, list := range after {
-			for _, d := range list {
-				if had[d.Message] > 0 {
-					had[d.Message]--
-					continue
-				}
-				return fmt.Errorf("the result would not compile: %s (%s:%d)", d.Message, filepath.Base(d.File), d.Line)
+				had[dir][reword(d.Message)]++
 			}
 		}
 	}
-	return nil
+	next := s.e.Snapshot(ov)
+	for _, dir := range sorted {
+		after, _ := next.PackageDiagnostics(dir, true)
+		for _, list := range after {
+			for _, d := range list {
+				if had[dir][d.Message] > 0 {
+					had[dir][d.Message]--
+					continue
+				}
+				return nil, fmt.Errorf("this would break %s:%d: %s", filepath.Base(d.File), d.Line, d.Message)
+			}
+		}
+	}
+	return next, nil
 }
 
 // --- Looking things up ---
@@ -1400,7 +1431,7 @@ func (s *Snapshot) Applicable(file string, line, col int) []string {
 			out = append(out, "inline")
 		}
 	case *types.Func:
-		out = append(out, "safe-delete")
+		out = append(out, "inline", "signature", "safe-delete")
 	case *types.TypeName:
 		if pkgLevel && !o.IsAlias() {
 			out = append(out, "safe-delete")

@@ -144,6 +144,7 @@ type App struct {
 	// Overlays (Command Menu :, Goto File/Symbol, Find, Complete, Hover, Hints, Refs, Regs)
 	Overlay       OverlayMode
 	OverlayQuery  string
+	overlayTail   string // what is after the cursor in the command line; a tail of OverlayQuery
 	OverlayIdx    int
 	PaletteItems  []PaletteItem
 	Completions   []analysis.CompletionItem
@@ -238,6 +239,7 @@ type App struct {
 	FatalMsg        string // printed after the terminal is restored
 	refreshSeq      uint64
 	goDiagSeq       uint64
+	cSeq            uint64 // counts the questions about C files
 	slowGoDirs      map[string]bool
 	gitBusy         string // Git operation in progress
 
@@ -677,32 +679,47 @@ func (a *App) syncCompilerDiagnosticsFromRun(projectRoot, activeFile string, out
 func (a *App) scheduleNativeDiagWarm(fp, src string) {
 	a.nativeDiagSeq++
 	seq := a.nativeDiagSeq
-	a.background("diagnostics", func() {
-		time.Sleep(45 * time.Millisecond)
-		diags := analysis.AnalyzeFile(fp, src)
-		syms := analysis.ExtractFileSymbols(fp, src)
+	// Not for each key of those that are typed quickly.
+	time.AfterFunc(45*time.Millisecond, func() {
 		a.PostAsync(func() {
-			if a.nativeDiagSeq != seq {
-				return
+			if a.nativeDiagSeq == seq {
+				a.background("diagnostics", func() { a.nativeDiagWarm(fp, src, seq) })
 			}
-			if a.readCurrentContent(fp) != src {
-				return
-			}
-			if a.Settings.LiveDiagnostics {
-				if len(a.CompilerDiagnostics) > 0 {
-					if comp := a.CompilerDiagnostics[fp]; len(comp) > 0 {
-						diags = analysis.MergeDiagnostics(diags, comp)
-					}
-				}
-				a.Diagnostics[fp] = diags
-			}
-			if a.Index != nil {
-				a.Index.ByFile[fp] = syms
-			}
-			a.Render()
 		})
 	})
 }
+
+// nativeDiagWarm has the compiler look at a file, off the UI thread, and shows what it found.
+func (a *App) nativeDiagWarm(fp, src string, seq uint64) {
+	diags := analysis.AnalyzeFile(fp, src)
+	syms := analysis.ExtractFileSymbols(fp, src)
+	targets := analysis.FindRunTargets(fp, src)
+	a.PostAsync(func() {
+		if a.nativeDiagSeq != seq {
+			return
+		}
+		if a.readCurrentContent(fp) != src {
+			return
+		}
+		if a.Settings.LiveDiagnostics {
+			if len(a.CompilerDiagnostics) > 0 {
+				if comp := a.CompilerDiagnostics[fp]; len(comp) > 0 {
+					diags = analysis.MergeDiagnostics(diags, comp)
+				}
+			}
+			a.Diagnostics[fp] = a.withInspections(fp, diags)
+		}
+		if a.Index != nil {
+			a.Index.ByFile[fp] = syms
+		}
+		a.RunTargets[fp] = targets
+		a.Render()
+	})
+}
+
+// bigNative is the size from which a C, Python or assembly file is too large to look for its
+// symbols at each key.
+const bigNative = 32 << 10
 
 func (a *App) reanalyzeActive() {
 	buf := a.ActiveBuffer()
@@ -720,15 +737,20 @@ func (a *App) reanalyzeActive() {
 		needsWarm := false
 		if a.Settings.LiveDiagnostics {
 			if cachedDiags, ok := analysis.LookupCachedNativeDiagnostics(fp, src); ok {
-				a.Diagnostics[fp] = cachedDiags
+				a.Diagnostics[fp] = a.withInspections(fp, cachedDiags)
 			} else {
 				needsWarm = true
 			}
 		} else {
 			delete(a.Diagnostics, fp)
 		}
-		a.RunTargets[fp] = analysis.FindRunTargets(fp, src)
-		if a.Index != nil {
+		big := len(src) > bigNative
+		if _, known := a.RunTargets[fp]; big && known {
+			needsWarm = true
+		} else {
+			a.RunTargets[fp] = analysis.FindRunTargets(fp, src)
+		}
+		if a.Index != nil && !(big && needsWarm) {
 			syms, ok := analysis.LookupCachedFileSymbols(fp, src)
 			a.Index.ByFile[fp] = syms
 			if !ok {
@@ -737,6 +759,9 @@ func (a *App) reanalyzeActive() {
 		}
 		if needsWarm {
 			a.scheduleNativeDiagWarm(fp, src)
+		}
+		if lang == analysis.LangC {
+			a.refreshC(fp)
 		}
 		a.refreshGitSigns(fp)
 		return

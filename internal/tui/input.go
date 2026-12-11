@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -64,6 +65,10 @@ func (a *App) paste(text string) {
 		a.DebugEvalQuery += oneLine(text)
 		return
 	case OverlayGotoFile, OverlayGotoSymbol, OverlayFind, OverlayRefs, OverlayExCmd, OverlayBuffers, OverlayTargets, OverlaySearchEverywhere:
+		if a.Overlay == OverlayExCmd {
+			a.editCommandLine(oneLine(text))
+			return
+		}
 		a.OverlayQuery += oneLine(text)
 		a.OverlayIdx = 0
 		return
@@ -147,12 +152,17 @@ func identPrefix(buf *editor.Buffer) string {
 	return before[start:]
 }
 
+// completeWithin is how long clangd may take to complete a name before the index has to do.
+const completeWithin = 250 * time.Millisecond
+
 func (a *App) completionsAtCursor() []analysis.CompletionItem {
 	buf := a.ActiveBuffer()
 	if buf == nil {
 		return nil
 	}
-	items, ready := a.sem().Complete(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	sem := a.sem()
+	sem.Wait = completeWithin
+	items, ready := sem.Complete(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	if !ready {
 		// The packages are still loading: these came from the name index. Load, for next time.
 		a.scheduleGoTypeWarm([]string{buf.FilePath})
@@ -183,18 +193,36 @@ func (a *App) TriggerAutocomplete() {
 	}
 }
 
-// completeAfterDot opens the list of members as soon as a dot is typed after a Go expression.
-// It stays shut while the packages are loading: then there would be only guesses to show.
+// completeAfterDot opens the list of members as soon as a dot is typed after a Go expression, or
+// a dot or an arrow after one in C. It stays shut while the packages are loading, or without
+// clangd: then there would be only guesses to show.
 func (a *App) completeAfterDot(buf *editor.Buffer) {
-	if !a.Settings.AutoComplete || a.Overlay != OverlayNone || analysis.DetectLang(buf.FilePath) != analysis.LangGo {
+	if !a.Settings.AutoComplete || a.Overlay != OverlayNone {
 		return
 	}
-	before := strings.TrimSuffix(buf.Lines[buf.Cursor.Line][:buf.Cursor.Col], ".")
+	before, dot := strings.CutSuffix(buf.Lines[buf.Cursor.Line][:buf.Cursor.Col], ".")
+	switch analysis.DetectLang(buf.FilePath) {
+	case analysis.LangGo:
+	case analysis.LangC:
+		if !dot {
+			before, dot = strings.CutSuffix(before, "->")
+		}
+		if !analysis.ClangdReady(a.ProjectRoot) {
+			return
+		}
+	default:
+		return
+	}
+	if !dot {
+		return
+	}
 	r, _ := utf8.DecodeLastRuneInString(before)
 	if !(editor.IsWordRune(r) && !unicode.IsDigit(r)) && r != ')' && r != ']' {
 		return
 	}
-	items, ready := a.sem().Complete(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	sem := a.sem()
+	sem.Wait = completeWithin
+	items, ready := sem.Complete(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	if !ready {
 		a.scheduleGoTypeWarm([]string{buf.FilePath})
 		return
@@ -216,7 +244,7 @@ func (a *App) completeOnTab(buf *editor.Buffer) bool {
 		if !editor.IsWordRune(r) && r != ')' && r != ']' {
 			return false
 		}
-	} else if identPrefix(buf) == "" {
+	} else if identPrefix(buf) == "" && !(strings.HasSuffix(before, "->") && analysis.DetectLang(buf.FilePath) == analysis.LangC) {
 		return false
 	}
 	return a.openCompletions()
@@ -289,6 +317,10 @@ func (a *App) acceptCompletion(item analysis.CompletionItem) {
 			a.Vim.RecordInsertKey("\x7f")
 		}
 		a.Vim.RecordInsertKey(insert)
+	}
+	if len(item.Edits) > 0 {
+		a.replaceAbove(buf, analysis.ApplyTextEdits(buf.Content(), item.Edits))
+		a.StatusMsg = "Added " + strings.TrimSpace(item.Edits[0].NewText)
 	}
 	if item.AddImport != "" && a.addImport(buf, item.AddImport) {
 		a.StatusMsg = fmt.Sprintf("Imported %q", item.AddImport)
