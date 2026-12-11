@@ -589,6 +589,19 @@ var cKeywordsList = []string{
 	"unsigned", "void", "volatile", "while", "size_t", "uint8_t", "uint32_t", "uint64_t", "int64_t", "bool",
 }
 
+// isLangKeyword reports whether word is a keyword of lang: nothing to rename or look for.
+// Python's soft keywords match and case may also name things.
+func isLangKeyword(lang Lang, word string) bool {
+	switch lang {
+	case LangPython:
+		return word != "match" && word != "case" && slices.Contains(pyKeywordsList, word)
+	case LangC:
+		types := slices.Index(cKeywordsList, "size_t") // what follows it are names of types
+		return slices.Contains(cKeywordsList[:types], word)
+	}
+	return false
+}
+
 var pyKeywordsList = []string{
 	"False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
 	"continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",

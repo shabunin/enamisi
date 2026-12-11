@@ -1110,18 +1110,20 @@ func analyzeMultiLangCodeActions(
 				Kind: ActionKindShowDoc, Payload: tok,
 			})
 		}
-		ctx.Actions = append(ctx.Actions,
-			CodeAction{
-				ID: "find-refs", Title: fmt.Sprintf("Find all references to `%s` (gr)", tok),
-				Category: "Nav", Detail: "Search across workspace",
-				Kind: ActionKindFindRefs, Payload: tok,
-			},
-			CodeAction{
-				ID: "rename-symbol", Title: fmt.Sprintf("Rename `%s`", tok),
-				Category: "Refactor", Detail: "Wherever it is used in the project",
-				Kind: ActionKindRenameSymbol, Payload: tok,
-			},
-		)
+		if !isLangKeyword(lang, tok) {
+			ctx.Actions = append(ctx.Actions,
+				CodeAction{
+					ID: "find-refs", Title: fmt.Sprintf("Find all references to `%s` (gr)", tok),
+					Category: "Nav", Detail: "Search across workspace",
+					Kind: ActionKindFindRefs, Payload: tok,
+				},
+				CodeAction{
+					ID: "rename-symbol", Title: fmt.Sprintf("Rename `%s`", tok),
+					Category: "Refactor", Detail: "Wherever it is used in the project",
+					Kind: ActionKindRenameSymbol, Payload: tok,
+				},
+			)
+		}
 	} else {
 		ctx.NodeKind = "line"
 		ctx.Summary = fmt.Sprintf("%s Line %d", LangBadge(lang), cursorLine+1)

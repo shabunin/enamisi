@@ -205,7 +205,7 @@ func pythonVersionString() string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, pyBin, "-c", "import sys; print(sys.version.split()[0])").Output()
+	out, err := exec.CommandContext(ctx, pyBin, "-I", "-c", "import sys; print(sys.version.split()[0])").Output()
 	if err != nil {
 		return ""
 	}
@@ -249,7 +249,7 @@ func GetPythonDocIndexWithProgress(forceRescan bool, onProgress DocProgressFunc)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, pyBin, "-c", pyStdlibDocScanScript)
+	cmd := exec.CommandContext(ctx, pyBin, "-I", "-c", pyStdlibDocScanScript)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	stderrPipe, pipeErr := cmd.StderrPipe()

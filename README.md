@@ -104,6 +104,12 @@ find out what the code reads and changes, what it returns and where errors are h
 what would change what the program does: a `break` of a loop outside, a variable that may have no
 value yet, an expression evaluated only sometimes, a function inside that needs the old variable.
 
+Python files are checked as they are typed, by Python's own syntax tree: names not defined, imports
+and variables not used, a bare `except:`. The checks agree with pyflakes, and keep quiet where a
+module gives names away (`__all__`, `import x as x`), where it binds them unseen (`globals()`,
+`exec`), and on lines that say `# noqa` or `# pylint: disable=`. Removing an unused import takes
+just that name, also from an import over several lines.
+
 **C projects**: with a `CMakeLists.txt` or a `Makefile`, `:make [target]` builds, `:run` and `:debug`
 build and start the program that the file belongs to, and `:target` chooses another one. `:cmake
 [args]` configures. Diagnostics use the flags that the project is built with.
