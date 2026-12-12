@@ -85,6 +85,7 @@ type Diagnostic struct {
 	FilePath string
 	Line     int // 1-indexed
 	Col      int // 1-indexed
+	EndCol   int // 1-indexed, where it ends on its line; 0 when that is not known
 	Fix      *QuickFix
 }
 

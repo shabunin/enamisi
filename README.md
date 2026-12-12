@@ -10,8 +10,9 @@ editor, C by `clangd` and Python by Jedi if they are installed. The only modules
 Needs Go 1.26 or newer.
 
 ```sh
-make build      # ./bin/charm-ide
-make install    # ~/.local/bin/charm-ide (change with PREFIX=/usr/local)
+make build                  # ./bin/charm-ide
+make install                # ~/.local/bin/charm-ide (change with PREFIX=/usr/local)
+go install ./cmd/charm-ide  # or where Go puts programs, ~/go/bin
 ```
 
 ```sh
@@ -121,6 +122,14 @@ listed last in Problems and not counted there. Matters of taste are suggested on
 many bytes it takes and how many of them are padding, and on a field where it lies), a `context.Context` that
 is not the first parameter, an error that `fmt.Errorf` formats without `%w`. Generated files and
 lines that say `//nolint` are left alone.
+
+**Where a problem is** shows in the code as well as in the margin: what is wrong is underlined in
+red, what may be in yellow, and a suggestion on the line the cursor is on. The underline is wavy
+in a terminal that is known to draw one (those on VTE, kitty, foot, WezTerm, Ghostty, Alacritty,
+Konsole, Windows Terminal, and tmux) and straight in any other; `problem_underline` says `wavy`,
+`straight` or `off` instead. The themes that are named after a palette, `tokyo-night`, `gruvbox`,
+`catppuccin`, `monokai` and `nord`, have its colours as they are when the terminal says that it
+draws 24-bit colour, and the nearest of the 256 otherwise (`true_color`).
 
 **Errors that nothing looks at** are suggestions (`unhandled_errors`, on at first): a call whose
 error is dropped, as `errcheck` finds them, with a fix that says it is left alone on purpose,

@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"reflect"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -230,6 +232,76 @@ var (
 	activeTabWidth  = 4
 )
 
+// TrueColor says that the terminal draws colours of 24 bits. The themes that are named after a
+// palette then have its colours as they are, not the nearest of the 256.
+var TrueColor bool
+
+// DrawsTrueColor reports whether the environment says that the terminal draws colours of 24 bits.
+// Under tmux it may say so of the terminal outside: tmux then takes the nearest colour it has.
+func DrawsTrueColor(getenv func(string) string) bool {
+	c := strings.ToLower(getenv("COLORTERM"))
+	return c == "truecolor" || c == "24bit"
+}
+
+// rgb is the colour of text, and rgbBg of what is behind it, from six hexadecimal digits.
+func rgb(hex string) string   { return "\x1b[38;2;" + rgbParams(hex) + "m" }
+func rgbBg(hex string) string { return "\x1b[48;2;" + rgbParams(hex) + "m" }
+
+func rgbParams(hex string) string {
+	n, _ := strconv.ParseUint(hex, 16, 32)
+	return fmt.Sprintf("%d;%d;%d", n>>16&0xff, n>>8&0xff, n&0xff)
+}
+
+// exactPalettes are the colours of the palettes that the themes are named after, as their authors
+// give them, for a terminal that draws them. A field that is left out stays as the theme has it.
+var exactPalettes = map[string]ThemePalette{
+	"tokyo-night": {
+		Accent: rgb("7aa2f7"), BorderActive: rgb("7aa2f7"), LineNumActive: "\x1b[1m" + rgb("7aa2f7"), LineNumDim: rgb("3b4261"),
+		CurLineBg: rgbBg("292e42"), SelBg: rgbBg("283457"), StatusBg: rgbBg("16161e"),
+		Ident: rgb("c0caf5"), Keyword: rgb("bb9af7"), Type: rgb("2ac3de"), Func: rgb("7aa2f7"), Upper: rgb("e0af68"),
+		String: rgb("9ece6a"), Number: rgb("ff9e64"), Comment: rgb("565f89"), Preproc: rgb("7dcfff"),
+	},
+	"gruvbox": {
+		Accent: rgb("fabd2f"), BorderActive: rgb("fabd2f"), LineNumActive: "\x1b[1m" + rgb("fabd2f"), LineNumDim: rgb("7c6f64"),
+		CurLineBg: rgbBg("3c3836"), SelBg: rgbBg("504945"), StatusBg: rgbBg("3c3836"),
+		Ident: rgb("ebdbb2"), Keyword: rgb("fb4934"), Type: rgb("fabd2f"), Func: rgb("b8bb26"), Upper: rgb("8ec07c"),
+		String: rgb("b8bb26"), Number: rgb("d3869b"), Comment: rgb("928374"), Preproc: rgb("8ec07c"),
+	},
+	"catppuccin": {
+		Accent: rgb("cba6f7"), BorderActive: rgb("cba6f7"), LineNumActive: "\x1b[1m" + rgb("b4befe"), LineNumDim: rgb("585b70"),
+		CurLineBg: rgbBg("313244"), SelBg: rgbBg("45475a"), StatusBg: rgbBg("181825"),
+		Ident: rgb("cdd6f4"), Keyword: rgb("cba6f7"), Type: rgb("f9e2af"), Func: rgb("89b4fa"), Upper: rgb("fab387"),
+		String: rgb("a6e3a1"), Number: rgb("fab387"), Comment: rgb("6c7086"), Preproc: rgb("f5c2e7"),
+	},
+	"monokai": {
+		Accent: rgb("a6e22e"), BorderActive: rgb("f92672"), LineNumActive: "\x1b[1m" + rgb("a6e22e"), LineNumDim: rgb("90908a"),
+		CurLineBg: rgbBg("3e3d32"), SelBg: rgbBg("49483e"), StatusBg: rgbBg("1e1f1c"),
+		Ident: rgb("f8f8f2"), Keyword: rgb("f92672"), Type: rgb("66d9ef"), Func: rgb("a6e22e"), Upper: rgb("66d9ef"),
+		String: rgb("e6db74"), Number: rgb("ae81ff"), Comment: rgb("75715e"), Preproc: rgb("f92672"),
+	},
+	"nord": {
+		Accent: rgb("88c0d0"), BorderActive: rgb("88c0d0"), LineNumActive: "\x1b[1m" + rgb("88c0d0"), LineNumDim: rgb("4c566a"),
+		CurLineBg: rgbBg("3b4252"), SelBg: rgbBg("434c5e"), StatusBg: rgbBg("3b4252"),
+		Ident: rgb("d8dee9"), Keyword: rgb("81a1c1"), Type: rgb("8fbcbb"), Func: rgb("88c0d0"), Upper: rgb("ebcb8b"),
+		String: rgb("a3be8c"), Number: rgb("b48ead"), Comment: rgb("616e88"), Preproc: rgb("5e81ac"),
+	},
+}
+
+// exact is a theme with the colours of its palette as they are, where there are such.
+func exact(p ThemePalette) ThemePalette {
+	e, ok := exactPalettes[p.Name]
+	if !ok {
+		return p
+	}
+	to, from := reflect.ValueOf(&p).Elem(), reflect.ValueOf(e)
+	for i := 0; i < from.NumField(); i++ {
+		if s := from.Field(i).String(); s != "" {
+			to.Field(i).SetString(s)
+		}
+	}
+	return p
+}
+
 // SetRenderSettings configures the active theme palette and tab expansion width globally across the UI library.
 func SetRenderSettings(themeName string, tabWidth int) {
 	if _, ok := themePalettes[themeName]; ok {
@@ -246,11 +318,21 @@ func SetRenderSettings(themeName string, tabWidth int) {
 
 // CurrentTheme returns the active ThemePalette.
 func CurrentTheme() ThemePalette {
-	if p, ok := themePalettes[activeThemeName]; ok {
+	p, ok := themePalettes[activeThemeName]
+	if !ok {
+		p = themePalettes["charm"]
+	}
+	if !TrueColor {
 		return p
 	}
-	return themePalettes["charm"]
+	if activeExact.Name != p.Name {
+		activeExact = exact(p)
+	}
+	return activeExact
 }
+
+// activeExact is the theme in use with its exact colours, made once for it.
+var activeExact ThemePalette
 
 // CurrentTabWidth returns the active tab width (2, 4, or 8).
 func CurrentTabWidth() int {

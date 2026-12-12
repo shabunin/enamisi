@@ -424,11 +424,15 @@ func (a *App) renderZenEditor(r Rect) []string {
 	var selStartPos, selEndPos editor.Pos
 	hasSel := false
 	targetByLine := make(map[int]analysis.RunTarget)
+	zenDiags := make(map[int][]analysis.Diagnostic)
 	scrollLeft := 0
 	if buf != nil {
 		selStartPos, selEndPos, hasSel = buf.SelectionBounds()
 		for _, rt := range a.RunTargets[buf.FilePath] {
 			targetByLine[rt.Line] = rt
+		}
+		for _, d := range a.Diagnostics[buf.FilePath] {
+			zenDiags[d.Line] = append(zenDiags[d.Line], d)
 		}
 		codeAreaW := maxInt(1, r.W-a.zenGutterWidth())
 		scrollLeft = buf.ScrollLeft
@@ -495,7 +499,8 @@ func (a *App) renderZenEditor(r Rect) []string {
 		if codeHintsByLine != nil {
 			lineHints = codeHintsByLine[lineIdx]
 		}
-		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, buf.Cursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx))
+		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, buf.Cursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx),
+			a.problemMarks(buf.Lines[lineIdx], zenDiags[lineIdx+1], lineIdx == buf.Cursor.Line))
 		if scrollLeft > 0 {
 			codeStyled = ui.SliceANSI(codeStyled, scrollLeft, maxInt(1, r.W-gutterW))
 		}

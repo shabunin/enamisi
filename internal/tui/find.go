@@ -704,7 +704,7 @@ func (a *App) findPreview(m search.Match, width, height int) []string {
 			}
 		}
 		out[i] = ui.FitANSI(fmt.Sprintf("%s%6d\x1b[0m  %s", color, at+1,
-			highlightLine(m.Path, line, start, end, -1, -1, "", 0, false, "", nil, nil)), width)
+			highlightLine(m.Path, line, start, end, -1, -1, "", 0, false, "", nil, nil, nil)), width)
 	}
 	return out
 }

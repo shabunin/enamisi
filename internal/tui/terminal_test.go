@@ -51,7 +51,7 @@ func ownSettings(t *testing.T, path string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"gopls": "off", "unused_functions": false, "vulnerabilities": false}`+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"gopls": "off", "unused_functions": false, "vulnerabilities": false, "true_color": "off", "problem_underline": "straight"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CHARM_IDE_CONFIG", path)

@@ -624,7 +624,9 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		targetByLine[t.Line] = t
 	}
 	diagByLine := make(map[int]analysis.Diagnostic) // the gravest of each line
+	diagsByLine := make(map[int][]analysis.Diagnostic)
 	for _, d := range a.Diagnostics[win.FilePath] {
+		diagsByLine[d.Line] = append(diagsByLine[d.Line], d)
 		if had, exists := diagByLine[d.Line]; !exists || severityRank(d.Severity) < severityRank(had.Severity) {
 			diagByLine[d.Line] = d
 		}
@@ -700,7 +702,8 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		if codeHintsByLine != nil {
 			lineHints = codeHintsByLine[lineIdx]
 		}
-		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, winCursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx))
+		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, winCursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx),
+			a.problemMarks(buf.Lines[lineIdx], diagsByLine[lineIdx+1], isActiveWin && lineIdx == winCursor.Line))
 		if winScrollLeft > 0 {
 			codeStyled = ui.SliceANSI(codeStyled, winScrollLeft, maxInt(1, innerW-gutterW))
 		}

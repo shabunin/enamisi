@@ -80,23 +80,24 @@ var asmSyntaxDirectives = map[string]bool{
 	"align": true, "intel_syntax": true, "bits": true, "qword": true, "dword": true, "ptr": true,
 }
 
-// highlightLine is HighlightLineWithContext with the semantic classification of the line's
-// identifiers, where there is one.
-func highlightLine(filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken) string {
+// highlightLine is a line of a file as it is drawn: in the colours of its language and of what
+// its names denote, where that is known, with the cursor, the selection, what is searched for,
+// and the marks under what its findings are about.
+func highlightLine(filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken, marks []lineMark) string {
 	lang := analysis.DetectLang(filePath)
 	if cbuild.IsBuildFile(filePath) {
 		lang = langBuild
 	}
 	if lang == analysis.LangGo {
-		return highlightGoLine(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem)
+		return highlightGoLine(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem, marks)
 	}
 	if lang == analysis.LangOther {
-		return HighlightGoLineWithContext(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints)
+		return highlightGoLine(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, nil, marks)
 	}
-	return highlightMultiLangLine(lang, filePath, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem)
+	return highlightMultiLangLine(lang, filePath, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem, marks)
 }
 
-func highlightMultiLangLine(lang analysis.Lang, filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken) string {
+func highlightMultiLangLine(lang analysis.Lang, filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken, marks []lineMark) string {
 	th := currentTheme()
 	tw := currentTabWidth()
 	expanded := strings.ReplaceAll(raw, "\t", currentTabSpaces())
@@ -147,7 +148,7 @@ func highlightMultiLangLine(lang analysis.Lang, filePath, raw string, selStart, 
 	}
 	colorizeNames(raw, fg, sem, mapCol)
 
-	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints)
+	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints, marksOfRunes(marks, len(runes), mapCol))
 }
 
 // langBuild is the language of makefiles and CMakeLists.txt, for highlighting.
@@ -543,6 +544,7 @@ func composeHighlightedRunesEx(
 	showCursor bool,
 	findQuery string,
 	inlineHints map[int]InlineHint,
+	under []string, // the underline of each rune that has one, or nil
 ) string {
 	th := currentTheme()
 	findBg := make([]bool, len(runes))
@@ -608,6 +610,10 @@ func composeHighlightedRunesEx(
 
 	var out strings.Builder
 	for idx, r := range runes {
+		mark := ""
+		if under != nil {
+			mark = under[idx]
+		}
 		if len(inlineHints) > 0 {
 			if h, ok := inlineHints[idx]; ok {
 				out.WriteString(h.Badge)
@@ -627,21 +633,29 @@ func composeHighlightedRunesEx(
 			out.WriteString("\x1b[0m")
 		} else if len(linkBg) > 0 && linkBg[idx] != "" {
 			out.WriteString(linkBg[idx])
+			out.WriteString(mark)
 			out.WriteString(fg[idx])
 			out.WriteRune(r)
 			out.WriteString("\x1b[0m")
 		} else if expTokStart >= 0 && idx >= expTokStart && idx < expTokEnd {
 			// Active token under cursor: crisp teal tint + underline so current token stands out clearly!
 			out.WriteString("\x1b[48;5;23;4m")
+			out.WriteString(mark)
 			out.WriteString(fg[idx])
 			out.WriteRune(r)
 			out.WriteString("\x1b[0m")
 		} else if len(occBg) > 0 && occBg[idx] {
 			// Subtle occurrence glow for other instances of the same identifier
 			out.WriteString("\x1b[48;5;238m")
+			out.WriteString(mark)
 			out.WriteString(fg[idx])
 			out.WriteRune(r)
 			out.WriteString("\x1b[0m")
+		} else if mark != "" {
+			out.WriteString(mark)
+			out.WriteString(fg[idx])
+			out.WriteRune(r)
+			out.WriteString(underlineEnd())
 		} else {
 			out.WriteString(fg[idx])
 			out.WriteRune(r)

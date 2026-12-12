@@ -24,9 +24,106 @@ type colorSpec struct {
 }
 
 type sgrStyle struct {
-	attrs uint8 // bit 0: bold, 1: dim, 2: italic, 3: underline, 4: reverse
+	attrs uint8 // bit 0: bold, 1: dim, 2: italic, 3: underline, 4: reverse, 5: the underline is wavy
 	fg    colorSpec
 	bg    colorSpec
+	ul    colorSpec // of the underline, where it is not that of the text
+}
+
+const (
+	attrUnderline = 1 << 3
+	attrWavy      = 1 << 5
+)
+
+// Undercurl says that the terminal draws a wavy underline and one of a colour of its own. Where it
+// does not, a wavy underline is written as a straight one, in the colour of the text.
+var Undercurl bool
+
+// DrawsUndercurl reports whether the terminal that the environment describes is known to draw a
+// wavy underline. One that is not known is not asked to: what it would make of it cannot be told.
+func DrawsUndercurl(getenv func(string) string) bool {
+	term, program := getenv("TERM"), getenv("TERM_PROGRAM")
+	if getenv("TMUX") != "" || strings.HasPrefix(term, "tmux") {
+		return true // tmux knows it, and writes a straight one to a terminal that does not
+	}
+	if v, err := strconv.Atoi(getenv("VTE_VERSION")); err == nil && v >= 5200 {
+		return true // GNOME Terminal, Ptyxis, Tilix and the others on VTE
+	}
+	if v, err := strconv.Atoi(getenv("KONSOLE_VERSION")); err == nil && v >= 220400 {
+		return true
+	}
+	if getenv("KITTY_WINDOW_ID") != "" || getenv("WEZTERM_EXECUTABLE") != "" || getenv("GHOSTTY_RESOURCES_DIR") != "" ||
+		getenv("ALACRITTY_WINDOW_ID") != "" || getenv("WT_SESSION") != "" {
+		return true
+	}
+	switch program {
+	case "WezTerm", "ghostty", "iTerm.app", "kitty", "contour", "rio":
+		return true
+	}
+	for _, known := range []string{"xterm-kitty", "foot", "alacritty", "wezterm", "xterm-ghostty", "contour", "rio"} {
+		if strings.HasPrefix(term, known) {
+			return true
+		}
+	}
+	return false
+}
+
+// subParams are the numbers of a parameter that has parts of its own, 4:3 or 58:2::255:0:0. A part
+// that is left empty is -1.
+func subParams(token string) []int {
+	var out []int
+	for _, part := range strings.Split(token, ":") {
+		n, err := strconv.Atoi(part)
+		if err != nil {
+			n = -1
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// colorOf is the colour that the parts after 38, 48 or 58 name: 5:N, 2:R:G:B or 2::R:G:B.
+func colorOf(parts []int) (colorSpec, bool) {
+	switch {
+	case len(parts) == 2 && parts[0] == 5 && parts[1] >= 0 && parts[1] <= 255:
+		return colorSpec{mode: color256, r: uint8(parts[1])}, true
+	case len(parts) >= 4 && parts[0] == 2:
+		rgb := parts[len(parts)-3:]
+		if rgb[0] < 0 || rgb[1] < 0 || rgb[2] < 0 {
+			return colorSpec{}, false
+		}
+		return colorSpec{mode: colorRGB, r: uint8(clampByteUI(rgb[0])), g: uint8(clampByteUI(rgb[1])), b: uint8(clampByteUI(rgb[2]))}, true
+	}
+	return colorSpec{}, false
+}
+
+// applySubParams takes a parameter with parts of its own.
+func (s *sgrStyle) applySubParams(token string) {
+	parts := subParams(token)
+	switch parts[0] {
+	case 4:
+		switch {
+		case len(parts) < 2 || parts[1] == 0:
+			s.attrs &^= attrUnderline | attrWavy
+		case parts[1] == 3:
+			s.attrs |= attrUnderline | attrWavy
+		default:
+			s.attrs = s.attrs&^attrWavy | attrUnderline
+		}
+	case 38, 48, 58:
+		c, ok := colorOf(parts[1:])
+		if !ok {
+			return
+		}
+		switch parts[0] {
+		case 38:
+			s.fg = c
+		case 48:
+			s.bg = c
+		default:
+			s.ul = c
+		}
+	}
 }
 
 func parseSGRInt(params string, pos int) (int, bool, int) {
@@ -64,6 +161,9 @@ func (s *sgrStyle) applyParams(params string) {
 	}
 	for pos := 0; pos < len(params); {
 		n, ok, next := parseSGRInt(params, pos)
+		if !ok && strings.IndexByte(params[pos:next], ':') >= 0 {
+			s.applySubParams(strings.TrimSuffix(params[pos:next], ";"))
+		}
 		pos = next
 		if !ok {
 			continue
@@ -78,7 +178,7 @@ func (s *sgrStyle) applyParams(params string) {
 		case n == 3:
 			s.attrs |= 1 << 2
 		case n == 4:
-			s.attrs |= 1 << 3
+			s.attrs = s.attrs&^attrWavy | attrUnderline
 		case n == 7:
 			s.attrs |= 1 << 4
 		case n == 22:
@@ -86,7 +186,7 @@ func (s *sgrStyle) applyParams(params string) {
 		case n == 23:
 			s.attrs &^= 1 << 2
 		case n == 24:
-			s.attrs &^= 1 << 3
+			s.attrs &^= attrUnderline | attrWavy
 		case n == 27:
 			s.attrs &^= 1 << 4
 		case (n >= 30 && n <= 37) || (n >= 90 && n <= 97):
@@ -97,7 +197,9 @@ func (s *sgrStyle) applyParams(params string) {
 			s.bg = colorSpec{mode: colorBasic, r: uint8(n)}
 		case n == 49:
 			s.bg = colorSpec{}
-		case (n == 38 || n == 48) && pos < len(params):
+		case n == 59:
+			s.ul = colorSpec{}
+		case (n == 38 || n == 48 || n == 58) && pos < len(params):
 			modeNum, okMode, nextMode := parseSGRInt(params, pos)
 			if !okMode {
 				continue
@@ -107,10 +209,13 @@ func (s *sgrStyle) applyParams(params string) {
 				pos = nextIdx
 				if okIdx && idx >= 0 && idx <= 255 {
 					cs := colorSpec{mode: color256, r: uint8(idx)}
-					if n == 38 {
+					switch n {
+					case 38:
 						s.fg = cs
-					} else {
+					case 48:
 						s.bg = cs
+					default:
+						s.ul = cs
 					}
 				}
 			} else if modeNum == 2 && nextMode < len(params) {
@@ -125,10 +230,13 @@ func (s *sgrStyle) applyParams(params string) {
 						g:    uint8(clampByteUI(gv)),
 						b:    uint8(clampByteUI(bv)),
 					}
-					if n == 38 {
+					switch n {
+					case 38:
 						s.fg = cs
-					} else {
+					case 48:
 						s.bg = cs
+					default:
+						s.ul = cs
 					}
 				}
 			}
@@ -196,9 +304,12 @@ func writeStyleANSI(b *strings.Builder, s sgrStyle, scratch *[24]byte) {
 		sep()
 		b.WriteByte('3')
 	}
-	if s.attrs&(1<<3) != 0 {
+	if s.attrs&attrUnderline != 0 {
 		sep()
 		b.WriteByte('4')
+		if Undercurl && s.attrs&attrWavy != 0 {
+			b.WriteString(":3")
+		}
 	}
 	if s.attrs&(1<<4) != 0 {
 		sep()
@@ -211,6 +322,23 @@ func writeStyleANSI(b *strings.Builder, s sgrStyle, scratch *[24]byte) {
 	if s.bg.mode != colorNone {
 		sep()
 		writeColorParam(b, s.bg, true, scratch)
+	}
+	if Undercurl && s.attrs&attrUnderline != 0 && s.ul.mode != colorNone {
+		// With colons, so that a terminal that does not know it drops the whole of it.
+		sep()
+		switch s.ul.mode {
+		case color256:
+			b.WriteString("58:5:")
+			b.Write(strconv.AppendInt(scratch[:0], int64(s.ul.r), 10))
+		case colorRGB:
+			b.WriteString("58:2::")
+			buf := strconv.AppendInt(scratch[:0], int64(s.ul.r), 10)
+			buf = append(buf, ':')
+			buf = strconv.AppendInt(buf, int64(s.ul.g), 10)
+			buf = append(buf, ':')
+			buf = strconv.AppendInt(buf, int64(s.ul.b), 10)
+			b.Write(buf)
+		}
 	}
 	b.WriteByte('m')
 }

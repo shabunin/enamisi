@@ -150,13 +150,25 @@ func goplsFinding(file string, d lsp.Diagnostic) (Diagnostic, bool) {
 	}
 	out := Diagnostic{
 		Code: "GOPLS-" + strings.ToUpper(source), Severity: SevInfo, FilePath: file,
-		Line: d.Range.Start.Line + 1, Col: d.Range.Start.Col + 1,
+		Line: d.Range.Start.Line + 1, Col: d.Range.Start.Col + 1, EndCol: endColOf(d.Range),
 	}
 	out.Message, _, _ = strings.Cut(strings.TrimSpace(d.Message), "\n")
 	if (d.Severity == 1 || d.Severity == 2) && reGoplsMistake.MatchString(source) && !reGoplsAdvice.MatchString(source) {
 		out.Severity = SevWarning
 	}
 	return out, out.Message != ""
+}
+
+// endColOf is where on its first line the range of a finding ends: far to the right, when it goes
+// on to other lines.
+func endColOf(r lsp.Range) int {
+	if r.End.Line > r.Start.Line {
+		return 1 << 20
+	}
+	if r.End.Col > r.Start.Col {
+		return r.End.Col + 1
+	}
+	return 0
 }
 
 // sameFinding reports whether ours has what gopls found, in the same words: an analyzer may go by

@@ -34,6 +34,7 @@ func (a *App) loadAndApplyConfig(applyLayout bool) config.LoadResult {
 func (a *App) applyConfig(applyLayout bool) {
 	a.Settings.Normalize()
 	setRenderSettings(a.Settings.Theme, a.Settings.TabWidth)
+	a.applyTerminal()
 	debugger.PreferredBackend = a.Settings.PreferDebugger
 
 	if applyLayout {
@@ -394,6 +395,8 @@ func (a *App) applySettingSideEffect(key string) {
 	switch key {
 	case "theme", "tab_width":
 		setRenderSettings(a.Settings.Theme, a.Settings.TabWidth)
+	case "problem_underline", "true_color":
+		a.applyTerminal()
 	case "scroll_off":
 		if buf := a.ActiveBuffer(); buf != nil {
 			a.ensureBufVisible(buf)

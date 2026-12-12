@@ -53,7 +53,13 @@ type Config struct {
 	Vulnerabilities bool `json:"vulnerabilities"`
 	// Gopls says how gopls is used for more findings in Go, if it is installed: "off"; "save",
 	// started for a check and ended after it; "live", kept running.
-	Gopls          string `json:"gopls"`
+	Gopls string `json:"gopls"`
+	// ProblemUnderline says how the place of a finding is underlined in the code: "auto", wavy
+	// where the terminal is known to draw that and straight elsewhere; "wavy"; "straight"; "off".
+	ProblemUnderline string `json:"problem_underline"`
+	// TrueColor says whether the themes that are named after a palette have its colours of 24
+	// bits: "auto", if the terminal says it draws them; "on"; "off", the nearest of the 256.
+	TrueColor      string `json:"true_color"`
 	AutoSaveOnRun  bool   `json:"auto_save_on_run"`
 	PreferDebugger string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
 
@@ -80,6 +86,12 @@ var ValidDebuggers = []string{"auto", "dlv", "gdb", "lldb"}
 
 // ValidGoplsModes lists the ways gopls is used: not at all, for a check at a time, kept running.
 var ValidGoplsModes = []string{"off", "save", "live"}
+
+// ValidUnderlines lists the ways the place of a finding is underlined.
+var ValidUnderlines = []string{"auto", "wavy", "straight", "off"}
+
+// ValidTrueColor lists whether colours of 24 bits are used.
+var ValidTrueColor = []string{"auto", "on", "off"}
 
 // Default returns the canonical out-of-the-box CharmIDE configuration.
 func Default() Config {
@@ -113,6 +125,8 @@ func Default() Config {
 		UnusedFunctions:        true,
 		Vulnerabilities:        true,
 		Gopls:                  "save",
+		ProblemUnderline:       "auto",
+		TrueColor:              "auto",
 	}
 }
 
@@ -162,6 +176,12 @@ func (c *Config) Normalize() {
 	}
 	if !containsStr(ValidGoplsModes, c.Gopls) {
 		c.Gopls = "save"
+	}
+	if !containsStr(ValidUnderlines, c.ProblemUnderline) {
+		c.ProblemUnderline = "auto"
+	}
+	if !containsStr(ValidTrueColor, c.TrueColor) {
+		c.TrueColor = "auto"
 	}
 	if !containsStr(ValidDebuggers, c.PreferDebugger) {
 		c.PreferDebugger = "auto"
@@ -311,6 +331,8 @@ func Specs() []SettingSpec {
 	return []SettingSpec{
 		// Appearance
 		{Key: "theme", Label: "Color Theme", Category: "Appearance", Type: "enum", Options: ValidThemes, Description: "Live 256-color terminal theme palette"},
+		{Key: "true_color", Label: "True Color", Category: "Appearance", Type: "enum", Options: ValidTrueColor, Description: "The exact colours of the tokyo-night, gruvbox, catppuccin, monokai and nord palettes: auto (if the terminal says it draws 24-bit colour), on, off (the nearest of 256)"},
+		{Key: "problem_underline", Label: "Underline Problems", Category: "Appearance", Type: "enum", Options: ValidUnderlines, Description: "Underline where an error or a warning is: auto (wavy if the terminal draws it, else straight), wavy, straight, off"},
 		{Key: "line_numbers", Label: "Line Numbers", Category: "Appearance", Type: "enum", Options: ValidLineNumberModes, Description: "absolute, relative, hybrid, or off"},
 		{Key: "show_code_lenses", Label: "Code Lenses", Category: "Appearance", Type: "bool", Description: "Inline Run / Debug / Bench badges"},
 		{Key: "highlight_occurrences", Label: "Highlight Occurrences", Category: "Appearance", Type: "bool", Description: "Highlight matching symbol tokens"},
@@ -467,6 +489,10 @@ func (c *Config) GetString(key string) (string, bool) {
 		return strconv.FormatBool(c.AutoSaveOnRun), true
 	case "gopls":
 		return c.Gopls, true
+	case "problem_underline":
+		return c.ProblemUnderline, true
+	case "true_color":
+		return c.TrueColor, true
 	case "prefer_debugger":
 		return c.PreferDebugger, true
 	default:
@@ -690,6 +716,16 @@ func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
 			return key, "", fmt.Errorf("gopls must be one of %s", strings.Join(ValidGoplsModes, ", "))
 		}
 		c.Gopls = val
+	case "problem_underline":
+		if !containsStr(ValidUnderlines, val) {
+			return key, "", fmt.Errorf("problem_underline must be one of %s", strings.Join(ValidUnderlines, ", "))
+		}
+		c.ProblemUnderline = val
+	case "true_color":
+		if !containsStr(ValidTrueColor, val) {
+			return key, "", fmt.Errorf("true_color must be one of %s", strings.Join(ValidTrueColor, ", "))
+		}
+		c.TrueColor = val
 	case "prefer_debugger":
 		if !containsStr(ValidDebuggers, val) {
 			return key, "", fmt.Errorf("prefer_debugger must be one of %s", strings.Join(ValidDebuggers, ", "))

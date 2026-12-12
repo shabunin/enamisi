@@ -97,12 +97,6 @@ type InlineHint struct {
 	LinkBgANSI string
 }
 
-// HighlightGoLineWithContext renders a Go line with cursor, visual selection, active cursor-token highlight,
-// matching identifier occurrence highlight, find highlight, and jump hints.
-func HighlightGoLineWithContext(raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
-	return highlightGoLine(raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, nil)
-}
-
 // colorizeNames gives the names of a line the colors of what they denote. mapCol converts the byte
 // columns of raw into indexes of fg.
 func colorizeNames(raw string, fg []string, sem []analysis.SemToken, mapCol func(int) int) {
@@ -154,7 +148,9 @@ func semColor(th ui.ThemePalette, kind string) string {
 
 // highlightGoLine colors a line of Go by its spelling and then, where sem classifies an
 // identifier that is still in its place, by what the identifier denotes.
-func highlightGoLine(raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken) string {
+// highlightGoLine renders a Go line with cursor, visual selection, active cursor-token highlight,
+// matching identifier occurrence highlight, find highlight, jump hints and the marks of findings.
+func highlightGoLine(raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken, marks []lineMark) string {
 	th := currentTheme()
 	tw := currentTabWidth()
 	expanded := strings.ReplaceAll(raw, "\t", currentTabSpaces())
@@ -261,7 +257,7 @@ func highlightGoLine(raw string, selStart, selEnd, tokStart, tokEnd int, matchWo
 	}
 
 	colorizeNames(raw, fg, sem, mapCol)
-	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints)
+	return composeHighlightedRunesEx(expanded, runes, fg, expSelStart, expSelEnd, expTokStart, expTokEnd, matchWord, expCursor, showCursor, findQuery, inlineHints, marksOfRunes(marks, len(runes), mapCol))
 }
 
 func absInt(v int) int {

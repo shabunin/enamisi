@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 	if err := os.MkdirAll(filepath.Dir(quiet), 0o755); err != nil {
 		panic(err)
 	}
-	if err := os.WriteFile(quiet, []byte(`{"gopls": "off", "unused_functions": false, "vulnerabilities": false}`+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(quiet, []byte(`{"gopls": "off", "unused_functions": false, "vulnerabilities": false, "true_color": "off", "problem_underline": "straight"}`+"\n"), 0o644); err != nil {
 		panic(err)
 	}
 	code := m.Run()

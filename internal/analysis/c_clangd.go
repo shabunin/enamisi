@@ -625,6 +625,7 @@ func CDiagnostics(root, file string) (diags []Diagnostic, content string, ok boo
 	for _, d := range list {
 		out := Diagnostic{
 			Code: "CLANG", Severity: SevWarning, FilePath: file, Line: d.Range.Start.Line + 1, Col: d.Range.Start.Col + 1,
+			EndCol: endColOf(d.Range),
 		}
 		out.Message, _, _ = strings.Cut(d.Message, "\n")
 		out.Message = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(out.Message, "(fix available)"), "(fixes available)"))
