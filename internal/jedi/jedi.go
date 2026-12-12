@@ -147,6 +147,24 @@ type Place struct {
 	Decl     bool   `json:"decl"`
 }
 
+// Classes are the classes around one: those that it extends, and those that extend it, each
+// after the one it is reached through.
+type Classes struct {
+	Target Place   `json:"target"`
+	Method string  `json:"method"` // the method that was asked about, if one was
+	Supers []Class `json:"supers"`
+	Subs   []Class `json:"subs"`
+}
+
+// Class is a class that is so many steps away from another.
+type Class struct {
+	Place
+	Depth int `json:"depth"`
+	// Where it has the method that was asked about, if it has one. The line counts from 1.
+	MethodLine int `json:"method_line"`
+	MethodCol  int `json:"method_col"`
+}
+
 // Description says what a name is.
 type Description struct {
 	Place

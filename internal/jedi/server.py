@@ -8,6 +8,7 @@ import sys
 # What is in the current directory is not to be imported: it may be a project of who knows whom.
 sys.path[:] = [p for p in sys.path if p.startswith("/") or p[1:2] == ":"]
 
+import ast
 import json
 import os
 import re
@@ -90,6 +91,24 @@ def to_bytes(line, col):
 
 def is_import(code):
     return code.lstrip().startswith(("import ", "from "))
+
+
+def base_spots(node):
+    """Where the classes are named that a class is declared to extend: line, column in bytes."""
+    for base in node.bases:
+        while isinstance(base, ast.Subscript):  # Generic[T]
+            base = base.value
+        if isinstance(base, ast.Name):
+            yield base.lineno, base.col_offset
+        elif isinstance(base, ast.Attribute):
+            yield base.end_lineno, base.end_col_offset - len(base.attr.encode())
+
+
+def method_of(node, name):
+    for item in node.body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == name:
+            return item
+    return None
 
 
 class Question:
@@ -281,6 +300,151 @@ class Question:
                     callees.append(place)
         return dict(target=where, callers=callers, callees=callees)
 
+    # --- Classes ---
+
+    def text(self, path):
+        if path == self.path:
+            return "\n".join(self.lines)
+        if path in unsaved:
+            return unsaved[path]
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    def script_of(self, path):
+        if path == self.path:
+            return self.script
+        if path not in self.scripts:
+            self.scripts[path] = self.open(path, unsaved.get(path))
+        return self.scripts[path]
+
+    def nodes(self, path):
+        """The classes of a file by line, or none if it cannot be read."""
+        if path not in self.trees:
+            try:
+                tree = ast.parse(self.text(path))
+                self.trees[path] = {n.lineno: n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)}
+            except (SyntaxError, ValueError, RecursionError):
+                self.trees[path] = {}
+        return self.trees[path]
+
+    def bases(self, path, line):
+        """The classes that the class at a line of a file is declared to extend."""
+        node = self.nodes(path).get(line)
+        if node is None:
+            return []
+        script, lines, out = self.script_of(path), self.text(path).split("\n"), []
+        for at, col in base_spots(node):
+            # What it stands for, should it be another name of a class.
+            for name in script.infer(at, to_chars(lines[at - 1], col)):
+                if name.type == "class":
+                    out.append(name)
+                    break
+        return out
+
+    def extending(self, path, line, col):
+        """The classes that are declared to extend the class named at a place: path and node."""
+        refs = list(self.script_of(path).get_references(line, col, include_builtins=False))
+        # One that is imported under another name is extended under that name.
+        for ref in list(refs):
+            code = ref.get_line_code()
+            other = re.search(r"\b%s\s+as\s+(\w+)" % re.escape(ref.name), code)
+            if other and is_import(code) and ref.module_path is not None:
+                try:
+                    refs += self.script_of(str(ref.module_path)).get_references(ref.line, other.start(1), scope="file")
+                except Exception:
+                    pass  # an older Jedi looks nowhere but in the whole project
+        found = {}
+        for ref in refs:
+            if ref.module_path is None or ref.line is None:
+                continue
+            where = str(ref.module_path)
+            lines = self.text(where).split("\n")
+            if ref.line > len(lines):
+                continue
+            spot = (ref.line, to_bytes(lines[ref.line - 1], ref.column))
+            for node in self.nodes(where).values():
+                if spot in base_spots(node):
+                    found[(where, node.lineno)] = node
+        return [(where, found[(where, at)]) for where, at in sorted(found)]
+
+    def class_place(self, path, node, depth):
+        lines = self.text(path).split("\n")
+        code = lines[node.lineno - 1]
+        named = re.search(r"\bclass\s+", code)
+        col = named.end() if named else 0
+        return dict(name=node.name, kind="class", path=path, line=node.lineno, col=to_bytes(code, col),
+                    preview=code.strip(), depth=depth), col
+
+    def with_method(self, place, method):
+        """Notes where a class has a method of a name, if it has one."""
+        node = self.nodes(place["path"]).get(place["line"]) if method else None
+        item = method_of(node, method) if node is not None else None
+        if item is not None:
+            code = self.text(place["path"]).split("\n")[item.lineno - 1]
+            named = re.search(r"\bdef\s+", code)
+            place["method_line"], place["method_col"] = item.lineno, to_bytes(code, named.end() if named else 0)
+        return place
+
+    def classes(self):
+        """The classes that the one at the cursor extends, and those that extend it: each with how
+        far it is. At a method, they say where they have one of its name."""
+        self.scripts, self.trees = {}, {}
+        col = self.col
+        declared = re.match(r"\s*(class|(async\s+)?def)\s+", self.lines[self.line - 1])
+        if declared and col < declared.end():
+            col = declared.end()
+        target, method = None, ""
+        names = []
+        if declared:
+            # The one that is declared here: of a method, Jedi would go to the one it overrides.
+            names = [n for n in self.script.get_names(all_scopes=True, definitions=True)
+                     if n.line == self.line and n.column <= col <= n.column + len(n.name)]
+        for name in names or self.script.goto(self.line, col, follow_imports=True):
+            if name.type == "class":
+                target = name
+            elif name.type == "function":
+                try:
+                    owner = name.parent()
+                except Exception:
+                    owner = None
+                if owner is not None and owner.type == "class":
+                    target, method = owner, name.name
+            if target is not None:
+                break
+        where = self.place(target) if target is not None else None
+        if where is None or target.line is None:
+            return None
+
+        seen = {(where["path"], where["line"])}
+        supers, subs = [], []
+
+        def up(path, line, depth):
+            for base in self.bases(path, line):
+                place = self.place(base, depth=depth)
+                if place is None or base.name == "object" or (place["path"], place["line"]) in seen:
+                    continue
+                seen.add((place["path"], place["line"]))
+                supers.append(self.with_method(place, method))
+                if depth < 30:
+                    up(place["path"], place["line"], depth + 1)
+
+        def down(path, line, col, depth):
+            for sub_path, node in self.extending(path, line, col):
+                if (sub_path, node.lineno) in seen or len(subs) >= 500:
+                    continue
+                seen.add((sub_path, node.lineno))
+                place, sub_col = self.class_place(sub_path, node, depth)
+                subs.append(self.with_method(place, method))
+                if depth < 30:
+                    down(sub_path, node.lineno, sub_col, depth + 1)
+
+        up(where["path"], where["line"], 1)
+        down(where["path"], target.line, target.column, 1)
+        return dict(target=where, method=method, supers=supers, subs=subs)
+
     def warm(self):
         """Reads what the file imports, so that the first answer takes no longer than others."""
         until = time.time() + 5
@@ -292,7 +456,7 @@ class Question:
         return True
 
 
-ASKED = {"definition", "type_definition", "references", "hover", "signature", "complete", "calls", "warm"}
+ASKED = {"definition", "type_definition", "references", "hover", "signature", "complete", "calls", "classes", "warm"}
 
 reply({"version": jedi.__version__})
 for request in sys.stdin.buffer:

@@ -618,7 +618,28 @@ func (a *App) OpenImplementations(targetSymbol string) {
 	if buf == nil {
 		return
 	}
-	target, matches := a.sem().Implementations(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+	// Who extends a class is looked for in the whole project, which takes a while in a large one.
+	sem, file, src, at := a.sem(), buf.FilePath, buf.Content(), buf.Cursor
+	sem.Wait = searchWithin
+	var target string
+	var matches []analysis.ImplementationMatch
+	a.soon("implementations", "implementation search", func() error {
+		target, matches = sem.Implementations(file, src, at.Line, at.Col)
+		return nil
+	}, func(err error) {
+		if err != nil {
+			a.StatusMsg = "Implementations: " + err.Error()
+			return
+		}
+		a.showImplementations(targetSymbol, target, matches)
+	})
+}
+
+func (a *App) showImplementations(targetSymbol, target string, matches []analysis.ImplementationMatch) {
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
 	if targetSymbol != "" && target == "" {
 		target = targetSymbol
 	}

@@ -126,7 +126,9 @@ index of names.
 from the project's `.venv` or `venv` too, and from `src`. It infers what a value is: definitions,
 references and the call hierarchy follow the very method that is called, completion after a dot
 offers what the value has, `K` shows its type and documentation, and calls show their parameters
-while they are typed. Without Jedi this falls back to an index of names.
+while they are typed. `gI` on a class lists the classes it extends, nearest first, and those that
+extend it, each under the one it extends, whatever name they import it by; on a method, the method
+it overrides and those that override it. Without Jedi this falls back to an index of names.
 
 `:extract-function name`, `:extract-variable name` and `:inline` work in Python without Jedi. They
 find out what the code reads and changes, what it returns and where errors are handled, and refuse

@@ -294,7 +294,7 @@ func (s Sem) References(file, src string, line, col int) (name string, refs []Se
 }
 
 // Implementations relates the type or method at the cursor to the interfaces it implements or
-// the types that implement it.
+// the types that implement it; in Python, to the classes it extends and those that extend it.
 func (s Sem) Implementations(file, src string, line, col int) (string, []ImplementationMatch) {
 	snap := s.goSnap(file, src)
 	if asmSnap, o := s.goAsmDecl(file, src, line, col); o != nil {
@@ -330,6 +330,13 @@ func (s Sem) Implementations(file, src string, line, col int) (string, []Impleme
 			}
 			return target.Name, out
 		}
+	}
+	if q, cancel := s.jedi(file, src, line, col); q != nil {
+		// Jedi knows which class is which. A guess from the text would add those that only have
+		// a name like it.
+		defer cancel()
+		name, found, _ := q.classes()
+		return name, found
 	}
 	return FindImplementations(s.FS, s.Root, s.Index, file, src, line, col)
 }

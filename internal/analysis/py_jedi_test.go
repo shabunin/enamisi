@@ -342,3 +342,105 @@ func TestJediIsStartedAgain(t *testing.T) {
 		t.Errorf("%+v", d)
 	}
 }
+
+func TestJediKnowsWhichClassExtendsWhich(t *testing.T) {
+	files := map[string]string{
+		"main.py": "import zoo\n",
+		"base.py": `class Animal:
+    def speak(self):
+        return ""
+
+    def legs(self):
+        return 4
+
+
+class Loud:
+    pass
+`,
+		"zoo.py": `import base
+from base import Animal as Beast, Loud
+
+
+class Dog(base.Animal):
+    def speak(self):
+        return "woof"
+
+
+class Puppy(Dog, Loud):
+    def speak(self):
+        return "yip"
+
+
+class Cat(Beast):
+    pass
+
+
+class Shelf(dict):
+    Animal = 1
+
+
+class Farm:
+    class Animal:  # another one of the name
+        pass
+
+
+class Calf(Farm.Animal):
+    pass
+
+
+class Trouble(ValueError):
+    pass
+`,
+	}
+	sem, path := withJedi(t, files)
+	at := func(file, line, word string) (string, string) {
+		t.Helper()
+		lines := strings.Split(files[file], "\n")
+		for i, ln := range lines {
+			if strings.Contains(ln, line) {
+				name, found := sem.Implementations(path(file), files[file], i, strings.Index(ln, word))
+				var out []string
+				for _, m := range found {
+					out = append(out, fmt.Sprintf("%s|%s|%s:%d", m.Label, m.Relation, filepath.Base(m.FilePath), m.Line))
+				}
+				return name, strings.Join(out, "\n")
+			}
+		}
+		t.Fatalf("no line %q in %s", line, file)
+		return "", ""
+	}
+	// Those that extend it, each under the one it extends: by another name as well, and not
+	// those that only have a name like it.
+	name, got := at("base.py", "class Animal:", "Animal")
+	want := "class Dog|subclass|zoo.py:5\n  class Puppy|subclass|zoo.py:10\nclass Cat|subclass|zoo.py:15"
+	if name != "Animal" || got != want {
+		t.Errorf("%s:\n%s\nwant:\n%s", name, got, want)
+	}
+	// Those that it extends, nearest first.
+	name, got = at("zoo.py", "class Puppy(Dog, Loud):", "Puppy")
+	want = "class Dog|superclass|zoo.py:5\n  class Animal|superclass|base.py:1\nclass Loud|superclass|base.py:9"
+	if name != "Puppy" || got != want {
+		t.Errorf("%s:\n%s\nwant:\n%s", name, got, want)
+	}
+	// A method: the one it overrides, and those that override it.
+	if _, got = at("zoo.py", "        return \"woof\"", "return"); got != "" {
+		t.Errorf("not at a class or a method: %s", got)
+	}
+	name, got = at("zoo.py", "class Dog(base.Animal):", "Dog")
+	if !strings.Contains(got, "class Animal|superclass|base.py:1") || !strings.Contains(got, "class Puppy|subclass|zoo.py:10") {
+		t.Errorf("%s:\n%s", name, got)
+	}
+	lines := strings.Split(files["zoo.py"], "\n")
+	_, found := sem.Implementations(path("zoo.py"), files["zoo.py"], 5, strings.Index(lines[5], "speak"))
+	var methods []string
+	for _, m := range found {
+		methods = append(methods, fmt.Sprintf("%s|%s|%s:%d:%d", m.Label, m.Relation, filepath.Base(m.FilePath), m.Line, m.Col))
+	}
+	if got, want := strings.Join(methods, "\n"), "def Animal.speak|overridden|base.py:2:9\ndef Puppy.speak|overrides|zoo.py:11:9"; got != want {
+		t.Errorf("methods:\n%s\nwant:\n%s", got, want)
+	}
+	// What it has of the language is told as well.
+	if _, got = at("zoo.py", "class Trouble(ValueError):", "Trouble"); !strings.HasPrefix(got, "class ValueError|superclass|builtins.pyi") || !strings.Contains(got, "class Exception|superclass") {
+		t.Errorf("of the language:\n%s", got)
+	}
+}

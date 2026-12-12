@@ -307,6 +307,43 @@ func (q *pyQuery) callHierarchy() (res CallHierarchyResult, ok bool) {
 	return res, true
 }
 
+// classes lists the classes that the one at the cursor extends, nearest first, and then those
+// that extend it, each under the one it extends. At a method it lists the methods of these that
+// it overrides, and that override it. It fails if the cursor is at neither.
+func (q *pyQuery) classes() (string, []ImplementationMatch, bool) {
+	var found *jedi.Classes
+	if err := q.ask("classes", &found); err != nil || found == nil {
+		return "", nil, false
+	}
+	name := found.Target.Name
+	if found.Method != "" {
+		name += "." + found.Method
+	}
+	var out []ImplementationMatch
+	add := func(c jedi.Class, relation, methodRelation string) {
+		indent := strings.Repeat("  ", max(c.Depth-1, 0))
+		m := ImplementationMatch{Label: indent + "class " + c.Name, Relation: relation, FilePath: c.Path, Line: c.Line, Col: c.Col + 1}
+		if i, j := strings.Index(c.Preview, "("), strings.LastIndex(c.Preview, ")"); i >= 0 && j > i {
+			m.Detail = c.Preview[i : j+1]
+		}
+		if found.Method != "" {
+			if c.MethodLine == 0 {
+				return
+			}
+			m.Label, m.Detail = indent+"def "+c.Name+"."+found.Method, ""
+			m.Relation, m.Line, m.Col = methodRelation, c.MethodLine, c.MethodCol+1
+		}
+		out = append(out, m)
+	}
+	for _, c := range found.Supers {
+		add(c, "superclass", "overridden")
+	}
+	for _, c := range found.Subs {
+		add(c, "subclass", "overrides")
+	}
+	return name, out, true
+}
+
 func (q *pyQuery) signature() *SignatureInfo {
 	var sig *jedi.Signature
 	if err := q.ask("signature", &sig); err != nil || sig == nil {
