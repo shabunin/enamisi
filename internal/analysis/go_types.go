@@ -32,11 +32,13 @@ func AnalyzeGoPackage(fsys fs.FileSystem, projectRoot, filePath, src string, ove
 	if err != nil {
 		return nil, nil
 	}
-	return goTypeDiagnostics(list), nil
+	return goTypeDiagnostics(snap, list), nil
 }
 
-// MergeDiagnostics merges secondary compiler/typechecker diagnostics onto base AST diagnostics,
-// preserving existing QuickFixes and deduplicating equivalent findings on the same line.
+// MergeDiagnostics adds to base the diagnostics of extra that base does not have: those of
+// another source about the same file, such as the last build after the type checker. One that
+// says the same as one of base about the same line is left out, and so is a compile error of the
+// same kind, which another version of the compiler may word differently.
 func MergeDiagnostics(base []Diagnostic, extra []Diagnostic) []Diagnostic {
 	if len(extra) == 0 {
 		return base
@@ -44,20 +46,13 @@ func MergeDiagnostics(base []Diagnostic, extra []Diagnostic) []Diagnostic {
 	out := append([]Diagnostic(nil), base...)
 	for _, ed := range extra {
 		dup := false
-		for _, bd := range out {
-			if bd.FilePath == ed.FilePath && bd.Line == ed.Line {
-				if bd.Message == ed.Message {
-					dup = true
-					break
-				}
-				if bd.Code == "GO-IMPORT" && strings.Contains(ed.Message, "imported and not used") {
-					dup = true
-					break
-				}
-				if bd.Code == ed.Code && (bd.Code == "GO-UNUSED" || bd.Code == "GO-DECL" || bd.Code == "GO-REDECL" || bd.Code == "GO-ASSIGN" || bd.Code == "GO-RETURN") {
-					dup = true
-					break
-				}
+		for _, bd := range base {
+			if bd.FilePath != ed.FilePath || bd.Line != ed.Line {
+				continue
+			}
+			if bd.Message == ed.Message || bd.Code == ed.Code && sameKindOfError[bd.Code] {
+				dup = true
+				break
 			}
 		}
 		if !dup {
@@ -74,6 +69,11 @@ func MergeDiagnostics(base []Diagnostic, extra []Diagnostic) []Diagnostic {
 		return out[i].Code < out[j].Code
 	})
 	return out
+}
+
+// sameKindOfError has the codes of compile errors of which one line has one cause.
+var sameKindOfError = map[string]bool{
+	"GO-UNUSED": true, "GO-IMPORT": true, "GO-DECL": true, "GO-REDECL": true, "GO-ASSIGN": true, "GO-RETURN": true,
 }
 
 var (

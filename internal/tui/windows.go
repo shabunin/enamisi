@@ -633,9 +633,9 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 	for _, t := range a.RunTargets[win.FilePath] {
 		targetByLine[t.Line] = t
 	}
-	diagByLine := make(map[int]analysis.Diagnostic)
+	diagByLine := make(map[int]analysis.Diagnostic) // the gravest of each line
 	for _, d := range a.Diagnostics[win.FilePath] {
-		if _, exists := diagByLine[d.Line]; !exists {
+		if had, exists := diagByLine[d.Line]; !exists || severityRank(d.Severity) < severityRank(had.Severity) {
 			diagByLine[d.Line] = d
 		}
 	}
@@ -772,10 +772,15 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		}
 		if dbgInline := a.inlineDebugVarsSuffix(buf.FilePath, lineNum, buf.Lines[lineIdx]); dbgInline != "" && VisibleWidth(rowContent)+VisibleWidth(dbgInline) < innerW {
 			rowContent += dbgInline
-		} else if d, ok := diagByLine[lineNum]; ok && VisibleWidth(rowContent)+len(d.Message)+6 < innerW {
+		} else if d, ok := diagByLine[lineNum]; ok && VisibleWidth(rowContent)+len(d.Message)+6 < innerW &&
+			(d.Severity != analysis.SevInfo || isActiveWin && lineIdx == winCursor.Line) {
+			// A suggestion is told on the line the cursor is on; what is wrong, everywhere.
 			color := "\x1b[38;5;214m"
-			if d.Severity == analysis.SevError {
+			switch d.Severity {
+			case analysis.SevError:
 				color = "\x1b[38;5;203m"
+			case analysis.SevInfo:
+				color = "\x1b[38;5;244m"
 			}
 			rowContent += "   " + color + "← " + d.Message + "\x1b[0m"
 		} else if blameInline := a.inlineGitBlameSuffix(buf.FilePath, lineNum); blameInline != "" && VisibleWidth(rowContent)+VisibleWidth(blameInline) < innerW {

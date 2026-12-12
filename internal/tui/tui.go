@@ -103,6 +103,7 @@ type App struct {
 	SemDecor            map[string]*semDecor // semantic highlighting and type hints, by file
 	VetDiagnostics      map[string]vetResult // findings of the background analyzers, by file
 	vetSeq              uint64
+	vetChecked          map[string]string // file -> the content the inspections last ran on
 	watcher             *platform.Watcher // reports changes made by other programs
 	watchedRoot         string
 	watching            bool   // the event loop runs, so there is someone to report changes to
@@ -524,6 +525,7 @@ func (a *App) OpenFile(fp string) {
 		a.refreshGitSigns(fp)
 		a.refreshGitBlame(fp)
 	}
+	a.inspectOnOpen(fp)
 	a.announceRecovery()
 }
 

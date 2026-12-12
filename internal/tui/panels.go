@@ -15,25 +15,51 @@ import (
 
 var bottomTabOrder = []string{"problems", "debugger", "profiler", "tests", "terminal", "output"}
 
-// allDiagnostics returns all workspace diagnostics in deterministic file + line order.
-func (a *App) allDiagnostics() []analysis.Diagnostic {
-	var files []string
-	for fp := range a.Diagnostics {
-		files = append(files, fp)
+// severityRank orders diagnostics by how much they matter: errors, warnings, suggestions.
+func severityRank(sev analysis.DiagnosticSeverity) int {
+	switch sev {
+	case analysis.SevError:
+		return 0
+	case analysis.SevInfo:
+		return 2
 	}
-	sort.Strings(files)
+	return 1
+}
+
+// allDiagnostics returns the diagnostics of the project as Problems lists them: what is wrong
+// first, then what may be, then what could be written better; each by file and line.
+func (a *App) allDiagnostics() []analysis.Diagnostic {
 	var out []analysis.Diagnostic
-	for _, fp := range files {
-		list := append([]analysis.Diagnostic(nil), a.Diagnostics[fp]...)
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].Line != list[j].Line {
-				return list[i].Line < list[j].Line
-			}
-			return list[i].Col < list[j].Col
-		})
+	for _, list := range a.Diagnostics {
 		out = append(out, list...)
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		x, y := out[i], out[j]
+		if rx, ry := severityRank(x.Severity), severityRank(y.Severity); rx != ry {
+			return rx < ry
+		}
+		if x.FilePath != y.FilePath {
+			return x.FilePath < y.FilePath
+		}
+		if x.Line != y.Line {
+			return x.Line < y.Line
+		}
+		return x.Col < y.Col
+	})
 	return out
+}
+
+// problemCount returns how many diagnostics are problems: errors and warnings, not suggestions.
+func (a *App) problemCount() int {
+	n := 0
+	for _, list := range a.Diagnostics {
+		for _, d := range list {
+			if d.Severity != analysis.SevInfo {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // sidebarSlotCounts returns the visible row counts for the file tree and symbol outline inside SidebarRect.
@@ -254,7 +280,7 @@ func (a *App) FocusPanel(target string) {
 		a.BottomTab = "problems"
 		a.Focus = "bottom"
 		a.ensureProblemsVisible()
-		a.StatusMsg = fmt.Sprintf("Problems (%d) · Enter jump · Esc editor", len(a.allDiagnostics()))
+		a.StatusMsg = fmt.Sprintf("Problems (%d) · Enter jump · Esc editor", a.problemCount())
 	case "tests", "test", "bench", "race":
 		a.ZenMode = false
 		if a.MaximizedPanel != "" && a.MaximizedPanel != "bottom" {

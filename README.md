@@ -64,10 +64,22 @@ hierarchy follow the declaration a name refers to, not its spelling. Completion 
 methods of the value before the dot, puts what fits the expected type first, and offers packages that
 are not imported yet, adding the import when you accept. While you type a call its signature is shown
 above the cursor; the types that `:=` leaves out are shown after the line (`inlay_hints`), and names
-are colored by what they are (`semantic_highlight`). After a save the `go vet` and modernize analyzers
-run on the package in the background (`code_inspections`, or `:inspect`); what they can fix, `Enter`
-offers to fix. The packages of a project are loaded in the background when it is opened, which takes
-a second or so; until then these features fall back to an index of names.
+are colored by what they are (`semantic_highlight`). The packages of a project are loaded in the
+background when it is opened, which takes a second or so; until then these features fall back to an
+index of names.
+
+**Problems in Go** come from what knows, not from guesses. While you type, the errors are those of
+the parser and of the type checker, which are the compiler's; `Enter` fixes the plain ones: a
+variable or a label that is not used, a `:=` that declares nothing. When a file is opened or saved,
+the analyzers run on its package in the background (`code_inspections`, or `:inspect`): those of
+`go vet`, which find likely mistakes such as a nil that is dereferenced or a lock that is copied,
+and one that finds functions, methods, types, constants and variables that nothing uses, counting
+the uses in tests, in assembly and in files for other platforms. These are warnings. What could be
+written in a newer way is a suggestion: a dot in the margin, told on the line the cursor is on,
+listed last in Problems and not counted there. Matters of taste are suggested only if asked for
+(`style_inspections`): a struct whose fields waste memory in their order, a `context.Context` that
+is not the first parameter, an error that `fmt.Errorf` formats without `%w`. Generated files and
+lines that say `//nolint` are left alone.
 
 **Refactorings for Go** (`Enter` lists those that apply): `:inline` a local variable, a call, or on
 the declaration of a function all of its calls; `:extract-function name` and `:extract-variable name`

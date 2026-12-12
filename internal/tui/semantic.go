@@ -333,11 +333,11 @@ func (a *App) scheduleGoVet(fp string) {
 			if seq != a.vetSeq {
 				return
 			}
-			fsys, root := a.FS, a.ProjectRoot
+			fsys, root, style := a.FS, a.ProjectRoot, a.Settings.StyleInspections
 			unsaved := a.unsavedBuffers()
 			src := a.readCurrentContent(fp)
 			a.background("inspections", func() {
-				found := analysis.AnalyzeGoVet(fsys, root, fp, src, unsaved)
+				found := analysis.AnalyzeGoVet(fsys, root, fp, src, unsaved, style)
 				texts := make(map[string]string, len(found))
 				for file := range found {
 					if content, ok := unsaved[file]; ok {
@@ -355,6 +355,10 @@ func (a *App) scheduleGoVet(fp string) {
 					if a.VetDiagnostics == nil {
 						a.VetDiagnostics = make(map[string]vetResult)
 					}
+					if a.vetChecked == nil {
+						a.vetChecked = make(map[string]string)
+					}
+					a.vetChecked[fp] = src
 					dir := path.Dir(fp)
 					for file := range a.VetDiagnostics {
 						if path.Dir(file) == dir {
@@ -374,6 +378,14 @@ func (a *App) scheduleGoVet(fp string) {
 			})
 		})
 	})
+}
+
+// inspectOnOpen runs the inspections on a file that is opened, unless they ran on what it holds.
+func (a *App) inspectOnOpen(fp string) {
+	if src, ok := a.vetChecked[fp]; ok && src == a.readCurrentContent(fp) {
+		return
+	}
+	a.scheduleGoVet(fp)
 }
 
 // addImport adds an import of importPath to the Go buffer unless it has one, keeping the cursor

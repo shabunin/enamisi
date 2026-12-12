@@ -440,6 +440,11 @@ func (e *Engine) resolveStatic(importPath string, fromStd bool, ctx *resCtx) str
 				return d
 			}
 		}
+		if fromStd { // the commands of the toolchain have what they need beside them
+			if d := filepath.Join(env.gorootSrc, "cmd", "vendor", rel); isDir(d) {
+				return d
+			}
+		}
 	}
 	if fromStd {
 		return ""

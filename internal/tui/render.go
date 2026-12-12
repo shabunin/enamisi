@@ -612,10 +612,7 @@ func (a *App) renderBottomPanel(r Rect) []string {
 	}
 
 	// Build clickable bottom tab header via ui.RenderTabBar
-	probCount := 0
-	for _, list := range a.Diagnostics {
-		probCount += len(list)
-	}
+	probCount := a.problemCount()
 	rawTabs := []struct {
 		id    string
 		label string
@@ -752,6 +749,9 @@ func (a *App) renderProblemsBody(startRow, startCol, width, height int) ([]strin
 		out = append(out, rowText)
 	}
 	footer := fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[38;5;245m · Enter jump · Esc editor\x1b[0m ", a.ProblemsIdx+1, len(diags))
+	if hints := len(diags) - a.problemCount(); hints > 0 {
+		footer = fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[38;5;245m · %d suggestions · Enter jump · Esc editor\x1b[0m ", a.ProblemsIdx+1, len(diags), hints)
+	}
 	return out, footer
 }
 

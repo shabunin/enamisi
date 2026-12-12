@@ -562,7 +562,7 @@ func main() {
 	}
 	// Once it compiles, the analyzers have their say.
 	fixed := strings.Replace(src, `var n int = "text"`, "n := 1\n\t_ = n", 1)
-	found, err := e.Snapshot(map[string]string{main: fixed}).Analyze(main)
+	found, err := e.Snapshot(map[string]string{main: fixed}).Analyze(main, false)
 	if err != nil {
 		t.Fatal(err)
 	}

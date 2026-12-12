@@ -122,7 +122,7 @@ func TestFormatAndGoImports(t *testing.T) {
 	}
 }
 
-func TestASTAnalysisAndRaceDetection(t *testing.T) {
+func TestASTIndexAndHover(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
 	idx := analysis.IndexProject(osfs, root)
 	if idx.FileCount < 4 {
@@ -140,18 +140,11 @@ func TestASTAnalysisAndRaceDetection(t *testing.T) {
 		t.Fatalf("expected stdlib hover doc for fmt.Println")
 	}
 
-	// Race diagnostic in worker_race_test.go
+	// A goroutine that is waited for is not a race: nothing is said about it.
 	racePath := filepath.Join(root, "go/worker_race_test.go")
 	raceSrc, _ := osfs.ReadFile(racePath)
-	diags := analysis.AnalyzeFile(racePath, raceSrc)
-	foundRace := false
-	for _, d := range diags {
-		if d.Code == "GO-RACE01" {
-			foundRace = true
-		}
-	}
-	if !foundRace {
-		t.Fatalf("expected GO-RACE01 diagnostic in worker_race_test.go, got %+v", diags)
+	if diags := analysis.AnalyzeFile(racePath, raceSrc); len(diags) != 0 {
+		t.Fatalf("expected no diagnostics in worker_race_test.go, got %+v", diags)
 	}
 }
 
@@ -862,7 +855,7 @@ func TestPanelFocusScrollResizeAndMaximize(t *testing.T) {
 	// Create a synthetic multi-file Go project with 30 files & multiple diagnostics
 	for i := 1; i <= 30; i++ {
 		name := filepath.Join(bigRoot, "file"+string(rune('a'+(i-1)/26))+string(rune('a'+(i-1)%26))+".go")
-		src := "package bigproj\nimport \"sync\"\nfunc F() {\n\tx := 0\n\tvar wg sync.WaitGroup\n\twg.Add(1)\n\tgo func() { defer wg.Done(); x++ }()\n\twg.Wait()\n\t_ = x\n}\n"
+		src := "package bigproj\n\nfunc F() {\n\tx := \n}\n" // a syntax error in each file
 		_ = osfs.WriteFile(name, src)
 	}
 	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, bigRoot)
@@ -959,6 +952,7 @@ func TestPanelFocusScrollResizeAndMaximize(t *testing.T) {
 
 func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
+	_ = osfs.WriteFile(filepath.Join(root, "scratch", "broken.go"), "package scratch\n\nfunc F() {\n\tx := \n}\n") // a problem to jump to
 	app := tui.NewApp(osfs, 140, 38, tui.OutputCallbacks{}, root)
 	_ = app.RenderFrame()
 
@@ -2265,11 +2259,14 @@ func TestRealTimeGoUnusedVariableProblemsTUI(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
 	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, root)
 	mainPath := filepath.Join(root, "go", "main.go")
+	// The type checker finds what is not used. Its packages are loaded in the background when a
+	// project is opened; here there is no event loop to deliver that, so load them before typing.
+	analysis.WarmGo(osfs, root, []string{mainPath}, nil)
 	app.OpenFile(mainPath)
 
 	basePlain := ui.StripANSI(app.RenderFrame())
-	if !strings.Contains(basePlain, "Problems(1)") {
-		t.Fatalf("expected baseline workspace Problems(1) (from worker_race_test.go), frame:\n%s", basePlain)
+	if !strings.Contains(basePlain, "Problems(0)") {
+		t.Fatalf("expected a workspace without problems, frame:\n%s", basePlain)
 	}
 
 	// Move inside func main() and enter Insert mode to type `hello, friend := 1, 2`
@@ -2289,12 +2286,12 @@ func TestRealTimeGoUnusedVariableProblemsTUI(t *testing.T) {
 		t.Fatalf("expected GO-UNUSED diagnostics, got %+v", diags)
 	}
 
-	// Switch bottom panel to Problems and verify live tab badge `Problems(3)` + messages + inline virtual text render immediately
+	// Switch bottom panel to Problems and verify live tab badge `Problems(2)` + messages + inline virtual text render immediately
 	app.BottomVisible = true
 	app.BottomTab = "problems"
 	plain := ui.StripANSI(app.RenderFrame())
-	if !strings.Contains(plain, "Problems(3)") {
-		t.Fatalf("expected live Problems(3) tab badge, frame:\n%s", plain)
+	if !strings.Contains(plain, "Problems(2)") {
+		t.Fatalf("expected live Problems(2) tab badge, frame:\n%s", plain)
 	}
 	if !strings.Contains(plain, "declared and not used: hello") || !strings.Contains(plain, "declared and not used: friend") {
 		t.Fatalf("expected unused variable diagnostics in rendered Problems panel, frame:\n%s", plain)

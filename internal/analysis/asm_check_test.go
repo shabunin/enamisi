@@ -148,7 +148,7 @@ func TestGoAssemblyCheckedAgainstGo(t *testing.T) {
 	asm := filepath.Join(dir, "add_amd64.s")
 	src := "#include \"textflag.h\"\n\nTEXT ·Add(SB), NOSPLIT, $0-24\n\tMOVQ a+0(FP), AX\n\tMOVQ b+16(FP), BX\n\tADDQ BX, AX\n\tMOVQ AX, ret+16(FP)\n\tRET\n"
 	os.WriteFile(asm, []byte(src), 0o644)
-	found := AnalyzeGoVet(osFS, dir, asm, src, nil)
+	found := AnalyzeGoVet(osFS, dir, asm, src, nil, false)
 	got := found[asm]
 	if len(got) != 1 || got[0].Line != 5 || !strings.Contains(got[0].Message, "b+8(FP)") {
 		t.Fatalf("want the wrong offset of b on line 5, got %+v", found)

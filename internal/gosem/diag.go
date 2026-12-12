@@ -16,12 +16,14 @@ import (
 	"golang.org/x/tools/go/analysis/passes/assign"
 	"golang.org/x/tools/go/analysis/passes/atomic"
 	"golang.org/x/tools/go/analysis/passes/bools"
+	"golang.org/x/tools/go/analysis/passes/buildtag"
 	"golang.org/x/tools/go/analysis/passes/composite"
 	"golang.org/x/tools/go/analysis/passes/copylock"
 	"golang.org/x/tools/go/analysis/passes/deepequalerrors"
 	"golang.org/x/tools/go/analysis/passes/defers"
 	"golang.org/x/tools/go/analysis/passes/directive"
 	"golang.org/x/tools/go/analysis/passes/errorsas"
+	"golang.org/x/tools/go/analysis/passes/fieldalignment"
 	"golang.org/x/tools/go/analysis/passes/framepointer"
 	"golang.org/x/tools/go/analysis/passes/hostport"
 	"golang.org/x/tools/go/analysis/passes/httpmux"
@@ -41,6 +43,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/sortslice"
 	"golang.org/x/tools/go/analysis/passes/sqlrowserr"
 	"golang.org/x/tools/go/analysis/passes/stdmethods"
+	"golang.org/x/tools/go/analysis/passes/stdversion"
 	"golang.org/x/tools/go/analysis/passes/stringintconv"
 	"golang.org/x/tools/go/analysis/passes/structtag"
 	"golang.org/x/tools/go/analysis/passes/testinggoroutine"
@@ -93,6 +96,9 @@ func (s *Snapshot) Diagnostics(file string, block bool) ([]Diagnostic, error) {
 }
 
 func (v *View) typeErrors(file string) []Diagnostic {
+	if v.dir == filepath.Join(v.e.env().gorootSrc, "builtin") {
+		return nil // documentation in the shape of a package, which declares int as int
+	}
 	var out []Diagnostic
 	unparsed := map[string]bool{}
 	for _, pf := range v.files {
@@ -109,12 +115,34 @@ func (v *View) typeErrors(file string) []Diagnostic {
 		if v.broken && (strings.Contains(msg, "undefined:") || strings.Contains(msg, "has no field or method")) {
 			continue
 		}
+		// The type checker says where the other declaration is in an error of its own, which
+		// follows: that belongs to the message.
+		if strings.HasPrefix(te.Msg, "\t") {
+			if n := len(out); n > 0 && !strings.Contains(out[n-1].Message, msg) {
+				where := fmt.Sprintf("line %d", p.Line)
+				if p.Filename != out[n-1].File {
+					where = fmt.Sprintf("%s:%d", filepath.Base(p.Filename), p.Line)
+				}
+				out[n-1].Message += fmt.Sprintf(" (%s at %s)", msg, where)
+			}
+			continue
+		}
+		msg = readableTypeError(msg, p.Filename)
 		out = append(out, Diagnostic{
 			Loc: Loc{File: p.Filename, Line: max(1, p.Line), Col: max(1, p.Column)}, Message: msg,
-			Severity: "error", Source: "types",
+			Severity: "error", Source: "types", Fixes: v.fixesFor(te, msg),
 		})
 	}
 	return out
+}
+
+// readableTypeError makes a message of the type checker fit one line of the file it is shown in:
+// what it has and wants follows a semicolon, and places are told by line, or by file name.
+func readableTypeError(msg, file string) string {
+	msg = strings.ReplaceAll(msg, "\n\t", "; ")
+	msg = strings.ReplaceAll(msg, "\n", " ")
+	msg = strings.ReplaceAll(msg, file+":", "line ")
+	return strings.ReplaceAll(msg, filepath.Dir(file)+string(filepath.Separator), "")
 }
 
 // diagEntry remembers the type errors of a package, so that asking again for a package that has
@@ -179,13 +207,17 @@ var vetAnalyzers = []*analysis.Analyzer{
 	testinggoroutine.Analyzer, tests.Analyzer, timeformat.Analyzer, unmarshal.Analyzer,
 	unreachable.Analyzer, unsafeptr.Analyzer, unusedresult.Analyzer, unusedwrite.Analyzer,
 	waitgroup.Analyzer, httpmux.Analyzer, scannererr.Analyzer, sqlrowserr.Analyzer,
-	asmdecl.Analyzer, framepointer.Analyzer,
+	asmdecl.Analyzer, framepointer.Analyzer, buildtag.Analyzer, stdversion.Analyzer,
 }
 
 // Analyze runs the vet and modernize analyzers on the package of file and returns their findings
 // by file. A package that does not type-check is not analyzed. It loads what it needs and can
 // take a moment on a large package, so call it off the UI thread.
-func (s *Snapshot) Analyze(file string) (map[string][]Diagnostic, error) {
+//
+// The findings are warnings for likely mistakes and infos for what could be written in a newer
+// way; with style, also infos for matters of taste. Generated files and lines that say //nolint
+// are left alone.
+func (s *Snapshot) Analyze(file string, style bool) (map[string][]Diagnostic, error) {
 	file = filepath.Clean(file)
 	out := make(map[string][]Diagnostic)
 	for _, view := range s.packageViews(filepath.Dir(file), true) {
@@ -197,6 +229,28 @@ func (s *Snapshot) Analyze(file string) (map[string][]Diagnostic, error) {
 		}
 		for _, d := range s.runAnalyzers(view, modernize.Suite, "info", nil) {
 			out[d.File] = append(out[d.File], d)
+		}
+		for _, d := range s.unusedDecls(view) {
+			out[d.File] = append(out[d.File], d)
+		}
+		if !style {
+			continue
+		}
+		for _, d := range s.runAnalyzers(view, styleAnalyzers, "info", nil) {
+			if d.Source == fieldalignment.Analyzer.Name {
+				if !strings.Contains(d.Message, "leading to a waste") {
+					continue // no memory to gain: the allocator rounds the size up, or it is about what the collector scans
+				}
+				d.Fixes = nil // its fix drops the comments of the fields
+			}
+			out[d.File] = append(out[d.File], d)
+		}
+	}
+	for f, list := range out {
+		if list = s.quietFindings(f, list); len(list) == 0 {
+			delete(out, f)
+		} else {
+			out[f] = list
 		}
 	}
 	for _, list := range out {

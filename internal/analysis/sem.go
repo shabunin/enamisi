@@ -453,21 +453,30 @@ func (s Sem) SemanticTokens(file, src string) (byLine map[int][]SemToken, ok boo
 }
 
 // goTypeDiagnostics converts the engine's type errors.
-func goTypeDiagnostics(list []gosem.Diagnostic) []Diagnostic {
+// goTypeDiagnostics turns the type errors of snap into diagnostics, with the fix of each that has
+// an obvious one.
+func goTypeDiagnostics(snap *gosem.Snapshot, list []gosem.Diagnostic) []Diagnostic {
 	var out []Diagnostic
 	for _, d := range list {
-		out = append(out, Diagnostic{
+		diag := Diagnostic{
 			Code: classifyGoTypeError(d.Message), Severity: SevError, Message: d.Message,
 			FilePath: d.File, Line: d.Line, Col: d.Col,
-		})
+		}
+		for _, fix := range d.Fixes {
+			if qf := lineFix(snap.Source(d.File), d.File, fix); qf != nil {
+				diag.Fix = qf
+				break
+			}
+		}
+		out = append(out, diag)
 	}
 	return out
 }
 
-// AnalyzeGoVet runs the vet and modernize analyzers on the package of file and returns their
-// findings by file, with the fixes for those that can be fixed in the file itself. It loads what
-// it needs, so call it off the UI thread.
-func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[string]string) map[string][]Diagnostic {
+// AnalyzeGoVet runs the vet and modernize analyzers on the package of file, and with style those
+// for matters of taste, and returns their findings by file, with the fixes for those that can be
+// fixed in the file itself. It loads what it needs, so call it off the UI thread.
+func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[string]string, style bool) map[string][]Diagnostic {
 	snap := goSnapshot(fsys, root, file, src, overlays)
 	if snap == nil {
 		// Go assembly is checked with its package, against the Go declarations of its functions.
@@ -476,7 +485,7 @@ func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[strin
 	if snap == nil {
 		return nil
 	}
-	found, err := snap.Analyze(file)
+	found, err := snap.Analyze(file, style)
 	if err != nil {
 		return nil
 	}

@@ -40,10 +40,12 @@ type Config struct {
 	BottomHeight    int  `json:"bottom_height"` // 0 = auto, or 6..24
 
 	// Diagnostics & Toolchains
-	LiveDiagnostics bool   `json:"live_diagnostics"`
-	CodeInspections bool   `json:"code_inspections"`
-	AutoSaveOnRun   bool   `json:"auto_save_on_run"`
-	PreferDebugger  string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
+	LiveDiagnostics bool `json:"live_diagnostics"`
+	CodeInspections bool `json:"code_inspections"`
+	// StyleInspections adds the suggestions that are a matter of taste to the inspections.
+	StyleInspections bool   `json:"style_inspections"`
+	AutoSaveOnRun    bool   `json:"auto_save_on_run"`
+	PreferDebugger   string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
 
 	FuzzSeconds int `json:"fuzz_seconds"` // how long :fuzz runs
 
@@ -314,6 +316,7 @@ func Specs() []SettingSpec {
 		// Toolchain
 		{Key: "live_diagnostics", Label: "Live Diagnostics", Category: "Toolchain", Type: "bool", Description: "Run go/parser, python3 ast, gcc & as checks"},
 		{Key: "code_inspections", Label: "Code Inspections", Category: "Toolchain", Type: "bool", Description: "Run the go vet and modernize analyzers on the package after saving"},
+		{Key: "style_inspections", Label: "Style Inspections", Category: "Toolchain", Type: "bool", Description: "Also suggest matters of taste: field order, context first, %w in fmt.Errorf"},
 		{Key: "auto_save_on_run", Label: "Auto-Save on Run", Category: "Toolchain", Type: "bool", Description: "Save buffer before Run, Debug, or Test"},
 		{Key: "prefer_debugger", Label: "Debugger", Category: "Toolchain", Type: "enum", Options: ValidDebuggers, Description: "auto, dlv, gdb, or lldb"},
 		{Key: "fuzz_seconds", Label: "Fuzzing Time", Category: "Toolchain", Type: "int", Min: 1, Max: maxFuzzSeconds, Step: 5, Description: "Seconds that :fuzz looks for failing inputs"},
@@ -335,7 +338,7 @@ func CanonicalKey(raw string) (key string, negated bool) {
 			"format_on_save", "fos", "show_code_lenses", "lenses", "highlight_occurrences",
 			"highlight_current_line", "cursorline", "cul", "trim_trailing_whitespace",
 			"ensure_final_newline", "show_sidebar", "show_bottom_panel",
-			"live_diagnostics", "auto_save_on_run", "semantic_highlight", "inlay_hints", "code_inspections", "auto_complete":
+			"live_diagnostics", "auto_save_on_run", "semantic_highlight", "inlay_hints", "code_inspections", "style_inspections", "auto_complete":
 			negated = true
 			k = base
 		}
@@ -405,6 +408,8 @@ func (c *Config) GetString(key string) (string, bool) {
 		return strconv.FormatBool(c.AutoComplete), true
 	case "code_inspections":
 		return strconv.FormatBool(c.CodeInspections), true
+	case "style_inspections":
+		return strconv.FormatBool(c.StyleInspections), true
 	case "tab_width":
 		return strconv.Itoa(c.TabWidth), true
 	case "expand_tabs":
@@ -545,6 +550,12 @@ func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
 			return key, "", err
 		}
 		c.CodeInspections = b
+	case "style_inspections":
+		b, err := parseBoolVal(c.StyleInspections)
+		if err != nil {
+			return key, "", err
+		}
+		c.StyleInspections = b
 	case "highlight_current_line":
 		b, err := parseBoolVal(c.HighlightCurrentLine)
 		if err != nil {

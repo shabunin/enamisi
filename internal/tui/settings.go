@@ -172,7 +172,7 @@ func (a *App) ensureBufVisible(buf *editor.Buffer) {
 	buf.EnsureVisibleWithMargin(a.editorViewportHeight(), a.Settings.ScrollOff)
 }
 
-// composeGutterMark builds the 1-cell status mark (▶ debug line, ◉ conditional breakpoint, ● breakpoint, ◆ bookmark, ! error, ▲ warning)
+// composeGutterMark builds the 1-cell status mark (▶ debug line, ◉ conditional breakpoint, ● breakpoint, ◆ bookmark, ! error, ▲ warning, · suggestion)
 // plus the real Git diff bar (green ▎ added, cyan ▎ modified, red ▾ deleted) in the separator column.
 func (a *App) composeGutterMark(filePath string, lineNum, debugActiveLine int, diagByLine map[int]analysis.Diagnostic) string {
 	if lineNum == debugActiveLine {
@@ -188,8 +188,11 @@ func (a *App) composeGutterMark(filePath string, lineNum, debugActiveLine int, d
 		return "\x1b[1;38;5;220m◆\x1b[0m"
 	}
 	if d, ok := diagByLine[lineNum]; ok {
-		if d.Severity == analysis.SevError {
+		switch d.Severity {
+		case analysis.SevError:
 			return "\x1b[1;38;5;196m!\x1b[0m"
+		case analysis.SevInfo:
+			return "\x1b[38;5;244m·\x1b[0m" // a suggestion: there, but quiet
 		}
 		return "\x1b[38;5;214m▲\x1b[0m"
 	}

@@ -38,7 +38,7 @@ func AnalyzeGoFiles(fsys fs.FileSystem, projectRoot string, files []string, over
 		}
 		for fp, list := range found {
 			if want[fp] {
-				out[fp] = append(out[fp], goTypeDiagnostics(list)...)
+				out[fp] = append(out[fp], goTypeDiagnostics(snap, list)...)
 			}
 		}
 	}
