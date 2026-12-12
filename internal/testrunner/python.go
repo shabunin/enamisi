@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 
 	"charm-ide/internal/debugger"
@@ -68,6 +69,7 @@ func runPythonSuite(ctx context.Context, req Request, mode TestMode) *SuiteRepor
 		Coverage []struct {
 			File, Func       string
 			Line, Stmts, Cov int
+			Lines, Hit       []int // the lines of its statements, and those of them that ran
 		}
 	}
 	out, err := runPythonScript(ctx, req, pySuiteScript, &res, string(mode), req.Root, req.File, req.Filter)
@@ -87,6 +89,9 @@ func runPythonSuite(ctx context.Context, req Request, mode TestMode) *SuiteRepor
 	}
 	covered, statements := 0, 0
 	for _, c := range res.Coverage {
+		for _, line := range c.Lines {
+			rep.mark(c.File, line, slices.Contains(c.Hit, line))
+		}
 		covered += c.Cov
 		statements += c.Stmts
 		rep.Coverage = append(rep.Coverage, CoverFunc{

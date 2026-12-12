@@ -369,6 +369,13 @@ func cCover(ctx context.Context, req Request) *SuiteReport {
 				continue
 			}
 			for _, f := range doc.Files {
+				file := f.File
+				if !filepath.IsAbs(file) {
+					file = filepath.Join(filepath.Dir(req.File), file)
+				}
+				for _, l := range f.Lines {
+					rep.mark(file, l.Number, l.Count > 0)
+				}
 				for _, fn := range f.Functions {
 					c := CoverFunc{FilePath: f.File, FuncName: fn.Name, Line: fn.StartLine}
 					for _, l := range f.Lines {

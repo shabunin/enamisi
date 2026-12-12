@@ -113,6 +113,7 @@ type SuiteReport struct {
 	Fuzzes        []FuzzResult
 	Coverage      []CoverFunc
 	TotalCoverage float64
+	Lines         map[string]map[int]Cover // of each file that the coverage was measured of, which lines ran
 	RawOutput     []string
 }
 

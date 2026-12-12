@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +153,10 @@ func FuzzAdd(f *testing.F) {
 	if rep = suite(t, one, ModeCover); rep.TotalCoverage < 66 || rep.TotalCoverage > 67 {
 		t.Errorf("coverage %v: %+v", rep.TotalCoverage, rep.Coverage)
 	}
+	// Which lines ran: the test of a sum does not come by the lines for a negative number.
+	if got := ran(rep, "a.go"); got != "6 -7 -8 9" || len(rep.Coverage) != 1 || !filepath.IsAbs(rep.Coverage[0].FilePath) {
+		t.Errorf("lines that ran: %s; %+v", got, rep.Coverage)
+	}
 	if err := os.Remove(filepath.Join(req.Root, "sub/a_test.go")); err != nil {
 		t.Fatal(err)
 	}
@@ -286,6 +292,9 @@ def bench_fib():
 	if pct["fib"] != 100 || pct["unused"] != 0 || pct["<module>"] < 80 || pct["<module>"] == 100 {
 		t.Errorf("coverage: %v", pct)
 	}
+	if got := ran(rep, "calc.py"); got != "1 3 4 5 6 8 -9 11 -12 -13 -14 -15 -16 18 -19 21 -22" {
+		t.Errorf("lines that ran: %s", got)
+	}
 	if rep = suite(t, req, ModeRace); rep.Note == "" || rep.Passed {
 		t.Errorf("race: %+v", rep)
 	}
@@ -379,6 +388,9 @@ func TestC(t *testing.T) {
 		}
 		if pct["fib"] != 100 || pct["twice"] != 100 || pct["unused"] != 0 || len(pct) < 5 {
 			t.Errorf("coverage: %v", pct)
+		}
+		if got := ran(rep, "util.c"); got != "2 -3 -5" || len(rep.Lines[filepath.Join(req.Root, "main.c")]) < 10 {
+			t.Errorf("lines that ran: %s; %d files", got, len(rep.Lines))
 		}
 	}
 	if err := os.WriteFile(filepath.Join(req.Root, "Makefile"), []byte("test:\n\t@echo made; false\n"), 0o644); err != nil {
@@ -488,4 +500,23 @@ func TestCTest(t *testing.T) {
 	if rep := suite(t, req, ModeUnit); !rep.Passed || len(rep.Units) != 1 {
 		t.Errorf("%+v", rep)
 	}
+}
+
+// ran lists the lines of a file that the coverage says ran, in part ("~"), or did not ("-").
+func ran(rep *SuiteReport, base string) string {
+	var told []string
+	for file, lines := range rep.Lines {
+		if filepath.Base(file) != base {
+			continue
+		}
+		var nums []int
+		for n := range lines {
+			nums = append(nums, n)
+		}
+		sort.Ints(nums)
+		for _, n := range nums {
+			told = append(told, map[Cover]string{Ran: "", Missed: "-", Ran | Missed: "~"}[lines[n]]+strconv.Itoa(n))
+		}
+	}
+	return strings.Join(told, " ")
 }

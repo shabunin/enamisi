@@ -316,7 +316,8 @@ def cover():
             statements(compile(f.read(), path, "exec"), "<module>", table)
         for name, (line, lines) in table.items():
             if lines:
-                out["coverage"].append({"file": path, "func": name, "line": line, "stmts": len(lines), "cov": len(lines & hit)})
+                out["coverage"].append({"file": path, "func": name, "line": line, "stmts": len(lines), "cov": len(lines & hit),
+                                        "lines": sorted(lines), "hit": sorted(lines & hit)})
 
 
 sys.argv = [FILE]

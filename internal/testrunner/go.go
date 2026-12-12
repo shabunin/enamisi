@@ -105,11 +105,17 @@ func runGoSuite(ctx context.Context, req Request, mode TestMode) *SuiteReport {
 	if cover != "" {
 		if _, err := os.Stat(cover); err == nil {
 			out, _ := run(ctx, dir, nil, goBin, "tool", "cover", "-func="+cover)
+			modules := goModules(ctx, dir, goBin)
+			goCoverLines(rep, cover, modules)
 			for _, ln := range out {
 				if m := reCoverFunc.FindStringSubmatch(ln); m != nil {
 					line, _ := strconv.Atoi(m[2])
 					pct, _ := strconv.ParseFloat(m[4], 64)
-					rep.Coverage = append(rep.Coverage, CoverFunc{FilePath: m[1], FuncName: m[3], Line: line, Pct: pct})
+					file := m[1]
+					if real := goSourceFile(modules, file); real != "" {
+						file = real
+					}
+					rep.Coverage = append(rep.Coverage, CoverFunc{FilePath: file, FuncName: m[3], Line: line, Pct: pct})
 				} else if f := strings.Fields(ln); len(f) > 1 && f[0] == "total:" {
 					rep.TotalCoverage, _ = strconv.ParseFloat(strings.TrimSuffix(f[len(f)-1], "%"), 64)
 				}
