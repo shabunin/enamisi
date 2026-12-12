@@ -56,3 +56,6 @@ func UserShell() string { return ShellName() }
 
 // ShellArgv is the command line that has the command interpreter run a script.
 func ShellArgv(script string) []string { return []string{ShellName(), "/C", script} }
+
+// LowerPriority makes a process give way to the others. Not done on Windows.
+func LowerPriority(int) {}

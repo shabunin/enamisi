@@ -420,6 +420,11 @@ func (a *App) applySettingSideEffect(key string) {
 		}
 	case "prefer_debugger":
 		debugger.PreferredBackend = a.Settings.PreferDebugger
+	case "unused_functions", "vulnerabilities":
+		a.moduleChecksChanged()
+	case "unhandled_errors":
+		a.vetChecked = nil // every file is looked at again when it is opened
+		a.scheduleGoVet(a.ActiveFile)
 	case "gopls":
 		// What it found goes with it, and is asked for again in the new way.
 		if a.Settings.Gopls != analysis.GoplsLive {

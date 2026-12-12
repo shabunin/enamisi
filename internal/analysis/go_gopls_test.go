@@ -55,7 +55,7 @@ func main() {
 
 func TestGoplsAddsWhatWeDoNotFind(t *testing.T) {
 	root, file := goplsProject(t, goplsDemo)
-	ours := AnalyzeGoVet(osFS, root, file, goplsDemo, nil, false)[file]
+	ours := AnalyzeGoVet(osFS, root, file, goplsDemo, nil, GoChecks{})[file]
 	if !strings.Contains(codes(ours), "GO-VET-PRINTF") {
 		t.Fatalf("our analyzers find the wrong Printf: %s", codes(ours))
 	}
@@ -192,7 +192,7 @@ func forever(n int) int { return forever(n) }
 func main() { os.Exit(count(os.Args) + forever(len(word.String()))) }
 `
 	root, file := goplsProject(t, src)
-	ours := AnalyzeGoVet(osFS, root, file, src, nil, false)[file]
+	ours := AnalyzeGoVet(osFS, root, file, src, nil, GoChecks{})[file]
 	found := GoplsFindings(GoplsSave, root, file, src, nil, []string{file}, ours)
 	// What gopls leaves off for its cost: a pattern that does not parse and a call that never
 	// returns are mistakes, a value that nothing reads is advice.

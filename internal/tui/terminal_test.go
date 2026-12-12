@@ -44,6 +44,19 @@ func newProject(t *testing.T, files map[string]string) (*App, string) {
 	return NewApp(fs.NewOSFS(), 120, 40, OutputCallbacks{}, root), root
 }
 
+// ownSettings gives a test a settings file of its own, in which what starts other programs by
+// itself is off, as it is for every test: gopls, and the checks of whole modules.
+func ownSettings(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"gopls": "off", "unused_functions": false, "vulnerabilities": false}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CHARM_IDE_CONFIG", path)
+}
+
 func press(app *App, keys ...string) {
 	for _, k := range keys {
 		app.HandleKey(k)

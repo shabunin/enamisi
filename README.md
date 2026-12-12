@@ -28,7 +28,7 @@ CharmIDE runs the real tools, those on your `PATH`, and says so when one is miss
 `gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3` and its Jedi, `git`; `dlv`, `gdb`, or `lldb`
 for debugging; `goimports`, `clang-format`, `ruff` or `black` for formatting; `nasm` or `yasm` and
 `llvm-objdump` for assembly, if you write it for NASM or for another processor; `gopls` for more
-findings in Go, if you turn it on.
+findings in Go, and `govulncheck` for the vulnerabilities that Go code reaches.
 
 ## Keys
 
@@ -120,17 +120,43 @@ many bytes it takes and how many of them are padding, and on a field where it li
 is not the first parameter, an error that `fmt.Errorf` formats without `%w`. Generated files and
 lines that say `//nolint` are left alone.
 
-**gopls**, if it is installed, can add what its own analyzers find, which are not ours to run:
+**Errors that nothing looks at** are suggestions (`unhandled_errors`, on at first): a call whose
+error is dropped, as `errcheck` finds them, with a fix that says it is left alone on purpose,
+`_ = …`. What is ignored by custom is not told of: closing, `fmt.Fprint` to a writer, removing a
+file, a deadline on a connection, an answer written to a request, and any call that is put off
+with `defer`. Nor are tests. On 27 projects that leaves 905 calls, 795 of them in five projects
+that drop the errors of their own functions as a habit: it is a suggestion, and never a problem.
+
+**Functions that nothing reaches** are told of as problems (`unused_functions`, on at first;
+`:unused` looks now). It is the algorithm of the Go team's `deadcode`: the whole program is walked
+from where it starts, the programs and tests of the module, and what a function calls is reached,
+through interfaces and reflection too. What another module can call is where the walk starts as
+well: what the packages it can import show, the methods of every type they hand out, and what a
+program shows, which may be a plugin. So is what a file names that is not built here, one for
+another platform or in assembly. On 29 projects it finds 56 functions, in 13 of them, and each one
+that was looked at is dead. It reads everything the module depends on, which takes a second or
+two, five for the largest, and one to three gigabytes for that time, so it is done by a process
+of its own at a low priority: when a file of the module is first opened and after one is saved, at most once in
+fifteen seconds. `charm-ide unused [dir]` prints them without the editor.
+
+**Vulnerabilities that the code reaches** are told of as problems too (`vulnerabilities`, on at
+first; `:vulncheck` asks now), if `govulncheck` is installed: where the code calls towards a
+function that has one, with the version that is free of it, and in `go.mod` at what is required.
+One that is in a required module but in no function the code reaches is not told of.
+`govulncheck` fetches the list of vulnerabilities from vuln.go.dev, and sends nothing of the
+project. It is asked when a module is opened and when its `go.mod` or `go.sum` changes.
+
+**gopls**, if it is installed, adds what its own analyzers find, which are not ours to run:
 the checks of staticcheck, parameters that are not used, calls of what is deprecated, each with its
 fix. Of staticcheck it is asked for the deeper checks too, which it leaves off by itself: a regular
 expression that does not parse, a call that never returns, a value passed to `json.Marshal` that
 cannot be written. A value that nothing reads, and what could run faster, are suggestions. It is
 asked for nothing else: what code means the editor knows by itself, and what both check
-the editor tells. The setting `gopls` says how it is used. `off`, as it is at first: not at all.
-`save`: it is started when a file is opened or saved, tells, and ends, so that it keeps no memory;
-a check takes a few seconds, and longer the larger the project, which it reads each time. `live`:
-it is kept running and answers in a fraction of a second, for some hundreds of megabytes: it holds
-a second copy of what the project means.
+the editor tells. The setting `gopls` says how it is used. `save`, as it is at first: it is
+started when a file is opened or saved, tells, and ends, so that it keeps no memory; a check takes
+a few seconds, and longer the larger the project, which it reads each time. `live`: it is kept
+running and answers in a fraction of a second, for some hundreds of megabytes: it holds a second
+copy of what the project means. `off`: not at all.
 
 **Refactorings for Go** (`Enter` lists those that apply): `:inline` a local variable, a call, or on
 the declaration of a function all of its calls; `:extract-function name` and `:extract-variable name`

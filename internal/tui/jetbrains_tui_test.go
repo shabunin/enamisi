@@ -17,7 +17,7 @@ import (
 func newJetBrainsTestApp(t *testing.T) (*App, string, func() string) {
 	t.Helper()
 	root := t.TempDir()
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(root, ".charm-ide-config.json"))
+	ownSettings(t, filepath.Join(root, ".charm-ide-config.json"))
 	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".local-history"))
 
 	osfs := fs.NewOSFS()
@@ -331,7 +331,7 @@ func TestFirstStartDocScanPromptAndLiveProgressBar(t *testing.T) {
 	t.Setenv("CHARM_IDE_DOC_PROMPT_MARKER", filepath.Join(cacheDir, "doc-prompt-dismissed"))
 
 	root := t.TempDir()
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(root, ".charm-ide-config.json"))
+	ownSettings(t, filepath.Join(root, ".charm-ide-config.json"))
 	osfs := fs.NewOSFS()
 	mainPath := filepath.Join(root, "main.go")
 	_ = osfs.WriteFile(mainPath, "package main\nfunc main() {}\n")

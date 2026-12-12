@@ -77,6 +77,8 @@ type Diagnostic struct {
 	Severity string // error, warning, info
 	Source   string // "types", or the analyzer that found it
 	Fixes    []Fix
+
+	about string // the function whose error is not checked, by its full name
 }
 
 // Diagnostics returns the type errors of file. Without block it returns ErrNotReady rather than
@@ -210,6 +212,12 @@ var vetAnalyzers = []*analysis.Analyzer{
 	asmdecl.Analyzer, framepointer.Analyzer, buildtag.Analyzer, stdversion.Analyzer,
 }
 
+// Checks says which findings are wanted besides those that are always made.
+type Checks struct {
+	Style  bool // matters of taste
+	Errors bool // calls whose error nothing looks at
+}
+
 // Analyze runs the vet and modernize analyzers on the package of file and returns their findings
 // by file. A package that does not type-check is not analyzed. It loads what it needs and can
 // take a moment on a large package, so call it off the UI thread.
@@ -217,7 +225,7 @@ var vetAnalyzers = []*analysis.Analyzer{
 // The findings are warnings for likely mistakes and infos for what could be written in a newer
 // way; with style, also infos for matters of taste. Generated files and lines that say //nolint
 // are left alone.
-func (s *Snapshot) Analyze(file string, style bool) (map[string][]Diagnostic, error) {
+func (s *Snapshot) Analyze(file string, c Checks) (map[string][]Diagnostic, error) {
 	file = filepath.Clean(file)
 	out := make(map[string][]Diagnostic)
 	for _, view := range s.packageViews(filepath.Dir(file), true) {
@@ -233,7 +241,12 @@ func (s *Snapshot) Analyze(file string, style bool) (map[string][]Diagnostic, er
 		for _, d := range s.unusedDecls(view) {
 			out[d.File] = append(out[d.File], d)
 		}
-		if !style {
+		if c.Errors {
+			for _, d := range s.uncheckedErrors(view) {
+				out[d.File] = append(out[d.File], d)
+			}
+		}
+		if !c.Style {
 			continue
 		}
 		for _, d := range s.runAnalyzers(view, styleAnalyzers, "info", nil) {

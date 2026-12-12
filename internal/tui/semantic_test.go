@@ -42,7 +42,7 @@ func semApp(t *testing.T) (*App, string) {
 	if real, err := filepath.EvalSymlinks(root); err == nil {
 		root = real
 	}
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(root, ".charm-ide-config.json"))
+	ownSettings(t, filepath.Join(root, ".charm-ide-config.json"))
 	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".local-history"))
 	osfs := fs.NewOSFS()
 	mainPath := filepath.Join(root, "main.go")

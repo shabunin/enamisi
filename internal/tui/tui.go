@@ -101,8 +101,12 @@ type App struct {
 	goWarmAt            time.Time // when it ended
 	scannedRoot         string    // the project whose facts are in memory
 	lastScanTook        time.Duration
-	SemDecor            map[string]*semDecor // semantic highlighting and type hints, by file
-	VetDiagnostics      map[string]vetResult // findings of the background analyzers, by file
+	SemDecor            map[string]*semDecor                        // semantic highlighting and type hints, by file
+	VetDiagnostics      map[string]vetResult                        // findings of the background analyzers, by file
+	unusedFuncs         map[string]map[string][]analysis.UnusedFunc // the functions that nothing reaches, by module and file
+	goVulns             map[string][]analysis.GoVuln                // the vulnerabilities that the code reaches, by module
+	moduleChecks        map[string]*moduleCheck                     // the checks of whole modules, by kind and module
+	moduleRoots         map[string]string                           // the module of a directory
 	vetSeq              uint64
 	vetChecked          map[string]string // file -> the content the inspections last ran on
 	watcher             *platform.Watcher // reports changes made by other programs

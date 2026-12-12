@@ -62,3 +62,8 @@ func StopGracefully(cmd *exec.Cmd) {
 
 // ShellArgv is the command line that has the shell run a script.
 func ShellArgv(script string) []string { return []string{ShellName(), "-c", script} }
+
+// LowerPriority makes a process give way to the others: it is for work that can wait.
+func LowerPriority(pid int) {
+	_ = syscall.Setpriority(syscall.PRIO_PROCESS, pid, 10)
+}

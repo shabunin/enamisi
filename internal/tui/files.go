@@ -102,6 +102,7 @@ func (a *App) writeBuffer(buf *editor.Buffer, force bool) (note string, err erro
 	a.rememberDisk(buf.FilePath)
 	a.dropRecovery(buf.FilePath)
 	a.recordLocalHistory(buf.FilePath, "save", content)
+	a.moduleSaved(buf.FilePath)
 	return note, nil
 }
 

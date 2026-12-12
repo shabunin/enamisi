@@ -307,6 +307,7 @@ type vetResult struct {
 
 // withInspections adds the analyzers' findings to diags, unless the file changed since.
 func (a *App) withInspections(fp string, diags []analysis.Diagnostic) []analysis.Diagnostic {
+	diags = a.withModuleFindings(fp, diags)
 	v, ok := a.VetDiagnostics[fp]
 	if !ok || len(v.diags) == 0 || !a.Settings.CodeInspections {
 		return diags
@@ -323,6 +324,7 @@ func (a *App) withInspections(fp string, diags []analysis.Diagnostic) []analysis
 // scheduleGoVet runs the analyzers on the package of fp in the background, shortly after the
 // last request, and shows what they find.
 func (a *App) scheduleGoVet(fp string) {
+	a.scheduleModuleChecks(fp)
 	goAsm := analysis.DetectLang(fp) == analysis.LangASM && analysis.KnownAsmSyntax(fp).Dialect == analysis.AsmGo
 	if !a.Settings.CodeInspections || !a.Settings.LiveDiagnostics || analysis.DetectLang(fp) != analysis.LangGo && !goAsm || !a.FS.IsOS() {
 		return
@@ -334,7 +336,8 @@ func (a *App) scheduleGoVet(fp string) {
 			if seq != a.vetSeq {
 				return
 			}
-			fsys, root, style := a.FS, a.ProjectRoot, a.Settings.StyleInspections
+			fsys, root := a.FS, a.ProjectRoot
+			checks := analysis.GoChecks{Style: a.Settings.StyleInspections, Errors: a.Settings.UnhandledErrors}
 			unsaved := a.unsavedBuffers()
 			src := a.readCurrentContent(fp)
 			gopls, goFiles := a.Settings.Gopls, []string(nil)
@@ -345,7 +348,7 @@ func (a *App) scheduleGoVet(fp string) {
 				goFiles = a.goplsFiles()
 			}
 			a.background("inspections", func() {
-				found := analysis.AnalyzeGoVet(fsys, root, fp, src, unsaved, style)
+				found := analysis.AnalyzeGoVet(fsys, root, fp, src, unsaved, checks)
 				defer a.askGopls(gopls, root, fp, src, unsaved, goFiles, found[fp])
 				texts := make(map[string]string, len(found))
 				for file := range found {

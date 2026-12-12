@@ -14,7 +14,7 @@ import (
 
 func TestJediInTheEditor(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(root, ".config.json"))
+	ownSettings(t, filepath.Join(root, ".config.json"))
 	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".history"))
 	files := map[string]string{
 		"shapes.py": "class Base:\n    def area(self):\n        return 0\n\n\nclass Square(Base):\n    def area(self):\n        return 4\n\n    def grow(self, by, twice=False):\n        return by\n",

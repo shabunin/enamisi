@@ -113,9 +113,14 @@ func RunDoctor() *DoctorReport {
 	}
 
 	if bin := ResolveTool("gopls"); bin != "" {
-		add(DoctorCheck{Category: "Go Toolchain", Name: "gopls", Status: StatusOK, Required: false, Path: bin, Version: ToolVersion(bin, "version"), Detail: "More findings in Go, if the gopls setting asks for it"})
+		add(DoctorCheck{Category: "Go Toolchain", Name: "gopls", Status: StatusOK, Required: false, Path: bin, Version: ToolVersion(bin, "version"), Detail: "More findings in Go, unless the gopls setting is off"})
 	} else {
 		add(DoctorCheck{Category: "Go Toolchain", Name: "gopls", Status: StatusOptional, Required: false, Detail: "More findings in Go: staticcheck, unused parameters, deprecated calls (go install golang.org/x/tools/gopls@latest)"})
+	}
+	if bin := ResolveTool("govulncheck"); bin != "" {
+		add(DoctorCheck{Category: "Go Toolchain", Name: "govulncheck", Status: StatusOK, Required: false, Path: bin, Detail: "Known vulnerabilities that the code reaches, unless the vulnerabilities setting is off"})
+	} else {
+		add(DoctorCheck{Category: "Go Toolchain", Name: "govulncheck", Status: StatusOptional, Required: false, Detail: "Known vulnerabilities that the code reaches (go install golang.org/x/vuln/cmd/govulncheck@latest)"})
 	}
 	dlvBin := ResolveTool("dlv")
 	if dlvBin != "" {

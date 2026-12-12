@@ -26,7 +26,7 @@ func goFindings(t *testing.T, src string, style bool) []Diagnostic {
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return AnalyzeGoVet(osFS, filepath.Dir(file), file, src, nil, style)[file]
+	return AnalyzeGoVet(osFS, filepath.Dir(file), file, src, nil, GoChecks{Style: style})[file]
 }
 
 // applied returns src with the fix of d.
@@ -502,7 +502,7 @@ func main() { live() }
 	}
 	file := filepath.Join(dir, "main.go")
 	var got []string
-	for _, d := range AnalyzeGoVet(osFS, dir, file, files["main.go"], nil, false)[file] {
+	for _, d := range AnalyzeGoVet(osFS, dir, file, files["main.go"], nil, GoChecks{})[file] {
 		if d.Code == "GO-VET-UNUSED" {
 			if d.Severity != SevWarning {
 				t.Errorf("unused code is a warning: %+v", d)

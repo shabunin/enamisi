@@ -29,6 +29,9 @@ func main() {
 		case "config", "settings", "cfg":
 			runConfigCLI(os.Args[2:])
 			return
+		case "unused", "unused-functions":
+			runUnusedCLI(os.Args[2:])
+			return
 		case "version", "--version", "-v":
 			fmt.Printf("charm-ide (%s · %s)\n", platform.HostSummary(), runtime.Version())
 			return
@@ -41,6 +44,10 @@ func main() {
 	// Started by make, the IDE is not a part of that build.
 	for _, k := range []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"} {
 		_ = os.Unsetenv(k)
+	}
+
+	if exe, err := os.Executable(); err == nil {
+		analysis.WorkerProgram = exe // for the checks that this program is started anew for
 	}
 
 	osfs := fs.NewOSFS()
@@ -117,6 +124,7 @@ func main() {
 		app.CloseTerminals()
 		analysis.StopClangd()
 		analysis.StopGopls()
+		analysis.StopGoWorkers()
 		analysis.StopJedi()
 		if app.Debug != nil {
 			app.Debug.Close()
@@ -322,6 +330,8 @@ Usage:
     get <key> | set <key> <val>   Read or update a setting
   charm-ide doctor [flags]        Check installed toolchains & debuggers
     --json | --plain | --strict   Output format & exit mode
+  charm-ide unused [dir]          List the Go functions that nothing can reach
+    --json                        As one JSON object
   charm-ide version               Show platform & Go version
 `, platform.HostSummary(), config.GlobalPath())
 }

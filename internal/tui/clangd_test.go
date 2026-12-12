@@ -34,7 +34,7 @@ func TestClangdInTheEditor(t *testing.T) {
 	}
 	root := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(root, ".config.json"))
+	ownSettings(t, filepath.Join(root, ".config.json"))
 	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".history"))
 	file := filepath.Join(root, "box.c")
 	src := strings.Join([]string{

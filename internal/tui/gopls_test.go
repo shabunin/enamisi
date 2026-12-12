@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"charm-ide/internal/analysis"
+	"charm-ide/internal/config"
 	"charm-ide/internal/fs"
 	"charm-ide/internal/platform"
 )
@@ -16,7 +17,7 @@ func TestGoplsInTheEditor(t *testing.T) {
 		t.Skip("gopls is not installed")
 	}
 	root := t.TempDir()
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(root, ".config.json"))
+	ownSettings(t, filepath.Join(root, ".config.json"))
 	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".history"))
 	file := filepath.Join(root, "main.go")
 	src := "package main\n\nfunc greet(name string, loud bool) string {\n\treturn \"hello, \" + name\n}\n\nfunc main() { println(greet(\"you\", true)) }\n"
@@ -39,9 +40,9 @@ func TestGoplsInTheEditor(t *testing.T) {
 	}
 	inspected := func() bool { return app.vetChecked[file] == src }
 
-	// It is not asked unless the user wants it.
-	if app.Settings.Gopls != analysis.GoplsOff {
-		t.Fatalf("gopls is %q by default", app.Settings.Gopls)
+	// It is not asked if the user does not want it.
+	if def := config.Default().Gopls; def != analysis.GoplsSave || app.Settings.Gopls != analysis.GoplsOff {
+		t.Fatalf("gopls is %q by default, and %q here", def, app.Settings.Gopls)
 	}
 	if !pumpUntil(app, inspected) || found() != nil || analysis.GoplsRunning() {
 		t.Fatalf("off: inspected %v, found %v, running %v", inspected(), found(), analysis.GoplsRunning())

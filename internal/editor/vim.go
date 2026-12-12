@@ -1047,6 +1047,8 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "bench", InsertText: "bench", Description: "Run benchmarks (Space B)", Category: "Test"},
 		{Cmd: "race", InsertText: "race", Description: "Run race detector (Space c)", Category: "Test"},
 		{Cmd: "fuzz", InsertText: "fuzz", Description: "Run fuzz tests (Space z)", Category: "Test"},
+		{Cmd: "unused", InsertText: "unused", Description: "Look now for the Go functions that nothing reaches", Category: "Test"},
+		{Cmd: "vulncheck", InsertText: "vulncheck", Description: "Ask govulncheck now which known vulnerabilities the Go code reaches", Category: "Test"},
 		{Cmd: "cover", InsertText: "cover", Description: "Run coverage (Space v)", Category: "Test"},
 		{Cmd: "cover off", InsertText: "cover off", Description: "No longer colour the line numbers by coverage", Category: "Test"},
 		{Cmd: "flame", InsertText: "flame", Description: "CPU flame graph (Space p)", Category: "Profile"},

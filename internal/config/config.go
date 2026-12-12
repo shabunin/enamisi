@@ -44,6 +44,13 @@ type Config struct {
 	CodeInspections bool `json:"code_inspections"`
 	// StyleInspections adds the suggestions that are a matter of taste to the inspections.
 	StyleInspections bool `json:"style_inspections"`
+	// UnhandledErrors tells of the calls in Go whose error nothing looks at, as errcheck finds them.
+	UnhandledErrors bool `json:"unhandled_errors"`
+	// UnusedFunctions tells of the Go functions that no program of the project can reach.
+	UnusedFunctions bool `json:"unused_functions"`
+	// Vulnerabilities tells of the known vulnerabilities that Go code reaches in what it depends
+	// on, if govulncheck is installed. It asks vuln.go.dev for the list of them.
+	Vulnerabilities bool `json:"vulnerabilities"`
 	// Gopls says how gopls is used for more findings in Go, if it is installed: "off"; "save",
 	// started for a check and ended after it; "live", kept running.
 	Gopls          string `json:"gopls"`
@@ -102,7 +109,10 @@ func Default() Config {
 		CodeInspections:        true,
 		AutoSaveOnRun:          true,
 		PreferDebugger:         "auto",
-		Gopls:                  "off",
+		UnhandledErrors:        true,
+		UnusedFunctions:        true,
+		Vulnerabilities:        true,
+		Gopls:                  "save",
 	}
 }
 
@@ -151,7 +161,7 @@ func (c *Config) Normalize() {
 		}
 	}
 	if !containsStr(ValidGoplsModes, c.Gopls) {
-		c.Gopls = "off"
+		c.Gopls = "save"
 	}
 	if !containsStr(ValidDebuggers, c.PreferDebugger) {
 		c.PreferDebugger = "auto"
@@ -327,8 +337,11 @@ func Specs() []SettingSpec {
 		{Key: "live_diagnostics", Label: "Live Diagnostics", Category: "Toolchain", Type: "bool", Description: "Run go/parser, python3 ast, gcc & as checks"},
 		{Key: "code_inspections", Label: "Code Inspections", Category: "Toolchain", Type: "bool", Description: "Run the go vet and modernize analyzers on the package after saving"},
 		{Key: "style_inspections", Label: "Style Inspections", Category: "Toolchain", Type: "bool", Description: "Also suggest matters of taste: field order, context first, %w in fmt.Errorf"},
+		{Key: "unhandled_errors", Label: "Unhandled Errors", Category: "Toolchain", Type: "bool", Description: "Tell of the Go calls whose error nothing looks at (errcheck)"},
+		{Key: "unused_functions", Label: "Unused Functions", Category: "Toolchain", Type: "bool", Description: "Tell of the Go functions that no program of the project can reach (deadcode)"},
+		{Key: "vulnerabilities", Label: "Vulnerabilities", Category: "Toolchain", Type: "bool", Description: "Tell of known vulnerabilities that Go code reaches in its dependencies, if govulncheck is installed; asks vuln.go.dev"},
 		{Key: "auto_save_on_run", Label: "Auto-Save on Run", Category: "Toolchain", Type: "bool", Description: "Save buffer before Run, Debug, or Test"},
-		{Key: "gopls", Label: "gopls", Category: "Toolchain", Type: "enum", Options: ValidGoplsModes, Description: "More Go findings from gopls, if installed: off; save (runs for a check, keeps no memory); live (stays running, answers sooner)"},
+		{Key: "gopls", Label: "gopls", Category: "Toolchain", Type: "enum", Options: ValidGoplsModes, Description: "More Go findings from gopls, if installed: save (runs for a check, keeps no memory); live (stays running, answers sooner); off"},
 		{Key: "prefer_debugger", Label: "Debugger", Category: "Toolchain", Type: "enum", Options: ValidDebuggers, Description: "auto, dlv, gdb, or lldb"},
 		{Key: "fuzz_seconds", Label: "Fuzzing Time", Category: "Toolchain", Type: "int", Min: 1, Max: maxFuzzSeconds, Step: 5, Description: "Seconds that :fuzz looks for failing inputs"},
 
@@ -349,7 +362,8 @@ func CanonicalKey(raw string) (key string, negated bool) {
 			"format_on_save", "fos", "show_code_lenses", "lenses", "highlight_occurrences",
 			"highlight_current_line", "cursorline", "cul", "trim_trailing_whitespace",
 			"ensure_final_newline", "show_sidebar", "show_bottom_panel",
-			"live_diagnostics", "auto_save_on_run", "semantic_highlight", "inlay_hints", "code_inspections", "style_inspections", "auto_complete":
+			"live_diagnostics", "auto_save_on_run", "semantic_highlight", "inlay_hints", "code_inspections", "style_inspections", "auto_complete",
+			"unhandled_errors", "unused_functions", "vulnerabilities":
 			negated = true
 			k = base
 		}
@@ -421,6 +435,12 @@ func (c *Config) GetString(key string) (string, bool) {
 		return strconv.FormatBool(c.CodeInspections), true
 	case "style_inspections":
 		return strconv.FormatBool(c.StyleInspections), true
+	case "unhandled_errors":
+		return strconv.FormatBool(c.UnhandledErrors), true
+	case "unused_functions":
+		return strconv.FormatBool(c.UnusedFunctions), true
+	case "vulnerabilities":
+		return strconv.FormatBool(c.Vulnerabilities), true
 	case "tab_width":
 		return strconv.Itoa(c.TabWidth), true
 	case "expand_tabs":
@@ -569,6 +589,24 @@ func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
 			return key, "", err
 		}
 		c.StyleInspections = b
+	case "unhandled_errors":
+		b, err := parseBoolVal(c.UnhandledErrors)
+		if err != nil {
+			return key, "", err
+		}
+		c.UnhandledErrors = b
+	case "unused_functions":
+		b, err := parseBoolVal(c.UnusedFunctions)
+		if err != nil {
+			return key, "", err
+		}
+		c.UnusedFunctions = b
+	case "vulnerabilities":
+		b, err := parseBoolVal(c.Vulnerabilities)
+		if err != nil {
+			return key, "", err
+		}
+		c.Vulnerabilities = b
 	case "highlight_current_line":
 		b, err := parseBoolVal(c.HighlightCurrentLine)
 		if err != nil {

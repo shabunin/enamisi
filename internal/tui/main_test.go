@@ -25,6 +25,15 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	// What starts other programs by itself is off unless a test asks for it: gopls, and the
+	// checks of whole modules.
+	quiet := filepath.Join(dir, "config", "charm-ide", "config.json")
+	if err := os.MkdirAll(filepath.Dir(quiet), 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(quiet, []byte(`{"gopls": "off", "unused_functions": false, "vulnerabilities": false}`+"\n"), 0o644); err != nil {
+		panic(err)
+	}
 	code := m.Run()
 	platform.CleanupTemp()
 	os.RemoveAll(dir)

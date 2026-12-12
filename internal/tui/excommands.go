@@ -715,6 +715,10 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.extract("extract-function", arg)
 	case "extract-variable", "extract-var", "extract-constant":
 		a.extract("extract-variable", arg)
+	case "unused", "deadcode":
+		a.CheckModuleNow(checkUnused)
+	case "vulncheck", "vulns", "govulncheck":
+		a.CheckModuleNow(checkVulns)
 	case "inspect":
 		if buf := a.ActiveBuffer(); buf != nil {
 			a.scheduleGoVet(buf.FilePath)

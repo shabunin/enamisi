@@ -480,10 +480,13 @@ func goTypeDiagnostics(snap *gosem.Snapshot, list []gosem.Diagnostic) []Diagnost
 	return out
 }
 
+// GoChecks says which findings of AnalyzeGoVet are wanted besides those that are always made.
+type GoChecks = gosem.Checks
+
 // AnalyzeGoVet runs the vet and modernize analyzers on the package of file, and with style those
 // for matters of taste, and returns their findings by file, with the fixes for those that can be
 // fixed in the file itself. It loads what it needs, so call it off the UI thread.
-func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[string]string, style bool) map[string][]Diagnostic {
+func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[string]string, checks GoChecks) map[string][]Diagnostic {
 	snap := goSnapshot(fsys, root, file, src, overlays)
 	if snap == nil {
 		// Go assembly is checked with its package, against the Go declarations of its functions.
@@ -492,7 +495,7 @@ func AnalyzeGoVet(fsys fs.FileSystem, root, file, src string, overlays map[strin
 	if snap == nil {
 		return nil
 	}
-	found, err := snap.Analyze(file, style)
+	found, err := snap.Analyze(file, checks)
 	if err != nil {
 		return nil
 	}

@@ -14,7 +14,7 @@ import (
 func findApp(t *testing.T, files map[string]string) (app *App, root string, press func(keys string)) {
 	t.Helper()
 	root = t.TempDir()
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	ownSettings(t, filepath.Join(t.TempDir(), "config.json"))
 	t.Setenv("CHARM_IDE_HISTORY_DIR", t.TempDir())
 	for name, content := range files {
 		fp := filepath.Join(root, name)
