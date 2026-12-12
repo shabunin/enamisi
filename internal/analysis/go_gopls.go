@@ -41,6 +41,20 @@ const goplsPatience = 3 * time.Minute
 // advice.
 var reGoplsMistake = regexp.MustCompile(`^(SA\d+|atomicalign|cgocall|embed|yield|recursiveiter)$`)
 
+// reGoplsAdvice matches those of them that are advice all the same: a value that nothing reads
+// is seldom a mistake, and what could run faster is none.
+var reGoplsAdvice = regexp.MustCompile(`^(SA4006|SA6\d+)$`)
+
+// goplsDeep names the checks of staticcheck that gopls leaves off for what they cost it, and
+// that it is asked for here. Tried on 41 projects they say little, and what they say is so. Not
+// among them are the one for empty branches, which staticcheck leaves off itself, and the one for
+// nil pointers, SA5011, which its author calls broken.
+var goplsDeep = strings.Fields(`
+	SA1000 SA1002 SA1003 SA1007 SA1010 SA1011 SA1014 SA1015 SA1017 SA1018 SA1020 SA1021 SA1023
+	SA1024 SA1025 SA1026 SA1027 SA1028 SA1029 SA1030 SA1031 SA1032 SA2002 SA2003 SA4005 SA4006
+	SA4008 SA4009 SA4010 SA4012 SA4015 SA4017 SA4018 SA4023 SA4031 SA5000 SA5005 SA5007 SA5010
+	SA5012 SA6000 SA6001 SA6002 SA6003 SA9005 SA9007 SA9008 S1011 S1025 S1029`)
+
 // GoplsFindings returns what gopls finds wrong with a Go file beyond ours, the findings of our own
 // analyzers. unsaved holds the files that are being edited, project the files of the project.
 // It returns nothing if gopls is not asked for, or not installed, or if a newer check of the file
@@ -79,7 +93,7 @@ func GoplsFindings(mode, root, file, src string, unsaved map[string]string, proj
 	var client *lsp.Client
 	if mode == GoplsLive {
 		client = goplsFor(bin, root)
-	} else if client, _ = lsp.Start(lsp.Gopls(bin), root, nil); client != nil {
+	} else if client, _ = lsp.Start(lsp.Gopls(bin, goplsDeep...), root, nil); client != nil {
 		defer client.Stop()
 	}
 	if client == nil {
@@ -139,7 +153,7 @@ func goplsFinding(file string, d lsp.Diagnostic) (Diagnostic, bool) {
 		Line: d.Range.Start.Line + 1, Col: d.Range.Start.Col + 1,
 	}
 	out.Message, _, _ = strings.Cut(strings.TrimSpace(d.Message), "\n")
-	if (d.Severity == 1 || d.Severity == 2) && reGoplsMistake.MatchString(source) {
+	if (d.Severity == 1 || d.Severity == 2) && reGoplsMistake.MatchString(source) && !reGoplsAdvice.MatchString(source) {
 		out.Severity = SevWarning
 	}
 	return out, out.Message != ""
@@ -184,7 +198,7 @@ func goplsFor(bin, root string) *lsp.Client {
 	}
 	s.started = time.Now()
 	s.starts++
-	s.client, _ = lsp.Start(lsp.Gopls(bin), root, nil)
+	s.client, _ = lsp.Start(lsp.Gopls(bin, goplsDeep...), root, nil)
 	return s.client
 }
 

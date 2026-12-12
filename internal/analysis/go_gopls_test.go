@@ -143,8 +143,10 @@ func TestGoplsDoesNotRepeatUs(t *testing.T) {
 		{"printf", 2, "", ""},     // we run it
 		{"copylocks", 2, "", ""},  // under another name
 		{"minmax", 4, "", ""},     // and those that modernize
-		{"SA4006", 2, "GOPLS-SA4006", SevWarning},
-		{"SA4006", 3, "GOPLS-SA4006", SevInfo},
+		{"SA4010", 2, "GOPLS-SA4010", SevWarning},
+		{"SA4010", 3, "GOPLS-SA4010", SevInfo},
+		{"SA4006", 2, "GOPLS-SA4006", SevInfo}, // a value that nothing reads is seldom a mistake
+		{"SA6002", 2, "GOPLS-SA6002", SevInfo}, // and what could run faster is none
 		{"unusedparams", 3, "GOPLS-UNUSEDPARAMS", SevInfo},
 		{"writestring", 2, "GOPLS-WRITESTRING", SevInfo}, // advice, whatever it is called there
 		{"QF1003", 3, "GOPLS-QF1003", SevInfo},
@@ -167,4 +169,42 @@ func codes(list []Diagnostic) string {
 		out = append(out, d.Code+":"+strconv.Itoa(d.Line))
 	}
 	return strings.Join(out, " ")
+}
+
+func TestGoplsLooksDeeper(t *testing.T) {
+	const src = `package main
+
+import (
+	"os"
+	"regexp"
+)
+
+var word = regexp.MustCompile("a(b")
+
+func count(args []string) int {
+	n := len(args)
+	n = 2
+	return n
+}
+
+func forever(n int) int { return forever(n) }
+
+func main() { os.Exit(count(os.Args) + forever(len(word.String()))) }
+`
+	root, file := goplsProject(t, src)
+	ours := AnalyzeGoVet(osFS, root, file, src, nil, false)[file]
+	found := GoplsFindings(GoplsSave, root, file, src, nil, []string{file}, ours)
+	// What gopls leaves off for its cost: a pattern that does not parse and a call that never
+	// returns are mistakes, a value that nothing reads is advice.
+	want := map[string]DiagnosticSeverity{"GOPLS-SA1000:8": SevWarning, "GOPLS-SA5007:16": SevWarning, "GOPLS-SA4006:11": SevInfo}
+	for _, d := range found {
+		at := d.Code + ":" + strconv.Itoa(d.Line)
+		if sev, ok := want[at]; ok && sev != d.Severity {
+			t.Errorf("%s is %v: %s", at, d.Severity, d.Message)
+		}
+		delete(want, at)
+	}
+	if len(want) > 0 {
+		t.Errorf("not found: %v in %s", want, codes(found))
+	}
 }

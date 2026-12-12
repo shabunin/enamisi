@@ -90,7 +90,10 @@ lines that say `//nolint` are left alone.
 
 **gopls**, if it is installed, can add what its own analyzers find, which are not ours to run:
 the checks of staticcheck, parameters that are not used, calls of what is deprecated, each with its
-fix. It is asked for nothing else: what code means the editor knows by itself, and what both check
+fix. Of staticcheck it is asked for the deeper checks too, which it leaves off by itself: a regular
+expression that does not parse, a call that never returns, a value passed to `json.Marshal` that
+cannot be written. A value that nothing reads, and what could run faster, are suggestions. It is
+asked for nothing else: what code means the editor knows by itself, and what both check
 the editor tells. The setting `gopls` says how it is used. `off`, as it is at first: not at all.
 `save`: it is started when a file is opened or saved, tells, and ends, so that it keeps no memory;
 a check takes a few seconds, and longer the larger the project, which it reads each time. `live`:

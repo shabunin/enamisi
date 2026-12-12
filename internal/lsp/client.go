@@ -39,9 +39,14 @@ func Clangd(bin string) Server {
 		"--limit-results=100", "--log=error", "-j=" + strconv.Itoa(max(2, runtime.NumCPU()/2))}}
 }
 
-// Gopls is gopls, the server for Go, at bin. It is asked only for what its analyzers find.
-func Gopls(bin string) Server {
-	return Server{Language: "go", Argv: []string{bin, "serve"}, Pull: true, Options: map[string]any{"pullDiagnostics": true}}
+// Gopls is gopls, the server for Go, at bin. It is asked only for what its analyzers find: those
+// that it runs unasked, and the ones named in more.
+func Gopls(bin string, more ...string) Server {
+	on := map[string]bool{}
+	for _, name := range more {
+		on[name] = true
+	}
+	return Server{Language: "go", Argv: []string{bin, "serve"}, Pull: true, Options: map[string]any{"pullDiagnostics": true, "analyses": on}}
 }
 
 // Client is a running server. Its methods may be called from any goroutine.
