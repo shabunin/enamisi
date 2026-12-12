@@ -341,3 +341,40 @@ func TestConditionOfABreakpointIsChecked(t *testing.T) {
 	}
 	press(app, "x")
 }
+
+// A breakpoint that the debugger cannot set is told of, and its line is not marked.
+func TestBreakpointWhereNothingRunsIsRefused(t *testing.T) {
+	for _, tool := range []string{"go", "dlv"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " is not installed")
+		}
+	}
+	app, root := terminalApp(t, map[string]string{
+		"go.mod":  "module probe\n\ngo 1.22\n",
+		"main.go": "package main\n\nfunc main() {\n\ttotal := 0\n\t// nothing runs here\n\ttotal++\n\tprintln(total)\n}\n",
+	})
+	file := filepath.Join(root, "main.go")
+	app.OpenFile(file)
+	app.Render()
+	app.StartDebugger("")
+	until(t, app, "session", func() bool { return app.Debug != nil })
+	if app.Debug.Exited {
+		t.Fatal(app.Debug.CurrentStep().Note)
+	}
+	app.ActiveBuffer().Cursor.Line = 4
+	press(app, "b")
+	if !strings.HasPrefix(app.StatusMsg, "Refused: no breakpoint at main.go:5: ") || app.Breakpoints[file][5] || app.Debug.Breakpoints[file][5] {
+		t.Fatalf("%q, marked %v", app.StatusMsg, app.Breakpoints[file][5])
+	}
+	app.ActiveBuffer().Cursor.Line = 6
+	press(app, "b")
+	if !strings.HasPrefix(app.StatusMsg, "Set breakpoint") || !app.Breakpoints[file][7] {
+		t.Fatalf("%q, marked %v", app.StatusMsg, app.Breakpoints[file][7])
+	}
+	press(app, "c")
+	until(t, app, "stop", func() bool { return !app.Debug.Running })
+	if st := app.Debug.CurrentStep(); st.Line != 7 {
+		t.Fatalf("at line %d: %s", st.Line, app.StatusMsg)
+	}
+	press(app, "x")
+}

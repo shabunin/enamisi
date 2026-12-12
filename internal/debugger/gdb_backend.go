@@ -385,12 +385,15 @@ func (g *gdbBackend) sendExecCmd(mi string) ([]string, error) {
 	return all, errors.New("gdb has ended")
 }
 
+// miTuple is what a tuple of MI holds: its arguments are tuples too, and a value may have braces.
+const miTuple = `(?:"(?:[^"\\]|\\.)*"|\{(?:"(?:[^"\\]|\\.)*"|[^{}"])*\}|[^{}"])*`
+
 var (
 	reAsmStart = regexp.MustCompile(`(?m)^\s*_start\s*:`)
-	reMIThread = regexp.MustCompile(`id="(\d+)",target-id="((?:[^"\\]|\\.)*)",(?:details="[^"]*",)?(?:name="[^"]*",)?frame=\{([^}]*)\}`)
+	reMIThread = regexp.MustCompile(`id="(\d+)",target-id="((?:[^"\\]|\\.)*)",(?:details="[^"]*",)?(?:name="[^"]*",)?frame=\{(` + miTuple + `)\}`)
 	reMIField  = regexp.MustCompile(`([a-zA-Z0-9_-]+)="((?:[^"\\]|\\.)*)"`)
 	reMIFrame  = regexp.MustCompile(`frame=\{([^}]*)\}`)
-	reMIVar    = regexp.MustCompile(`\{name="((?:[^"\\]|\\.)*)"(?:,arg="1")?(?:,type="((?:[^"\\]|\\.)*)")?(?:,value="((?:[^"\\]|\\.)*)")?\}`)
+	reMIVar    = regexp.MustCompile(`\{name="((?:[^"\\]|\\.)*)"(,arg="1")?(?:,type="((?:[^"\\]|\\.)*)")?(?:,value="((?:[^"\\]|\\.)*)")?\}`)
 	reMIRegVal = regexp.MustCompile(`\{number="(\d+)",value="((?:[^"\\]|\\.)*)"\}`)
 	reQuoted   = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
 )
@@ -495,25 +498,39 @@ func (g *gdbBackend) readRegisters() []DebugVariable {
 	return vars
 }
 
-func (g *gdbBackend) readFrameVariables(frameIdx int) []DebugVariable {
-	var vars []DebugVariable
-	varRecs, _ := g.sendCmd(fmt.Sprintf("-stack-list-variables --frame %d --all-values", frameIdx))
-	for _, r := range varRecs {
-		if !strings.Contains(r, "variables=[") {
-			continue
-		}
-		for _, vm := range reMIVar.FindAllStringSubmatch(r, -1) {
-			val := unescapeMI(vm[3])
-			if len(val) > 96 {
-				val = val[:93] + "..."
+// readFrameVariables lists the arguments and the variables of a frame of a thread.
+func (g *gdbBackend) readFrameVariables(thread, frameIdx int) []DebugVariable {
+	where := ""
+	switch {
+	case thread > 0: // gdb takes --frame only with --thread
+		where = fmt.Sprintf("--thread %d --frame %d ", thread, frameIdx)
+	case frameIdx > 0:
+		return nil
+	}
+	list := func(how string) (found [][]string) {
+		recs, _ := g.sendCmd("-stack-list-variables " + where + how)
+		for _, r := range recs {
+			if strings.Contains(r, "variables=[") {
+				found = append(found, reMIVar.FindAllStringSubmatch(r, -1)...)
 			}
-			vars = append(vars, DebugVariable{
-				Name:  unescapeMI(vm[1]),
-				Type:  unescapeMI(vm[2]),
-				Value: val,
-				Scope: "local",
-			})
 		}
+		return found
+	}
+	// Types come with the values of simple variables only, so both are asked for.
+	types := list("--simple-values")
+	var vars []DebugVariable
+	for i, vm := range list("--all-values") {
+		v := DebugVariable{Name: unescapeMI(vm[1]), Value: unescapeMI(vm[4]), Scope: "local"}
+		if vm[2] != "" {
+			v.Scope = "arg"
+		}
+		if i < len(types) && types[i][1] == vm[1] {
+			v.Type = unescapeMI(types[i][3])
+		}
+		if len(v.Value) > 96 {
+			v.Value = v.Value[:93] + "..."
+		}
+		vars = append(vars, v)
 	}
 	return vars
 }
@@ -549,6 +566,8 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 	case strings.Contains(reason, "watchpoint"):
 		signal = fmt.Sprintf("%s: %s -> %s ", stopFields["exp"], stopFields["old"], stopFields["new"])
 	}
+
+	threads, thread := g.threads()
 
 	// Fetch real stack frames
 	var frames []DebugFrame
@@ -601,7 +620,7 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 				fp = stopFields["file"]
 			}
 			if stopFields["func"] != "" {
-				frames = []DebugFrame{{FuncName: stopFields["func"], FilePath: fp, Line: ln, Vars: g.readFrameVariables(0)}}
+				frames = []DebugFrame{{FuncName: stopFields["func"], FilePath: fp, Line: ln, Vars: g.readFrameVariables(thread, 0)}}
 			}
 		} else {
 			maxFrames := len(frames)
@@ -609,7 +628,7 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 				maxFrames = 6
 			}
 			for i := 0; i < maxFrames; i++ {
-				frames[i].Vars = g.readFrameVariables(frames[i].Index)
+				frames[i].Vars = g.readFrameVariables(thread, frames[i].Index)
 			}
 		}
 	}
@@ -631,16 +650,18 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 		Note:     note,
 		Frames:   frames,
 
-		Goroutines: g.threads(),
+		Goroutines: threads,
 	}, outLines, false
 }
 
-// threads lists the program's threads.
-func (g *gdbBackend) threads() []DebugGoroutine {
-	var out []DebugGoroutine
+// threads lists the program's threads, and tells which of them is the current one.
+func (g *gdbBackend) threads() (out []DebugGoroutine, selected int) {
 	recs, _ := g.sendCmd("-thread-info")
 	for _, r := range recs {
 		current := parseMIFields(r)["current-thread-id"]
+		if id, err := strconv.Atoi(current); err == nil {
+			selected = id
+		}
 		for _, m := range reMIThread.FindAllStringSubmatch(r, -1) {
 			id, _ := strconv.Atoi(m[1])
 			f := parseMIFields(m[3])
@@ -648,7 +669,7 @@ func (g *gdbBackend) threads() []DebugGoroutine {
 			out = append(out, DebugGoroutine{ID: id, State: unescapeMI(m[2]), FuncName: f["func"], FilePath: f["fullname"], Line: line, Current: m[1] == current})
 		}
 	}
-	return out
+	return out, selected
 }
 
 func (g *gdbBackend) StepOver() (DebugStep, []string, bool, error) {

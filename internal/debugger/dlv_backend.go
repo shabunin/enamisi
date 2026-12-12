@@ -3,6 +3,7 @@ package debugger
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -11,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -94,9 +97,16 @@ type dlvVariable struct {
 	Type     string        `json:"type"`
 	Value    string        `json:"value"`
 	Addr     uint64        `json:"addr"`
-	Kind     int           `json:"kind"`
+	Kind     int           `json:"kind"` // a reflect.Kind
+	Len      int64         `json:"len"`  // of all of it, not only of what was read
 	Children []dlvVariable `json:"children"`
 }
+
+// dlvLoad is how much of a value Delve reads. What it leaves out is told of with the value.
+var dlvLoad = dlvLoadConfig{FollowPointers: true, MaxVariableRecurse: 3, MaxStringLen: 256, MaxArrayValues: 64, MaxStructFields: -1}
+
+// dlvStackDepth is how many frames of a stack are read.
+const dlvStackDepth = 50
 
 type dlvFunction struct {
 	Name string `json:"name"`
@@ -127,12 +137,22 @@ type dlvState struct {
 	ExitStatus        int           `json:"exitStatus"`
 	SelectedGoroutine *dlvGoroutine `json:"selectedGoroutine"`
 	CurrentThread     *struct {
-		File     string       `json:"file"`
-		Line     int          `json:"line"`
-		PC       uint64       `json:"pc"`
-		Function *dlvFunction `json:"function"`
+		File       string         `json:"file"`
+		Line       int            `json:"line"`
+		PC         uint64         `json:"pc"`
+		Function   *dlvFunction   `json:"function"`
+		Breakpoint *dlvBreakpoint `json:"breakPoint"` // the one it stopped at
+		Info       *struct {
+			Variables []dlvVariable `json:"variables"`
+		} `json:"breakPointInfo"`
 	} `json:"currentThread"`
 }
+
+// The breakpoints that Delve sets by itself, where a program dies.
+const (
+	dlvPanic = "unrecovered-panic"
+	dlvFatal = "runtime-fatal-throw"
+)
 
 // state describes what a goroutine is doing, as the runtime's g.status says.
 func (g *dlvGoroutine) state() string {
@@ -161,39 +181,75 @@ func convertDlvVar(v dlvVariable, scope string) DebugVariable {
 	if v.Addr != 0 {
 		dv.Addr = fmt.Sprintf("0x%x", v.Addr)
 	}
-	if len(v.Children) > 0 {
-		var parts []string
-		for _, ch := range v.Children {
-			childName := ch.Name
-			childScope := "field"
-			if childName == "" {
-				// Pointer deref or slice element
-				if strings.HasPrefix(v.Type, "*") {
-					childName = "*" + v.Name
-					childScope = "deref"
-				} else {
-					childName = fmt.Sprintf("[%d]", len(dv.Children))
-					childScope = "elem"
-				}
-			}
-			ch.Name = childName
-			cdv := convertDlvVar(ch, childScope)
-			dv.Children = append(dv.Children, cdv)
-			if len(parts) < 4 {
-				if cdv.Value != "" {
-					parts = append(parts, fmt.Sprintf("%s: %s", cdv.Name, cdv.Value))
-				} else {
-					parts = append(parts, cdv.Name)
-				}
+	kind := reflect.Kind(v.Kind)
+	whole := -1 // how many elements there are, if it is a list of them
+	switch kind {
+	case reflect.Pointer, reflect.UnsafePointer:
+		if at, err := strconv.ParseUint(v.Value, 10, 64); err == nil && at == 0 {
+			dv.Value = "nil"
+			return dv // it points to nothing that could be shown
+		} else if err == nil {
+			dv.Value = fmt.Sprintf("0x%x", at)
+		}
+	case reflect.String:
+		if more := v.Len - int64(len(v.Value)); more > 0 {
+			dv.Value += fmt.Sprintf("… (%d bytes more)", more)
+		}
+	case reflect.Slice, reflect.Array, reflect.Map:
+		whole = int(v.Len)
+	}
+
+	var parts []string
+	add := func(child DebugVariable) {
+		dv.Children = append(dv.Children, child)
+		if len(parts) < 4 {
+			if child.Value != "" {
+				parts = append(parts, fmt.Sprintf("%s: %s", child.Name, child.Value))
+			} else {
+				parts = append(parts, child.Name)
 			}
 		}
-		if dv.Value == "" {
-			summary := strings.Join(parts, ", ")
-			if len(v.Children) > 4 {
-				summary += ", ..."
+	}
+	for i := 0; i < len(v.Children); i++ {
+		ch := v.Children[i]
+		childScope := "field"
+		switch {
+		case kind == reflect.Map && i+1 < len(v.Children): // a key, and then its value
+			key := convertDlvVar(ch, "key")
+			if reflect.Kind(ch.Kind) == reflect.String {
+				key.Value = strconv.Quote(ch.Value)
 			}
-			dv.Value = "{" + summary + "}"
+			i++
+			ch = v.Children[i]
+			ch.Name, childScope = "["+key.Value+"]", "elem"
+		case ch.Name != "":
+		case kind == reflect.Pointer: // what it points to
+			ch.Name, childScope = "*"+v.Name, "deref"
+		default:
+			ch.Name, childScope = fmt.Sprintf("[%d]", len(dv.Children)), "elem"
 		}
+		add(convertDlvVar(ch, childScope))
+	}
+
+	read := len(dv.Children)
+	switch {
+	case whole > 0 && read == 0:
+		dv.Value = fmt.Sprintf("len %d, not read", whole)
+	case whole >= 0:
+		summary := strings.Join(parts, ", ")
+		if whole > len(parts) {
+			summary += ", ..."
+		}
+		dv.Value = fmt.Sprintf("len %d {%s}", whole, summary)
+		if whole > read {
+			dv.Children = append(dv.Children, DebugVariable{Name: "…", Value: fmt.Sprintf("%d more, not read", whole-read), Scope: "elem"})
+		}
+	case read > 0 && v.Value == "":
+		summary := strings.Join(parts, ", ")
+		if read > len(parts) {
+			summary += ", ..."
+		}
+		dv.Value = "{" + summary + "}"
 	}
 	return dv
 }
@@ -568,12 +624,12 @@ func (d *dlvBackend) SetBreakpoint(filePath string, line int, cond string) error
 		Breakpoint dlvBreakpoint `json:"Breakpoint"`
 	}{Breakpoint: dlvBreakpoint{File: filePath, Line: line, Cond: cond}}, &bpOut)
 	if err != nil {
-		err = d.client.Call("RPCServer.CreateBreakpoint", struct {
+		// By the file's name alone; if that fails too, the first answer says why.
+		if d.client.Call("RPCServer.CreateBreakpoint", struct {
 			Breakpoint dlvBreakpoint `json:"Breakpoint"`
-		}{Breakpoint: dlvBreakpoint{File: filepath.Base(filePath), Line: line, Cond: cond}}, &bpOut)
-	}
-	if err != nil {
-		return err
+		}{Breakpoint: dlvBreakpoint{File: filepath.Base(filePath), Line: line, Cond: cond}}, &bpOut) != nil {
+			return errors.New(strings.ReplaceAll(err.Error(), filePath, filepath.Base(filePath)))
+		}
 	}
 	if bpOut.Breakpoint.ID > 0 {
 		d.bpIDs[dlvBPKey(filePath, line)] = bpOut.Breakpoint.ID
@@ -763,14 +819,6 @@ func (d *dlvBackend) readOutputLines() []string {
 }
 
 func (d *dlvBackend) inspectGoroutineState(gID int64, fallbackNote string) DebugStep {
-	cfg := dlvLoadConfig{
-		FollowPointers:     true,
-		MaxVariableRecurse: 3,
-		MaxStringLen:       96,
-		MaxArrayValues:     16,
-		MaxStructFields:    16,
-	}
-
 	var stackOut struct {
 		Locations []dlvStackframe `json:"Locations"`
 	}
@@ -779,7 +827,7 @@ func (d *dlvBackend) inspectGoroutineState(gID int64, fallbackNote string) Debug
 		Depth int           `json:"Depth"`
 		Full  bool          `json:"Full"`
 		Cfg   dlvLoadConfig `json:"Cfg"`
-	}{Id: gID, Depth: 16, Full: true, Cfg: cfg}, &stackOut)
+	}{Id: gID, Depth: dlvStackDepth, Full: true, Cfg: dlvLoad}, &stackOut)
 
 	var frames []DebugFrame
 	for i, loc := range stackOut.Locations {
@@ -880,7 +928,47 @@ func (d *dlvBackend) runCmd(name string) (DebugStep, []string, bool, error) {
 		step.Line = st.CurrentThread.Line
 		step.Note = fmt.Sprintf("dlv stopped at %s (%s:%d)", fn, filepath.Base(st.CurrentThread.File), st.CurrentThread.Line)
 	}
+	if th := st.CurrentThread; th != nil && th.Breakpoint != nil {
+		switch th.Breakpoint.Name {
+		case dlvPanic:
+			what := "panic"
+			if th.Info != nil && len(th.Info.Variables) > 0 {
+				if text := dlvText(th.Info.Variables[0]); text != "" {
+					what += ": " + text
+				}
+			}
+			died(&step, what)
+		case dlvFatal:
+			died(&step, "fatal error, which the program's output tells")
+		}
+	}
 	return step, outLines, false, nil
+}
+
+// dlvText is the first text that a value holds: of a panic, what it was called with.
+func dlvText(v dlvVariable) string {
+	if v.Value != "" {
+		return v.Value
+	}
+	for _, ch := range v.Children {
+		if text := dlvText(ch); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// died makes a stop inside the runtime, where a program dies, show the program's own code that
+// brought it there, and say what happened.
+func died(step *DebugStep, what string) {
+	step.Note = "dlv: " + what
+	for i, f := range step.Frames {
+		if f.FilePath != "" && !strings.HasPrefix(f.FuncName, "runtime.") {
+			step.Focus, step.FilePath, step.Line = i, f.FilePath, f.Line
+			step.Note = fmt.Sprintf("dlv: %s, at %s (%s:%d)", what, f.FuncName, filepath.Base(f.FilePath), f.Line)
+			return
+		}
+	}
 }
 
 func (d *dlvBackend) StepOver() (DebugStep, []string, bool, error) { return d.runCmd("next") }
@@ -899,10 +987,10 @@ func (d *dlvBackend) Eval(expr string, frameIdx int) (string, string) {
 	}{
 		Scope: dlvEvalScope{GoroutineID: d.activeGID, Frame: frameIdx},
 		Expr:  expr,
-		Cfg:   dlvLoadConfig{FollowPointers: true, MaxVariableRecurse: 3, MaxStringLen: 96, MaxArrayValues: 16, MaxStructFields: 16},
+		Cfg:   dlvLoad,
 	}, &evalOut)
 	if err != nil {
-		return "", ""
+		return "err: " + err.Error(), "error"
 	}
 	if evalOut.Variable != nil {
 		dv := convertDlvVar(*evalOut.Variable, "eval")

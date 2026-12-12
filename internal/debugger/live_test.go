@@ -2,6 +2,7 @@ package debugger
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -413,5 +414,177 @@ func TestConditions(t *testing.T) {
 			at(t, s, s.Continue(), c.line)
 			value(t, s, "i", "0")
 		})
+	}
+}
+
+// TestGDBShowsVariables checks what a stop in C shows: the variables of each frame with their types,
+// and where each thread is.
+func TestGDBShowsVariables(t *testing.T) {
+	if missing("gdb") || missing("cc") {
+		t.Skip()
+	}
+	src := `#include <pthread.h>
+struct node {
+	int val;
+	struct node *next;
+};
+
+static int deep(int n, const char *why) {
+	int here = n * 2;
+	if (n == 0)
+		return here;
+	return deep(n - 1, why) + 1;
+}
+
+static void *work(void *arg) {
+	int got = *(int *)arg;
+	return (void *)(long)deep(got, "{thread}");
+}
+
+int main(void) {
+	struct node last = {2, 0}, first = {1, &last};
+	int n = 3;
+	pthread_t t;
+	pthread_create(&t, 0, work, &n);
+	pthread_join(t, 0);
+	return first.val;
+}
+`
+	s, _ := launch(t, "a.c", "", []int{10}, map[string]string{"a.c": src})
+	at(t, s, s.Continue(), 10)
+	st := s.CurrentStep()
+	vars := func(frame int) string {
+		var all []string
+		for _, v := range st.Frames[frame].Vars {
+			all = append(all, v.Scope+" "+v.Type+" "+v.Name+" = "+v.Value)
+		}
+		return strings.Join(all, "; ")
+	}
+	if got, want := vars(0), `arg int n = 0; arg const char * why = `; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, `"{thread}"; local int here = 0`) {
+		t.Errorf("the innermost frame: %s", got)
+	}
+	if got := vars(3); !strings.Contains(got, "arg int n = 3;") || !strings.HasSuffix(got, "local int here = 6") {
+		t.Errorf("its caller's caller's caller: %s", got)
+	}
+	if got := vars(4); !strings.HasPrefix(got, "arg void * arg = 0x") || !strings.HasSuffix(got, "local int got = 3") {
+		t.Errorf("the thread's function: %s", got)
+	}
+	var threads []string
+	for _, g := range st.Goroutines {
+		threads = append(threads, fmt.Sprintf("%v %s %s:%d", g.Current, g.FuncName, filepath.Base(g.FilePath), g.Line))
+	}
+	if got := strings.Join(threads, "; "); len(threads) != 2 || !strings.Contains(got, "true deep a.c:10") {
+		t.Errorf("threads: %s", got)
+	}
+
+	s, _ = launch(t, "a.c", "", []int{24}, map[string]string{"a.c": src})
+	at(t, s, s.Continue(), 24)
+	st = s.CurrentStep()
+	if got := vars(0); !strings.Contains(got, "local struct node last = {val = 2, next = 0x0}; local struct node first = {val = 1, next = 0x") {
+		t.Errorf("structs: %s", got)
+	}
+}
+
+// TestDelveShowsValues checks how values of Go are shown, and what is said of those that are not
+// read whole.
+func TestDelveShowsValues(t *testing.T) {
+	if missing("dlv") || missing("go") {
+		t.Skip()
+	}
+	src := `package main
+
+import "strings"
+
+type node struct {
+	val  int
+	next *node
+}
+
+func main() {
+	list := &node{1, &node{2, nil}}
+	var none *node
+	big := make([]int, 100)
+	long := strings.Repeat("x", 300)
+	ages := map[string]int{"ann": 30}
+	byID := map[int]*node{7: list}
+	var empty []string
+	// nothing runs on this line
+	println(list, none, len(big), len(long), len(ages), len(byID), len(empty))
+}
+`
+	s, _ := launch(t, "main.go", "", []int{19}, map[string]string{"main.go": src, "go.mod": "module probe\n\ngo 1.22\n"})
+	at(t, s, s.Continue(), 19)
+	shown := map[string]DebugVariable{}
+	for _, v := range s.ActiveFrame().Vars {
+		shown[v.Name] = v
+	}
+	for name, want := range map[string]string{
+		"none":  "nil",
+		"big":   "len 100 {[0]: 0, [1]: 0, [2]: 0, [3]: 0, ...}",
+		"long":  strings.Repeat("x", 256) + "… (44 bytes more)",
+		"ages":  `len 1 {["ann"]: 30}`,
+		"empty": "len 0 {}",
+	} {
+		if got := shown[name].Value; got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if v := shown["list"]; !strings.HasPrefix(v.Value, "0x") || len(v.Children) != 1 || v.Children[0].Name != "*list" || v.Children[0].Value != "{val: 1, next: "+v.Children[0].Children[1].Value+"}" {
+		t.Errorf("list: %+v", v)
+	}
+	if ch := shown["big"].Children; len(ch) != 65 || ch[64].Name != "…" || ch[64].Value != "36 more, not read" {
+		t.Errorf("big: %d children, the last %+v", len(ch), ch[len(ch)-1])
+	}
+	if ch := shown["byID"].Children; len(ch) != 1 || ch[0].Name != "[7]" || len(ch[0].Children) != 1 {
+		t.Errorf("byID: %+v", ch)
+	}
+	value(t, s, "big[99]", "0")
+	if got, typ := s.EvaluateWatch("nothing"); typ != "error" || !strings.Contains(got, "could not find symbol") {
+		t.Errorf("a name that is not there: %q (%s)", got, typ)
+	}
+	if err := s.SyncBreakpoint(s.EntryFile, 18, true, ""); err == nil || !strings.Contains(err.Error(), "main.go:18") {
+		t.Errorf("a breakpoint where nothing runs: %v", err)
+	}
+}
+
+// TestDelveShowsWhereAProgramDied checks that a panic stops in the program's own code and tells
+// what it said.
+func TestDelveShowsWhereAProgramDied(t *testing.T) {
+	if missing("dlv") || missing("go") {
+		t.Skip()
+	}
+	src := `package main
+
+type node struct{ val int }
+
+func read(n *node) int {
+	return n.val
+}
+
+func main() {
+	println(read(nil))
+}
+`
+	s, _ := launch(t, "main.go", "", nil, map[string]string{"main.go": src, "go.mod": "module probe\n\ngo 1.22\n"})
+	msg := s.Continue()
+	at(t, s, msg, 6)
+	if want := "dlv: panic: runtime error: invalid memory address or nil pointer dereference, at main.read (main.go:6)"; !strings.HasSuffix(msg, want) {
+		t.Errorf("%q, want %q", msg, want)
+	}
+	if fr := s.ActiveFrame(); fr.FuncName != "main.read" || fr.Vars[0].Name != "n" || fr.Vars[0].Value != "nil" || len(fr.Vars[0].Children) != 0 {
+		t.Errorf("the frame shown: %+v", fr)
+	}
+	value(t, s, "n", "nil")
+	if s.MoveStackFrame(1); s.ActiveFrame().FuncName != "main.main" {
+		t.Errorf("its caller: %+v", s.ActiveFrame())
+	}
+	if s.ReverseStep(); s.SelectedFrame != 0 {
+		t.Errorf("frame %d of the stop before", s.SelectedFrame)
+	}
+	if s.Continue(); s.ActiveFrame().FuncName != "main.read" {
+		t.Errorf("back at the panic: %+v", s.ActiveFrame())
+	}
+	if msg := s.Continue(); !s.Exited || !strings.Contains(msg, "exited (code 2)") {
+		t.Errorf("after it: %s", msg)
 	}
 }

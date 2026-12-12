@@ -64,7 +64,10 @@ it stops there only when that holds. The debugger that runs checks the condition
 cannot make sense of is refused; one set before the program ran is told of when it starts, and
 stops each time rather than never. `e` evaluates an expression, and `Ctrl+W` there keeps it among
 the watches, which are shown anew at each stop; `W`, or `:watchpoint n`, stops the program when a
-variable changes, and says what it was and what it has become.
+variable changes, and says what it was and what it has become. A breakpoint where the debugger that
+runs cannot stop is refused, and so is not marked. A Go program that panics stops in its own code,
+at the line that brought the panic, with what the panic said. Of a long slice, map or string the
+beginning is read, and its value says how long all of it is.
 
 **Go** is read the way the compiler reads it. Definitions, references, implementations and the call
 hierarchy follow the declaration a name refers to, not its spelling. Completion knows the fields and

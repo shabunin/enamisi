@@ -68,6 +68,7 @@ type DebugStep struct {
 	StdoutLine string
 	Frames     []DebugFrame
 	Goroutines []DebugGoroutine
+	Focus      int // the frame to show: the innermost, or the program's own where it died in the runtime
 }
 
 // DebugBackend abstracts a live OS debugger process (Delve, GDB MI2, LLDB, or CPython bdb).
@@ -778,7 +779,7 @@ func (s *DebugSession) consoleDone(cmd string, outLines []string, newStep *Debug
 		if moved {
 			s.Steps = append(s.Steps, *newStep)
 			s.StepIdx = len(s.Steps) - 1
-			s.SelectedFrame = 0
+			s.SelectedFrame = newStep.Focus
 		} else if s.StepIdx >= 0 && s.StepIdx < len(s.Steps) {
 			s.Steps[s.StepIdx] = *newStep
 		}
@@ -935,7 +936,7 @@ func (s *DebugSession) Start(act Action, filePath string, line int) (wait Wait, 
 		return nil, running
 	case act != RunToCursor && s.StepIdx < len(s.Steps)-1:
 		s.StepIdx++
-		s.SelectedFrame = 0
+		s.SelectedFrame = s.Steps[s.StepIdx].Focus
 		return nil, fmt.Sprintf("[%s] history step %d/%d -> %s", s.BackendName, s.StepIdx+1, len(s.Steps), s.CurrentStep().Note)
 	case s.Exited || s.backend == nil:
 		return nil, "The program has ended (x to close the debugger, Space d to start again)"
@@ -993,14 +994,14 @@ func (s *DebugSession) stopped(act Action, step DebugStep, out []string, exited 
 	enrichStepVariableTrees(&step)
 	markChangedVariables(prev, &step)
 	s.Exited, s.Paused = exited, !exited
-	s.SelectedFrame = 0
+	s.SelectedFrame = step.Focus
 	s.Steps = append(s.Steps, step)
 	s.StepIdx = len(s.Steps) - 1
 	var notes []string
 	if !exited {
 		for expr, oldVal := range s.Watchpoints {
-			newVal, _ := s.EvaluateWatch(expr)
-			if newVal != "" && newVal != "<unavailable>" && newVal != oldVal {
+			newVal, typ := s.EvaluateWatch(expr)
+			if newVal != "" && newVal != "<unavailable>" && typ != "error" && newVal != oldVal {
 				s.Watchpoints[expr] = newVal
 				notes = append(notes, fmt.Sprintf("%s: %s -> %s", expr, oldVal, newVal))
 			}
@@ -1189,7 +1190,7 @@ func (s *DebugSession) ReverseStep() string {
 	}
 	if s.StepIdx > 0 {
 		s.StepIdx--
-		s.SelectedFrame = 0
+		s.SelectedFrame = s.Steps[s.StepIdx].Focus
 		return fmt.Sprintf("[%s] history step %d/%d -> %s", s.BackendName, s.StepIdx+1, len(s.Steps), s.CurrentStep().Note)
 	}
 	return fmt.Sprintf("[%s] Already at initial stop", s.BackendName)

@@ -514,6 +514,11 @@ func (a *App) toggleBreakpoint(fp string, line int) {
 		if a.BreakpointConds != nil && a.BreakpointConds[fp] != nil {
 			cond = a.BreakpointConds[fp][line]
 		}
-		_ = a.Debug.SyncBreakpoint(fp, line, enabled, cond)
+		if err := a.Debug.SyncBreakpoint(fp, line, enabled, cond); err != nil && enabled {
+			// The debugger that runs cannot stop there, so the line is not marked as if it would.
+			_ = a.Debug.SyncBreakpoint(fp, line, false, "")
+			delete(a.Breakpoints[fp], line)
+			a.StatusMsg = fmt.Sprintf("Refused: no breakpoint at %s:%d: %v", path.Base(fp), line, err)
+		}
 	}
 }
