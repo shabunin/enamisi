@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"charm-ide/internal/analysis"
 	"charm-ide/internal/cbuild"
@@ -23,11 +28,14 @@ type DebugVariable struct {
 	Scope    string // "arg", "local", "reg", "global", "field", "elem"
 	Changed  bool
 	Children []DebugVariable
+	Expr     string // what to ask the debugger for, to have this value
+	Lazy     bool   // it has parts, which are read from the debugger when the user opens it
 }
 
 // VarTreeRow represents a single flattened row in the interactive Unicode struct/slice/map tree inspector.
 type VarTreeRow struct {
 	Path        string
+	Expr        string // what gives the value, for the debugger to evaluate; empty if that is not known
 	Name        string
 	Type        string
 	Value       string
@@ -47,6 +55,7 @@ type DebugFrame struct {
 	FilePath string
 	Line     int
 	Vars     []DebugVariable
+	Unread   bool // its variables are read when the user looks at it
 }
 
 // DebugGoroutine captures a live goroutine or OS thread state.
@@ -91,6 +100,22 @@ type DebugBackend interface {
 	Close()
 }
 
+// What some of the backends can do besides.
+type (
+	// opener reads the parts of a value that the user opens.
+	opener interface {
+		Open(expr string, frameIdx int) ([]DebugVariable, error)
+	}
+	// catcher stops where an exception is raised.
+	catcher interface{ Catch(on bool) error }
+	// unwatcher takes back a watchpoint.
+	unwatcher interface{ ClearWatchpoint(expr string) error }
+	// frameReader reads the variables of a frame that were not read when the program stopped.
+	frameReader interface {
+		FrameVars(frameIdx int) []DebugVariable
+	}
+)
+
 // DebugSession holds a live interactive debugger session backed by real dlv, gdb, lldb, or python3.
 type DebugSession struct {
 	BackendName    string
@@ -112,8 +137,20 @@ type DebugSession struct {
 	Output         []string
 	Steps          []DebugStep
 
+	Refused []Spot                    // breakpoints that were dropped at the start: nothing runs there
+	Catch   bool                      // stop where the program's own code raises an exception
+	Logs    map[string]map[int]string // messages of the breakpoints that tell and do not stop
+	// Tell, if set, is called when such a breakpoint has said something, while the program runs:
+	// from another goroutine than the one that the session belongs to, which then calls Told.
+	Tell   func()
+	toldMu sync.Mutex
+	told   []string // what they said and ConsoleLog does not have yet
+
+	interrupted atomic.Bool // the user asked the program to stop where it is
+
 	backend DebugBackend
-	pending []func() // what to tell the backend once the program stops
+	pending []func()             // what to tell the backend once the program stops
+	evals   map[string][2]string // what expressions gave at the stop and in the frame that are shown
 }
 
 func resolveTool(name string) (string, error) {
@@ -165,8 +202,14 @@ type Options struct {
 	File        string
 	Target      string // function to stop in first
 	Breakpoints map[string]map[int]bool
-	Program     string // target of the C project to debug, if the user chose one
-	TTY         string // terminal for the program; without one its input is empty and its output captured
+	Program     string                    // target of the C project to debug, if the user chose one
+	TTY         string                    // terminal for the program; without one its input is empty and its output captured
+	Args        []string                  // what the program is started with
+	Env         []string                  // NAME=value, added to the environment of the program
+	Watches     []string                  // expressions to show at each stop
+	Catch       bool                      // stop where the program's own code raises an exception (Python)
+	Logs        map[string]map[int]string // messages of the breakpoints that tell and do not stop
+	Attach      int                       // the process to debug, if it runs already
 }
 
 func (o Options) dir() string {
@@ -224,10 +267,23 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 		return nil, DebugStep{}, nil, true, fmt.Errorf("gdb: %v | lldb: %v", e, le)
 	}
 
-	switch lang {
-	case analysis.LangASM, analysis.LangC:
+	switch {
+	case o.Attach > 0 && lang == analysis.LangPython:
+		err = errors.New("a Python program that runs already cannot be debugged; start it with Space d")
+	case o.Attach > 0 && (lang == analysis.LangASM || lang == analysis.LangC):
+		backend, firstStep, output, exited, err = startGDBSession(parentCtx, lang, o)
+	case o.Attach > 0:
+		backend, firstStep, output, exited, err = startDelveSession(parentCtx, o)
+		if err != nil && parentCtx.Err() == nil {
+			if nb, nst, nout, nex, nerr := startGDBSession(parentCtx, lang, o); nerr == nil {
+				backend, firstStep, output, exited, err = nb, nst, nout, nex, nil
+			} else {
+				err = fmt.Errorf("dlv: %w | gdb: %w", err, nerr)
+			}
+		}
+	case lang == analysis.LangASM || lang == analysis.LangC:
 		backend, firstStep, output, exited, err = startNativeCDebug()
-	case analysis.LangPython:
+	case lang == analysis.LangPython:
 		backend, firstStep, output, exited, err = startPythonSession(parentCtx, o)
 	default: // Go: honor explicit gdb/lldb override, otherwise try Delve first then fallback
 		if PreferredBackend == "gdb" || PreferredBackend == "lldb" {
@@ -275,7 +331,7 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 		SelectedFrame: 0,
 		ActiveSubView: "stack",
 		Breakpoints:   breakpoints,
-		Watches:       defaultWatches(lang),
+		Watches:       append(defaultWatches(lang), o.Watches...),
 		Watchpoints:   make(map[string]string),
 		ExpandedVars:  make(map[string]bool),
 		ConsoleLog: []string{
@@ -283,10 +339,23 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 		},
 		Output:  output,
 		Steps:   []DebugStep{firstStep},
+		Catch:   o.Catch,
+		Logs:    o.Logs,
 		backend: backend,
 	}
+	sess.Watches = slices.Compact(sess.Watches[:len(sess.Watches):len(sess.Watches)])
+	for i := len(sess.Watches) - 1; i >= 0; i-- { // each once
+		if slices.Index(sess.Watches, sess.Watches[i]) != i {
+			sess.Watches = slices.Delete(sess.Watches, i, i+1)
+		}
+	}
 	if !exited {
-		sess.ConsoleLog = append(sess.ConsoleLog, checkConditions(backend, breakpoints)...)
+		notes, refused := checkBreakpoints(backend, lang, breakpoints)
+		sess.Refused = refused
+		sess.ConsoleLog = append(sess.ConsoleLog, notes...)
+		for _, at := range refused {
+			delete(sess.Breakpoints[at.File], at.Line)
+		}
 	}
 	return sess
 }
@@ -295,20 +364,65 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 // say what it makes of them. One that it does not take is dropped, and told of: better to stop
 // there each time than never.
 func checkConditions(backend DebugBackend, breakpoints map[string]map[int]bool) (notes []string) {
+	notes, _ = checkBreakpoints(backend, "", breakpoints)
+	return notes
+}
+
+// NoCodeError says that a breakpoint cannot be where it was asked for: nothing runs at that line.
+type NoCodeError struct {
+	Line int
+	Next int // the next line where something does, if the debugger tells
+}
+
+func (e *NoCodeError) Error() string {
+	if e.Next > 0 {
+		return fmt.Sprintf("nothing runs at line %d; the next line that does is %d", e.Line, e.Next)
+	}
+	return fmt.Sprintf("nothing runs at line %d", e.Line)
+}
+
+// Spot is a line of a file.
+type Spot struct {
+	File string
+	Line int
+}
+
+// checkBreakpoints sets the breakpoints once more, now that the debugger can say what it makes of
+// them, and tells of those that it does not take: a condition it cannot read, which is dropped,
+// better to stop there each time than never; a line where nothing runs. Breakpoints in files of
+// another language than lang, if one is given, are for another program. Those where nothing runs
+// are returned: they are of no use to any program.
+func checkBreakpoints(backend DebugBackend, lang analysis.Lang, breakpoints map[string]map[int]bool) (notes []string, refused []Spot) {
+	native := func(l analysis.Lang) bool { return l == analysis.LangC || l == analysis.LangASM }
 	for file, lines := range breakpoints {
+		if l := analysis.DetectLang(file); lang != "" && l != lang && !(native(l) && native(lang)) {
+			continue
+		}
 		for line, on := range lines {
-			cond := lookupBreakpointCond(file, line)
-			if !on || cond == "" {
+			if !on {
 				continue
 			}
-			if err := backend.SetBreakpoint(file, line, cond); err != nil {
-				_ = backend.SetBreakpoint(file, line, "")
-				notes = append(notes, fmt.Sprintf("Condition `%s` of %s:%d is refused (%v): it stops there every time", cond, filepath.Base(file), line, err))
+			cond := lookupBreakpointCond(file, line)
+			err := backend.SetBreakpoint(file, line, cond)
+			if err != nil && cond != "" {
+				if again := backend.SetBreakpoint(file, line, ""); again == nil {
+					notes = append(notes, fmt.Sprintf("Condition `%s` of %s:%d is refused (%v): it stops there every time", cond, filepath.Base(file), line, err))
+					continue
+				}
+			}
+			if err != nil {
+				notes = append(notes, fmt.Sprintf("Breakpoint %s:%d is refused: %s", filepath.Base(file), line, oneLine(err.Error())))
+				if none := (*NoCodeError)(nil); errors.As(err, &none) {
+					refused = append(refused, Spot{file, line})
+				}
 			}
 		}
 	}
 	sort.Strings(notes)
-	return notes
+	sort.Slice(refused, func(i, j int) bool {
+		return refused[i].File < refused[j].File || refused[i].File == refused[j].File && refused[i].Line < refused[j].Line
+	})
+	return notes, refused
 }
 
 func initialConsoleBanner(backendName, stopNote string) string {
@@ -337,6 +451,9 @@ func defaultWatches(lang analysis.Lang) []string {
 // ParseCompoundChildren inspects a variable's value and recursively extracts structured child fields/elements
 // when Children is not already populated by the backend (works for Go/Delve, C/GDB, LLDB, and Python literals).
 func ParseCompoundChildren(v DebugVariable) []DebugVariable {
+	if v.Lazy && len(v.Children) == 0 {
+		return nil // the debugger tells what it holds, when it is opened
+	}
 	if len(v.Children) > 0 {
 		out := make([]DebugVariable, len(v.Children))
 		for i, ch := range v.Children {
@@ -560,14 +677,30 @@ func (s *DebugSession) FlattenFrameVarTree(fr *DebugFrame) []VarTreeRow {
 		return nil
 	}
 	var rows []VarTreeRow
-	var walk func(v DebugVariable, path string, depth int, prefix string, isLast bool)
-	walk = func(v DebugVariable, path string, depth int, prefix string, isLast bool) {
-		children := v.Children
-		if len(children) == 0 {
-			children = ParseCompoundChildren(v)
+	var walk func(v *DebugVariable, path, expr string, depth int, prefix string, isLast bool)
+	walk = func(v *DebugVariable, path, expr string, depth int, prefix string, isLast bool) {
+		if v.Expr == "" {
+			v.Expr = expr
 		}
-		hasChildren := len(children) > 0
-		expanded := hasChildren && s.IsVarExpanded(path, depth)
+		lazy := len(v.Children) == 0 && s.lazy(v)
+		if len(v.Children) == 0 && !lazy {
+			v.Children = ParseCompoundChildren(*v)
+		}
+		hasChildren := len(v.Children) > 0 || lazy
+		expanded, set := s.ExpandedVars[path]
+		if !set {
+			// Open at first: the variables themselves, unless they have to be read for it, and what
+			// a pointer that was opened points to.
+			expanded = depth == 0 && !lazy || v.Scope == "deref"
+			if hasChildren && s.ExpandedVars != nil {
+				s.ExpandedVars[path] = expanded
+			}
+		}
+		expanded = expanded && hasChildren
+		if expanded && lazy {
+			s.open(v)
+		}
+		children := v.Children
 
 		star := " "
 		if v.Changed {
@@ -624,6 +757,7 @@ func (s *DebugSession) FlattenFrameVarTree(fr *DebugFrame) []VarTreeRow {
 
 		rows = append(rows, VarTreeRow{
 			Path:        path,
+			Expr:        v.Expr,
 			Name:        v.Name,
 			Type:        v.Type,
 			Value:       v.Value,
@@ -645,17 +779,87 @@ func (s *DebugSession) FlattenFrameVarTree(fr *DebugFrame) []VarTreeRow {
 					nextPrefix += "│  "
 				}
 			}
-			for i, ch := range children {
-				chPath := path + "." + ch.Name
-				walk(ch, chPath, depth+1, nextPrefix, i == len(children)-1)
+			for i := range children {
+				ch := &children[i]
+				walk(ch, path+"."+ch.Name, partExpr(v.Expr, ch.Name), depth+1, nextPrefix, i == len(children)-1)
 			}
 		}
 	}
 
-	for i, v := range fr.Vars {
-		walk(v, v.Name, 0, "", i == len(fr.Vars)-1)
+	for i := range fr.Vars {
+		v := &fr.Vars[i]
+		walk(v, v.Name, v.Name, 0, "", i == len(fr.Vars)-1)
 	}
 	return rows
+}
+
+var (
+	reAddress = regexp.MustCompile(`^0x[0-9a-fA-F]+$`)
+	reName    = regexp.MustCompile(`^[\pL_][\pL\pN_]*$`)
+)
+
+// partExpr is the expression for a part of a value, as far as the part's name tells it.
+func partExpr(whole, name string) string {
+	switch {
+	case whole == "" || name == "":
+		return ""
+	case name[0] == '*': // what a pointer points to
+		return "(*" + whole + ")"
+	case name[0] == '[' && name != "[]":
+		return whole + name
+	case name[0] == '\'' || name[0] == '"': // a key, as Python writes it
+		return whole + "[" + name + "]"
+	case reName.MatchString(name):
+		return whole + "." + name
+	}
+	return ""
+}
+
+// live tells whether the debugger can be asked about the stop that is shown.
+func (s *DebugSession) live() bool {
+	return s != nil && s.backend != nil && !s.Exited && !s.Running && s.StepIdx == len(s.Steps)-1
+}
+
+// lazy tells whether a value has parts that only the debugger can tell: those it said so of, and
+// in C what a pointer points to.
+func (s *DebugSession) lazy(v *DebugVariable) bool {
+	if v.Lazy {
+		return true
+	}
+	if s == nil || s.BackendName != "gdb" && s.BackendName != "lldb" {
+		return false
+	}
+	return reAddress.MatchString(v.Value) && strings.Trim(v.Value, "0x") != "" && !strings.Contains(v.Type, "void")
+}
+
+// open reads the parts of a value from the debugger, the first time that the user opens it.
+func (s *DebugSession) open(v *DebugVariable) {
+	o, ok := s.backend.(opener)
+	switch {
+	case !s.live() || !ok || v.Expr == "":
+		v.Children = []DebugVariable{{Name: "…", Value: "can be read only where the program has stopped now"}}
+		if s.live() {
+			v.Children[0].Value = "cannot be read"
+		}
+		return
+	}
+	parts, err := o.Open(v.Expr, s.SelectedFrame)
+	if err != nil {
+		parts = []DebugVariable{{Name: "…", Value: "cannot be read: " + oneLine(err.Error())}}
+	}
+	for i := range parts {
+		if parts[i].Name == "*" {
+			parts[i].Name = "*" + v.Name
+		}
+	}
+	if v.Lazy = false; len(parts) == 0 {
+		parts = []DebugVariable{{Name: "…", Value: "nothing in it"}}
+	}
+	v.Children = parts
+}
+
+func oneLine(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
 
 // FormatVarFullTree renders a variable and all of its nested children as an expanded box-drawing tree for the hacker console.
@@ -760,6 +964,7 @@ func (s *DebugSession) StartConsoleCommand(rawCmd string) (wait Wait, msg string
 }
 
 func (s *DebugSession) consoleDone(cmd string, outLines []string, newStep *DebugStep, exited bool, err error) string {
+	s.evals = nil
 	if err != nil {
 		s.ConsoleLog = append(s.ConsoleLog, fmt.Sprintf("Command failed: %v", err))
 		return fmt.Sprintf("(%s) error: %v", s.BackendName, err)
@@ -901,10 +1106,67 @@ func settle(wait Wait, msg string) string {
 	return wait()()
 }
 
+// SetCatch makes the program stop where its own code raises an exception, or no longer.
+func (s *DebugSession) SetCatch(on bool) string {
+	if s == nil {
+		return ""
+	}
+	s.Catch = on
+	c, ok := s.backend.(catcher)
+	switch {
+	case !ok && s.backend != nil:
+		return fmt.Sprintf("[%s] stops where the program dies by itself; only Python can stop where an exception is raised", s.BackendName)
+	case ok && s.Running:
+		s.pending = append(s.pending, func() { _ = c.Catch(on) })
+	case ok && !s.Exited:
+		if err := c.Catch(on); err != nil {
+			return fmt.Sprintf("[%s] %v", s.BackendName, err)
+		}
+	}
+	if on {
+		return "Stops where the program's own code raises an exception"
+	}
+	return "Stops only for an exception that nothing catches"
+}
+
+// SetLogpoint gives a breakpoint a message, which it tells each time the program comes by, without
+// stopping it; {expr} in it is replaced by what expr is then. Without a message it stops again.
+func (s *DebugSession) SetLogpoint(filePath string, line int, message string) {
+	if s == nil {
+		return
+	}
+	logs := map[string]map[int]string{} // a new map: the program may run, and read the old one
+	for file, lines := range s.Logs {
+		logs[file] = maps.Clone(lines)
+	}
+	if logs[filePath] == nil {
+		logs[filePath] = map[int]string{}
+	}
+	if logs[filePath][line] = message; message == "" {
+		delete(logs[filePath], line)
+	}
+	s.Logs = logs
+}
+
+var reLogExpr = regexp.MustCompile(`\{([^{}]+)\}`)
+
+// logLine is what the breakpoint with a message says where the program has stopped.
+func logLine(backend DebugBackend, step DebugStep, message string) string {
+	text := reLogExpr.ReplaceAllStringFunc(message, func(part string) string {
+		value, _ := backend.Eval(part[1:len(part)-1], 0)
+		if value == "" {
+			value = "?"
+		}
+		return value
+	})
+	return fmt.Sprintf("%s:%d: %s", filepath.Base(step.FilePath), step.Line, text)
+}
+
 // begin marks the session as running until what wait returns is called.
 func (s *DebugSession) begin(wait Wait) (Wait, string) {
 	s.Running = true
 	s.Paused = false
+	s.interrupted.Store(false)
 	return func() func() string {
 		done := wait()
 		return func() string {
@@ -942,7 +1204,10 @@ func (s *DebugSession) Start(act Action, filePath string, line int) (wait Wait, 
 		return nil, "The program has ended (x to close the debugger, Space d to start again)"
 	}
 	backend := s.backend
-	var run func() (DebugStep, []string, bool, error)
+	var (
+		run   func() (DebugStep, []string, bool, error)
+		after func(exited bool, err error) // what to do when the program has stopped for good
+	)
 	switch act {
 	case StepOver:
 		run = backend.StepOver
@@ -961,25 +1226,62 @@ func (s *DebugSession) Start(act Action, filePath string, line int) (wait Wait, 
 			if err := backend.SetBreakpoint(filePath, line, ""); err != nil {
 				return nil, fmt.Sprintf("[%s] Cannot stop at %s:%d: %v", s.BackendName, filepath.Base(filePath), line, err)
 			}
-		}
-		run = func() (DebugStep, []string, bool, error) {
-			step, out, exited, err := backend.Continue()
-			if !hadBP && !exited && err == nil {
-				_ = backend.ClearBreakpoint(filePath, line)
+			after = func(exited bool, err error) {
+				if !exited && err == nil {
+					_ = backend.ClearBreakpoint(filePath, line)
+				}
 			}
-			return step, out, exited, err
 		}
+		run = backend.Continue
 	default:
 		return nil, "Unknown debugger action"
 	}
+	logs, tell := s.Logs, s.Tell
 	return s.begin(func() func() string {
 		step, out, exited, err := run()
-		return func() string { return s.stopped(act, step, out, exited, err) }
+		// A breakpoint with a message tells it and lets the program go on, unless the user came
+		// there step by step or has asked the program to stop.
+		for (act == Continue || act == RunToCursor) && err == nil && !exited && !s.interrupted.Load() {
+			message := logs[step.FilePath][step.Line]
+			if message == "" || act == RunToCursor && step.FilePath == filePath && step.Line == line {
+				break
+			}
+			text := logLine(backend, step, message)
+			s.toldMu.Lock()
+			s.told = append(s.told, text)
+			s.toldMu.Unlock()
+			if tell != nil {
+				tell()
+			}
+			step, out, exited, err = backend.Continue()
+		}
+		if after != nil {
+			after(exited, err)
+		}
+		return func() string {
+			s.Told() // before what the stop itself says
+			return s.stopped(act, step, out, exited, err)
+		}
 	})
+}
+
+// Told adds to ConsoleLog what the breakpoints with a message have said since it was last
+// called, and returns the last of it.
+func (s *DebugSession) Told() string {
+	s.toldMu.Lock()
+	lines := s.told
+	s.told = nil
+	s.toldMu.Unlock()
+	if len(lines) == 0 {
+		return ""
+	}
+	s.ConsoleLog = append(s.ConsoleLog, lines...)
+	return lines[len(lines)-1]
 }
 
 // stopped records where the program stopped.
 func (s *DebugSession) stopped(act Action, step DebugStep, out []string, exited bool, err error) string {
+	s.evals = nil
 	if len(out) > 0 {
 		s.Output = out
 	}
@@ -1019,6 +1321,7 @@ func (s *DebugSession) Interrupt() string {
 	if s == nil || !s.Running || s.backend == nil {
 		return "The program is not running"
 	}
+	s.interrupted.Store(true)
 	if err := s.backend.Interrupt(); err != nil {
 		return fmt.Sprintf("[%s] Cannot pause: %v", s.BackendName, err)
 	}
@@ -1093,6 +1396,7 @@ func (s *DebugSession) SetVariable(name, expr string) string {
 	if name == "" || expr == "" {
 		return "Usage: :setvar <name>=<value>"
 	}
+	s.evals = nil
 	if err := s.backend.SetVariable(name, expr, s.SelectedFrame); err != nil {
 		return fmt.Sprintf("[%s] Set %s = %s failed: %v", s.BackendName, name, expr, err)
 	}
@@ -1137,6 +1441,7 @@ func (s *DebugSession) SwitchGoroutine(id int) string {
 	if s.Running {
 		return running
 	}
+	s.evals = nil
 	step, err := s.backend.SwitchGoroutine(id)
 	if err != nil {
 		return fmt.Sprintf("[%s] Switch goroutine #%d failed: %v", s.BackendName, id, err)
@@ -1197,11 +1502,15 @@ func (s *DebugSession) ReverseStep() string {
 }
 
 func (s *DebugSession) MoveStackFrame(delta int) {
+	s.SelectFrame(s.SelectedFrame + delta)
+}
+
+// SelectFrame shows a frame of the stack, the innermost being 0.
+func (s *DebugSession) SelectFrame(next int) {
 	st := s.CurrentStep()
 	if st == nil || len(st.Frames) == 0 {
 		return
 	}
-	next := s.SelectedFrame + delta
 	if next < 0 {
 		next = 0
 	}
@@ -1209,6 +1518,53 @@ func (s *DebugSession) MoveStackFrame(delta int) {
 		next = len(st.Frames) - 1
 	}
 	s.SelectedFrame = next
+	if fr := &st.Frames[next]; fr.Unread && s.live() {
+		if r, ok := s.backend.(frameReader); ok {
+			fr.Vars, fr.Unread = r.FrameVars(fr.Index), false
+			for i := range fr.Vars {
+				fr.Vars[i].Children = ParseCompoundChildren(fr.Vars[i])
+			}
+		}
+	}
+}
+
+// MuteBreakpoint turns a breakpoint off without forgetting it, or on again.
+func (s *DebugSession) MuteBreakpoint(filePath string, line int, off bool) error {
+	if s == nil || filePath == "" || line <= 0 {
+		return nil
+	}
+	if s.Breakpoints[filePath] == nil {
+		s.Breakpoints[filePath] = make(map[int]bool)
+	}
+	s.Breakpoints[filePath][line] = !off
+	switch {
+	case s.backend == nil || s.Exited:
+		return nil
+	case s.Running:
+		s.pending = append(s.pending, func() { _ = s.MuteBreakpoint(filePath, line, off) })
+		return nil
+	case off:
+		return s.backend.ClearBreakpoint(filePath, line)
+	}
+	return s.backend.SetBreakpoint(filePath, line, lookupBreakpointCond(filePath, line))
+}
+
+// RemoveWatch forgets an expression that was shown at each stop, and no longer stops when it changes.
+func (s *DebugSession) RemoveWatch(expr string) string {
+	if s == nil {
+		return ""
+	}
+	s.Watches = slices.DeleteFunc(s.Watches, func(w string) bool { return w == expr })
+	if _, armed := s.Watchpoints[expr]; !armed {
+		return fmt.Sprintf("`%s` is no longer watched", expr)
+	}
+	delete(s.Watchpoints, expr)
+	if u, ok := s.backend.(unwatcher); ok && s.live() {
+		if err := u.ClearWatchpoint(expr); err != nil {
+			return fmt.Sprintf("[%s] `%s` is no longer shown, but the program still stops when it changes: %v", s.BackendName, expr, err)
+		}
+	}
+	return fmt.Sprintf("`%s` is no longer watched, and the program no longer stops when it changes", expr)
 }
 
 // EvaluateWatch evaluates an expression live in the attached debugger (or against captured frame vars).
@@ -1217,9 +1573,20 @@ func (s *DebugSession) EvaluateWatch(expr string) (string, string) {
 	if expr == "" {
 		return "<empty>", ""
 	}
-	if s != nil && s.backend != nil && !s.Exited && !s.Running && s.StepIdx == len(s.Steps)-1 {
-		if val, typ := s.backend.Eval(expr, s.SelectedFrame); val != "" {
-			return val, typ
+	if s.live() {
+		// Asked once for a stop and a frame: what is shown is drawn often, and an expression may
+		// call functions of the program.
+		key := fmt.Sprintf("%d %d %s", s.StepIdx, s.SelectedFrame, expr)
+		got, ok := s.evals[key]
+		if !ok {
+			got[0], got[1] = s.backend.Eval(expr, s.SelectedFrame)
+			if s.evals == nil {
+				s.evals = map[string][2]string{}
+			}
+			s.evals[key] = got
+		}
+		if got[0] != "" {
+			return got[0], got[1]
 		}
 	}
 	if fr := s.ActiveFrame(); fr != nil {

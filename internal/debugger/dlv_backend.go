@@ -32,6 +32,8 @@ type dlvBackend struct {
 	outMu     sync.Mutex
 	outBuf    bytes.Buffer
 	bpIDs     map[string]int
+	inFunc    string // the function that the program stopped in
+	attached  bool   // to a program that ran already
 	activeGID int64
 	pid       int // of the program
 	closing   atomic.Bool
@@ -85,11 +87,14 @@ type dlvBreakpoint struct {
 	FunctionName  string `json:"functionName,omitempty"`
 	Cond          string `json:"cond,omitempty"`
 	TotalHitCount uint64 `json:"totalHitCount,omitempty"`
+	Watch         string `json:"WatchExpr,omitempty"` // of a watchpoint: what it watches
 }
 
 type dlvCommandIn struct {
-	Name        string `json:"name"`
-	GoroutineID int64  `json:"goroutineID,omitempty"`
+	Name        string         `json:"name"`
+	GoroutineID int64          `json:"goroutineID,omitempty"`
+	Expr        string         `json:"expr,omitempty"`                 // of a call
+	Load        *dlvLoadConfig `json:"ReturnInfoLoadConfig,omitempty"` // for what it returns
 }
 
 type dlvVariable struct {
@@ -99,6 +104,7 @@ type dlvVariable struct {
 	Addr     uint64        `json:"addr"`
 	Kind     int           `json:"kind"` // a reflect.Kind
 	Len      int64         `json:"len"`  // of all of it, not only of what was read
+	OnlyAddr bool          `json:"onlyAddr"`
 	Children []dlvVariable `json:"children"`
 }
 
@@ -133,15 +139,18 @@ type dlvGoroutine struct {
 }
 
 type dlvState struct {
-	Exited            bool          `json:"exited"`
-	ExitStatus        int           `json:"exitStatus"`
-	SelectedGoroutine *dlvGoroutine `json:"selectedGoroutine"`
+	Running           bool            `json:"Running"`
+	OutOfScope        []dlvBreakpoint `json:"WatchOutOfScope"` // watchpoints whose variables are gone
+	Exited            bool            `json:"exited"`
+	ExitStatus        int             `json:"exitStatus"`
+	SelectedGoroutine *dlvGoroutine   `json:"selectedGoroutine"`
 	CurrentThread     *struct {
 		File       string         `json:"file"`
 		Line       int            `json:"line"`
 		PC         uint64         `json:"pc"`
 		Function   *dlvFunction   `json:"function"`
 		Breakpoint *dlvBreakpoint `json:"breakPoint"` // the one it stopped at
+		Returned   []dlvVariable  `json:"returnValues"`
 		Info       *struct {
 			Variables []dlvVariable `json:"variables"`
 		} `json:"breakPointInfo"`
@@ -171,12 +180,14 @@ func (g *dlvGoroutine) state() string {
 	return fmt.Sprintf("status %d", g.Status)
 }
 
-func convertDlvVar(v dlvVariable, scope string) DebugVariable {
+// convertDlvVar makes a value of Delve ours. expr is the expression that gives it, if there is one.
+func convertDlvVar(v dlvVariable, scope, expr string) DebugVariable {
 	dv := DebugVariable{
 		Name:  v.Name,
 		Type:  v.Type,
 		Value: v.Value,
 		Scope: scope,
+		Expr:  expr,
 	}
 	if v.Addr != 0 {
 		dv.Addr = fmt.Sprintf("0x%x", v.Addr)
@@ -190,6 +201,10 @@ func convertDlvVar(v dlvVariable, scope string) DebugVariable {
 			return dv // it points to nothing that could be shown
 		} else if err == nil {
 			dv.Value = fmt.Sprintf("0x%x", at)
+		}
+		if kind == reflect.Pointer && (len(v.Children) == 0 || v.Children[0].OnlyAddr) {
+			dv.Lazy = expr != "" // Delve followed no further; it does when this is opened
+			return dv
 		}
 	case reflect.String:
 		if more := v.Len - int64(len(v.Value)); more > 0 {
@@ -210,31 +225,48 @@ func convertDlvVar(v dlvVariable, scope string) DebugVariable {
 			}
 		}
 	}
+	part := func(format string, args ...any) string {
+		if expr == "" {
+			return ""
+		}
+		return expr + fmt.Sprintf(format, args...)
+	}
 	for i := 0; i < len(v.Children); i++ {
 		ch := v.Children[i]
-		childScope := "field"
+		childScope, childExpr := "field", ""
 		switch {
 		case kind == reflect.Map && i+1 < len(v.Children): // a key, and then its value
-			key := convertDlvVar(ch, "key")
-			if reflect.Kind(ch.Kind) == reflect.String {
+			key := convertDlvVar(ch, "key", "")
+			switch k := reflect.Kind(ch.Kind); {
+			case k == reflect.String:
 				key.Value = strconv.Quote(ch.Value)
+				childExpr = part("[%s]", key.Value)
+			case k >= reflect.Bool && k <= reflect.Float64:
+				childExpr = part("[%s]", key.Value)
 			}
 			i++
 			ch = v.Children[i]
 			ch.Name, childScope = "["+key.Value+"]", "elem"
+		case kind == reflect.Interface: // what it holds
+			childExpr = part(".(%s)", ch.Type)
 		case ch.Name != "":
+			childExpr = part(".%s", ch.Name)
 		case kind == reflect.Pointer: // what it points to
 			ch.Name, childScope = "*"+v.Name, "deref"
+			if expr != "" {
+				childExpr = "(*" + expr + ")"
+			}
 		default:
+			childExpr = part("[%d]", len(dv.Children))
 			ch.Name, childScope = fmt.Sprintf("[%d]", len(dv.Children)), "elem"
 		}
-		add(convertDlvVar(ch, childScope))
+		add(convertDlvVar(ch, childScope, childExpr))
 	}
 
 	read := len(dv.Children)
 	switch {
 	case whole > 0 && read == 0:
-		dv.Value = fmt.Sprintf("len %d, not read", whole)
+		dv.Value, dv.Lazy = fmt.Sprintf("len %d, not read", whole), expr != ""
 	case whole >= 0:
 		summary := strings.Join(parts, ", ")
 		if whole > len(parts) {
@@ -250,6 +282,8 @@ func convertDlvVar(v dlvVariable, scope string) DebugVariable {
 			summary += ", ..."
 		}
 		dv.Value = "{" + summary + "}"
+	case read == 0 && v.Value == "" && (kind == reflect.Struct || kind == reflect.Interface):
+		dv.Value, dv.Lazy = "not read", expr != "" // too deep for Delve to have followed
 	}
 	return dv
 }
@@ -304,18 +338,20 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 	}
 
 	binFile := platform.TempFile("charm_dlv" + platform.ExeSuffix())
-	isTest := isGoTestTarget(entryFile, targetName)
-	var buildCmd *exec.Cmd
-	if isTest {
-		buildCmd = exec.CommandContext(parentCtx, goBin, "test", "-c", "-gcflags=all=-N", "-o", binFile, ".")
-	} else {
-		buildCmd = exec.CommandContext(parentCtx, goBin, "build", "-buildvcs=false", "-gcflags=all=-N", "-gcflags=.=-N -l", "-o", binFile, ".")
-	}
-	buildCmd.Dir = filepath.Dir(entryFile)
-	buildCmd.Env = os.Environ()
-	platform.ConfigureProcessGroup(buildCmd)
-	if buildOut, buildErr := buildCmd.CombinedOutput(); buildErr != nil {
-		return nil, DebugStep{}, nil, true, fmt.Errorf("go build failed: %s", strings.TrimSpace(string(buildOut)))
+	isTest := isGoTestTarget(entryFile, targetName) && o.Attach == 0
+	if o.Attach == 0 {
+		var buildCmd *exec.Cmd
+		if isTest {
+			buildCmd = exec.CommandContext(parentCtx, goBin, "test", "-c", "-gcflags=all=-N", "-o", binFile, ".")
+		} else {
+			buildCmd = exec.CommandContext(parentCtx, goBin, "build", "-buildvcs=false", "-gcflags=all=-N", "-gcflags=.=-N -l", "-o", binFile, ".")
+		}
+		buildCmd.Dir = filepath.Dir(entryFile)
+		buildCmd.Env = os.Environ()
+		platform.ConfigureProcessGroup(buildCmd)
+		if buildOut, buildErr := buildCmd.CombinedOutput(); buildErr != nil {
+			return nil, DebugStep{}, nil, true, fmt.Errorf("go build failed: %s", strings.TrimSpace(string(buildOut)))
+		}
 	}
 
 	addr, err := pickFreePort()
@@ -331,6 +367,7 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 		entryFile: entryFile,
 		bpIDs:     make(map[string]int),
 		activeGID: -1,
+		attached:  o.Attach > 0,
 	}
 	w := &dlvSyncWriter{mu: &d.outMu, buf: &d.outBuf}
 
@@ -338,12 +375,19 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 	if o.TTY != "" {
 		dlvArgs = append(dlvArgs, "--tty", o.TTY)
 	}
+	var programArgs []string
 	if isTest && targetName != "" && targetName != "main" {
 		if strings.HasPrefix(targetName, "Benchmark") {
-			dlvArgs = append(dlvArgs, "--", "-test.run=^$", "-test.bench=^"+targetName+"$")
+			programArgs = []string{"-test.run=^$", "-test.bench=^" + targetName + "$"}
 		} else {
-			dlvArgs = append(dlvArgs, "--", "-test.run=^"+targetName+"$")
+			programArgs = []string{"-test.run=^" + targetName + "$"}
 		}
+	}
+	if programArgs = append(programArgs, o.Args...); len(programArgs) > 0 {
+		dlvArgs = append(append(dlvArgs, "--"), programArgs...)
+	}
+	if d.attached {
+		dlvArgs = []string{"attach", strconv.Itoa(o.Attach), "--headless", "--listen=" + addr, "--api-version=2", "--accept-multiclient", "--check-go-version=false", "--log=false"}
 	}
 	cmd := exec.Command(dlvBin, dlvArgs...)
 	cmd.Dir = filepath.Dir(entryFile)
@@ -368,8 +412,12 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 		time.Sleep(80 * time.Millisecond)
 	}
 	if client == nil {
+		said := strings.TrimSpace(d.outBuf.String())
 		d.Close()
-		return nil, DebugStep{}, nil, true, fmt.Errorf("dlv headless failed to listen on %s: %s", addr, strings.TrimSpace(d.outBuf.String()))
+		if d.attached {
+			return nil, DebugStep{}, nil, true, fmt.Errorf("process %d: %s", o.Attach, said)
+		}
+		return nil, DebugStep{}, nil, true, fmt.Errorf("dlv headless failed to listen on %s: %s", addr, said)
 	}
 	d.client = client
 
@@ -385,12 +433,14 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 	var bpOut struct {
 		Breakpoint dlvBreakpoint `json:"Breakpoint"`
 	}
-	bpErr := d.client.Call("RPCServer.CreateBreakpoint", struct {
-		Breakpoint dlvBreakpoint `json:"Breakpoint"`
-	}{Breakpoint: dlvBreakpoint{FunctionName: fnTarget}}, &bpOut)
-	if bpErr != nil && targetName != "" {
-		if bodyLine := findGoFuncFirstBodyLine(entryFile, targetName); bodyLine > 0 {
-			_ = d.SetBreakpoint(entryFile, bodyLine, "")
+	if !d.attached {
+		bpErr := d.client.Call("RPCServer.CreateBreakpoint", struct {
+			Breakpoint dlvBreakpoint `json:"Breakpoint"`
+		}{Breakpoint: dlvBreakpoint{FunctionName: fnTarget}}, &bpOut)
+		if bpErr != nil && targetName != "" {
+			if bodyLine := findGoFuncFirstBodyLine(entryFile, targetName); bodyLine > 0 {
+				_ = d.SetBreakpoint(entryFile, bodyLine, "")
+			}
 		}
 	}
 
@@ -403,7 +453,18 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 		}
 	}
 
-	st, out, exited, err := d.runCmd("continue")
+	var (
+		st     DebugStep
+		out    []string
+		exited bool
+	)
+	if d.attached {
+		// It is where it was when Delve stopped it: often asleep in the runtime.
+		st, out, exited, err = d.where()
+		st.Note = fmt.Sprintf("dlv: attached to process %d, which is at %s", o.Attach, strings.TrimPrefix(st.Note, "dlv stopped at "))
+	} else {
+		st, out, exited, err = d.runCmd("continue")
+	}
 	if err != nil {
 		d.Close()
 		return nil, DebugStep{}, nil, true, err
@@ -555,12 +616,14 @@ func (d *dlvBackend) closeCLIClient() {
 	}
 	d.cliMu.Unlock()
 
-	if stdin != nil {
-		_ = stdin.Close()
-	}
+	// Killed before its input ends: at the end of its input it would kill the program, also one
+	// that ran before and is to go on.
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+	}
+	if stdin != nil {
+		_ = stdin.Close()
 	}
 }
 
@@ -628,6 +691,9 @@ func (d *dlvBackend) SetBreakpoint(filePath string, line int, cond string) error
 		if d.client.Call("RPCServer.CreateBreakpoint", struct {
 			Breakpoint dlvBreakpoint `json:"Breakpoint"`
 		}{Breakpoint: dlvBreakpoint{File: filepath.Base(filePath), Line: line, Cond: cond}}, &bpOut) != nil {
+			if strings.Contains(err.Error(), "could not find statement") {
+				return &NoCodeError{Line: line}
+			}
 			return errors.New(strings.ReplaceAll(err.Error(), filePath, filepath.Base(filePath)))
 		}
 	}
@@ -690,12 +756,29 @@ func (d *dlvBackend) SwitchGoroutine(id int) (DebugStep, error) {
 
 func (d *dlvBackend) SetWatchpoint(expr string) error {
 	const onWrite = 2
-	var out struct{}
-	return d.client.Call("RPCServer.CreateWatchpoint", struct {
+	var out dlvBreakpoint // the answer is the watchpoint itself, not something that holds it
+	err := d.client.Call("RPCServer.CreateWatchpoint", struct {
 		Scope dlvEvalScope `json:"Scope"`
 		Expr  string       `json:"Expr"`
 		Type  uint8        `json:"Type"`
 	}{dlvEvalScope{GoroutineID: d.activeGID}, expr, onWrite}, &out)
+	if err == nil && out.ID > 0 {
+		d.bpIDs["watch "+expr] = out.ID
+	}
+	return err
+}
+
+// ClearWatchpoint takes back a watchpoint.
+func (d *dlvBackend) ClearWatchpoint(expr string) error {
+	id, ok := d.bpIDs["watch "+expr]
+	if !ok {
+		return nil // Delve drops one by itself when what it watches goes out of scope
+	}
+	delete(d.bpIDs, "watch "+expr)
+	var out struct{}
+	return d.client.Call("RPCServer.ClearBreakpoint", struct {
+		Id int `json:"Id"`
+	}{id}, &out)
 }
 
 func (d *dlvBackend) Interrupt() error {
@@ -837,10 +920,10 @@ func (d *dlvBackend) inspectGoroutineState(gID int64, fallbackNote string) Debug
 		}
 		var vars []DebugVariable
 		for _, a := range loc.Arguments {
-			vars = append(vars, convertDlvVar(a, "arg"))
+			vars = append(vars, convertDlvVar(a, "arg", a.Name))
 		}
 		for _, l := range loc.Locals {
-			vars = append(vars, convertDlvVar(l, "local"))
+			vars = append(vars, convertDlvVar(l, "local", l.Name))
 		}
 		frames = append(frames, DebugFrame{
 			Index:    i,
@@ -896,15 +979,52 @@ func (d *dlvBackend) inspectGoroutineState(gID int64, fallbackNote string) Debug
 	}
 }
 
+// runs tells whether the program runs now.
+func (d *dlvBackend) runs() bool {
+	var out struct {
+		State dlvState `json:"State"`
+	}
+	call := d.client.Go("RPCServer.State", struct {
+		NonBlocking bool `json:"NonBlocking"`
+	}{NonBlocking: true}, &out, make(chan *rpc.Call, 1))
+	select {
+	case <-call.Done:
+		return call.Error == nil && out.State.Running
+	case <-time.After(time.Second):
+		return false
+	}
+}
+
+// where tells where the program is, without letting it run.
+func (d *dlvBackend) where() (DebugStep, []string, bool, error) {
+	var out struct {
+		State dlvState `json:"State"`
+	}
+	if err := d.client.Call("RPCServer.State", struct {
+		NonBlocking bool `json:"NonBlocking"`
+	}{}, &out); err != nil {
+		return DebugStep{}, d.readOutputLines(), true, err
+	}
+	return d.stoppedIn(out.State, "")
+}
+
 func (d *dlvBackend) runCmd(name string) (DebugStep, []string, bool, error) {
 	var cmdOut struct {
 		State dlvState `json:"State"`
 	}
-	if err := d.client.Call("RPCServer.Command", dlvCommandIn{Name: name}, &cmdOut); err != nil {
+	in := dlvCommandIn{Name: name}
+	if name == "stepOut" {
+		in.Load = &dlvLoad // for what the function returns
+	}
+	if err := d.client.Call("RPCServer.Command", in, &cmdOut); err != nil {
 		return DebugStep{}, d.readOutputLines(), true, err
 	}
+	return d.stoppedIn(cmdOut.State, name)
+}
+
+// stoppedIn tells of the state that the program stopped in, after the command name.
+func (d *dlvBackend) stoppedIn(st dlvState, name string) (DebugStep, []string, bool, error) {
 	outLines := d.readOutputLines()
-	st := cmdOut.State
 	if st.Exited {
 		return DebugStep{
 			Note: fmt.Sprintf("dlv: process exited (code %d)", st.ExitStatus),
@@ -928,6 +1048,12 @@ func (d *dlvBackend) runCmd(name string) (DebugStep, []string, bool, error) {
 		step.Line = st.CurrentThread.Line
 		step.Note = fmt.Sprintf("dlv stopped at %s (%s:%d)", fn, filepath.Base(st.CurrentThread.File), st.CurrentThread.Line)
 	}
+	if th := st.CurrentThread; th != nil && name == "stepOut" && len(th.Returned) > 0 && d.inFunc != "" {
+		step.Note += fmt.Sprintf(" · %s returned %s", d.inFunc, dlvValues(th.Returned))
+	}
+	if len(step.Frames) > 0 {
+		d.inFunc = step.Frames[0].FuncName
+	}
 	if th := st.CurrentThread; th != nil && th.Breakpoint != nil {
 		switch th.Breakpoint.Name {
 		case dlvPanic:
@@ -939,10 +1065,33 @@ func (d *dlvBackend) runCmd(name string) (DebugStep, []string, bool, error) {
 			}
 			died(&step, what)
 		case dlvFatal:
-			died(&step, "fatal error, which the program's output tells")
+			what := "fatal error, which the program's output tells"
+			// It stops where the runtime begins to tell of it, with the text in hand.
+			if text, typ := d.Eval("s", 0); typ == "string" && text != "" {
+				if plain, err := strconv.Unquote(text); err == nil {
+					text = plain
+				}
+				what = "fatal error: " + text
+			}
+			died(&step, what)
+		}
+	}
+	for _, gone := range st.OutOfScope {
+		if gone.Watch != "" {
+			delete(d.bpIDs, "watch "+gone.Watch)
+			step.Note += fmt.Sprintf(" · `%s` is gone with its function, and is no longer watched", gone.Watch)
 		}
 	}
 	return step, outLines, false, nil
+}
+
+// dlvValues shows the values that a function returned.
+func dlvValues(list []dlvVariable) string {
+	var shown []string
+	for _, v := range list {
+		shown = append(shown, convertDlvVar(v, "eval", "").Value)
+	}
+	return strings.Join(shown, ", ")
 }
 
 // dlvText is the first text that a value holds: of a panic, what it was called with.
@@ -989,14 +1138,57 @@ func (d *dlvBackend) Eval(expr string, frameIdx int) (string, string) {
 		Expr:  expr,
 		Cfg:   dlvLoad,
 	}, &evalOut)
+	if err != nil && strings.Contains(err.Error(), "function calls not allowed") {
+		return d.call(expr)
+	}
 	if err != nil {
 		return "err: " + err.Error(), "error"
 	}
 	if evalOut.Variable != nil {
-		dv := convertDlvVar(*evalOut.Variable, "eval")
+		dv := convertDlvVar(*evalOut.Variable, "eval", "")
 		return dv.Value, dv.Type
 	}
 	return "", ""
+}
+
+// call evaluates an expression that calls functions of the program, which lets the program run
+// for as long as they take.
+func (d *dlvBackend) call(expr string) (string, string) {
+	var out struct {
+		State dlvState `json:"State"`
+	}
+	in := dlvCommandIn{Name: "call", GoroutineID: d.activeGID, Expr: expr, Load: &dlvLoad}
+	if err := d.client.Call("RPCServer.Command", in, &out); err != nil {
+		return "err: " + err.Error(), "error"
+	}
+	th := out.State.CurrentThread
+	switch {
+	case th == nil || out.State.Exited:
+		return "err: the program ended in the call", "error"
+	case len(th.Returned) == 0:
+		return "nothing returned", ""
+	case len(th.Returned) == 1:
+		v := convertDlvVar(th.Returned[0], "eval", "")
+		return v.Value, v.Type
+	}
+	return dlvValues(th.Returned), ""
+}
+
+// Open reads the parts of a value that Delve did not follow when the program stopped.
+func (d *dlvBackend) Open(expr string, frameIdx int) ([]DebugVariable, error) {
+	var evalOut struct {
+		Variable *dlvVariable `json:"Variable"`
+	}
+	err := d.client.Call("RPCServer.Eval", struct {
+		Scope dlvEvalScope  `json:"Scope"`
+		Expr  string        `json:"Expr"`
+		Cfg   dlvLoadConfig `json:"Cfg"`
+	}{dlvEvalScope{GoroutineID: d.activeGID, Frame: frameIdx}, expr, dlvLoad}, &evalOut)
+	if err != nil || evalOut.Variable == nil {
+		return nil, err
+	}
+	evalOut.Variable.Name = "" // what it points to is named after the one that was opened
+	return convertDlvVar(*evalOut.Variable, "eval", expr).Children, nil
 }
 
 func (d *dlvBackend) Close() {
@@ -1008,15 +1200,31 @@ func (d *dlvBackend) Close() {
 		// Delve leaves the program running if it is killed itself, and cannot detach from one that runs.
 		call := func(method string, in any) {
 			var out struct{}
+			limit := time.Second
+			if d.attached {
+				limit = 5 * time.Second // killed before it has let go, Delve leaves its breakpoints in the program
+			}
 			select {
 			case <-d.client.Go(method, in, &out, make(chan *rpc.Call, 1)).Done:
-			case <-time.After(time.Second):
+			case <-time.After(limit):
 			}
 		}
-		_ = d.Interrupt()
+		if d.attached {
+			// One that ran before goes on. It is asked to stop only if it runs: Delve stops it with
+			// a signal, which a program that is stopped already would get once Delve lets go of it,
+			// and die of.
+			for wait := 0; d.runs() && wait < 200; wait++ {
+				if wait == 0 {
+					_ = d.Interrupt()
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		} else {
+			_ = d.Interrupt()
+		}
 		call("RPCServer.Detach", struct {
 			Kill bool `json:"Kill"`
-		}{Kill: true})
+		}{Kill: !d.attached})
 		_ = d.client.Close()
 	}
 	if d.cmd != nil && d.cmd.Process != nil {

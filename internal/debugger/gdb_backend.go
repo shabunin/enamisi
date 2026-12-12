@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"charm-ide/internal/analysis"
 	"charm-ide/internal/cbuild"
@@ -32,10 +33,19 @@ type gdbBackend struct {
 	binFile  string
 	regNames []string
 	bpNums   map[string]int
+	wpNums   map[string]int // watchpoints, by what they watch
+	attached bool           // to a program that ran already, which is to go on when this ends
+	running  atomic.Bool    // the program runs, and gdb waits for it
+	thread   int            // the one that stopped
+	inFunc   string         // the function it stopped in
 	seq      int
 	pid      atomic.Int64 // of the program, while it runs
 	closing  atomic.Bool
 }
+
+// gdbFrames is how many frames of a stack are listed, and gdbFramesRead of how many of them the
+// variables are read at once; those of the others are read when the user looks at them.
+const gdbFrames, gdbFramesRead = 50, 6
 
 func (g *gdbBackend) Name() string {
 	return "gdb"
@@ -53,13 +63,17 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 	_ = os.WriteFile(outFile, nil, 0o600)
 
 	isGoTest := lang == analysis.LangGo && isGoTestTarget(entryFile, targetName)
-	program, err := buildForDebugging(parentCtx, lang, o, binFile)
-	if err != nil {
-		_ = os.Remove(outFile)
-		return nil, DebugStep{}, nil, true, err
+	var cmd *exec.Cmd
+	if o.Attach > 0 {
+		cmd = exec.Command(gdbBin, "-q", "-nx", "-i=mi2", "-p", strconv.Itoa(o.Attach))
+	} else {
+		program, err := buildForDebugging(parentCtx, lang, o, binFile)
+		if err != nil {
+			_ = os.Remove(outFile)
+			return nil, DebugStep{}, nil, true, err
+		}
+		cmd = exec.Command(gdbBin, "-q", "-nx", "-i=mi2", program)
 	}
-
-	cmd := exec.Command(gdbBin, "-q", "-nx", "-i=mi2", program)
 	cmd.Dir = o.dir()
 	cmd.Env = programEnv(o)
 	stdin, err := cmd.StdinPipe()
@@ -90,12 +104,36 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 	}
 
 	// Drain initial (gdb) prompt
-	g.readUntilPrompt()
+	greeting := g.readUntilPrompt()
 
 	// Disable pagination & redirect inferior stdout/stderr cleanly to outFile
 	_, _ = g.sendCmd(`-gdb-set pagination off`)
 	if lang == analysis.LangASM {
 		g.loadRegNames()
+	}
+	if o.Attach > 0 {
+		g.attached = true
+		g.pid.Store(int64(o.Attach))
+		if list, _ := g.threads(); len(list) == 0 {
+			why := "gdb could not attach to it"
+			for _, ln := range greeting {
+				if strings.HasPrefix(ln, `&"`) && (strings.Contains(ln, "ptrace") || strings.Contains(ln, "No such") || strings.Contains(ln, "not permitted")) {
+					why = strings.TrimSpace(unescapeMI(strings.TrimSuffix(strings.TrimPrefix(ln, `&"`), `"`)))
+				}
+			}
+			g.Close()
+			return nil, DebugStep{}, nil, true, fmt.Errorf("process %d: %s", o.Attach, strings.TrimSuffix(why, "."))
+		}
+		for fp, lines := range o.Breakpoints {
+			for ln, on := range lines {
+				if on && ln > 0 {
+					_ = g.SetBreakpoint(fp, ln, lookupBreakpointCond(fp, ln))
+				}
+			}
+		}
+		step, out, exited := g.inspectStop(nil, fmt.Sprintf("gdb: attached to process %d", o.Attach))
+		step.Note = fmt.Sprintf("gdb: attached to process %d, which is at %s", o.Attach, strings.TrimPrefix(step.Note, "gdb: stopped at "))
+		return g, step, out, exited, nil
 	}
 
 	// Set entry breakpoint + user breakpoints
@@ -137,6 +175,9 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 	if isGoTest && targetName != "" && targetName != "main" {
 		runArgs = fmt.Sprintf("-test.run=^%s$ ", targetName)
 	}
+	for _, arg := range o.Args { // gdb starts the program with a shell
+		runArgs += ShellQuote(arg) + " "
+	}
 	launch := fmt.Sprintf(`-interpreter-exec console "run %s< %s > %s 2>&1"`, runArgs, os.DevNull, outFile)
 	if o.TTY != "" {
 		_, _ = g.sendCmd("-inferior-tty-set " + o.TTY)
@@ -177,7 +218,13 @@ func (g *gdbBackend) SetBreakpoint(filePath string, line int, cond string) error
 		}
 		if strings.HasPrefix(r, "^done") && strings.Contains(r, "bkpt={") {
 			f := parseMIFields(r)
-			if num, nerr := strconv.Atoi(f["number"]); nerr == nil && num > 0 {
+			num, nerr := strconv.Atoi(f["number"])
+			if at, _ := strconv.Atoi(f["line"]); nerr == nil && at > 0 && at != line {
+				// gdb puts it where the next code is, which is not where the user asked for it.
+				_, _ = g.sendCmd(fmt.Sprintf("-break-delete %d", num))
+				return &NoCodeError{Line: line, Next: at}
+			}
+			if nerr == nil && num > 0 {
 				g.bpNums[dlvBPKey(filePath, line)] = num
 			}
 		}
@@ -224,13 +271,59 @@ func (g *gdbBackend) SwitchGoroutine(id int) (DebugStep, error) {
 }
 
 func (g *gdbBackend) SetWatchpoint(expr string) error {
-	recs, err := g.sendCmd(fmt.Sprintf("-break-watch %q", strings.TrimSpace(expr)))
+	expr = strings.TrimSpace(expr)
+	recs, err := g.sendCmd(fmt.Sprintf("-break-watch %q", expr))
 	for _, r := range recs {
 		if strings.HasPrefix(r, "^error") {
 			return errors.New(parseMIFields(r)["msg"])
 		}
+		if num, nerr := strconv.Atoi(parseMIFields(r)["number"]); nerr == nil && strings.Contains(r, "wpt={") {
+			if g.wpNums == nil {
+				g.wpNums = map[string]int{}
+			}
+			g.wpNums[expr] = num
+		}
 	}
 	return err
+}
+
+// ClearWatchpoint takes back a watchpoint.
+func (g *gdbBackend) ClearWatchpoint(expr string) error {
+	num, ok := g.wpNums[strings.TrimSpace(expr)]
+	if !ok {
+		return nil // gdb drops one by itself when what it watches goes out of scope
+	}
+	delete(g.wpNums, strings.TrimSpace(expr))
+	_, err := g.sendCmd(fmt.Sprintf("-break-delete %d", num))
+	return err
+}
+
+// Open reads what a pointer points to.
+func (g *gdbBackend) Open(expr string, frameIdx int) ([]DebugVariable, error) {
+	return openPointer(g.Eval, expr, frameIdx)
+}
+
+// openPointer reads what a pointer of C points to, with a debugger's own evaluation.
+func openPointer(eval func(expr string, frameIdx int) (string, string), expr string, frameIdx int) ([]DebugVariable, error) {
+	inner := "(*" + expr + ")"
+	val, typ := eval(inner, frameIdx)
+	switch {
+	case typ == "error":
+		return nil, errors.New(strings.TrimPrefix(val, "err: "))
+	case val == "":
+		return nil, errors.New("the debugger gave no answer")
+	}
+	v := DebugVariable{Name: "*", Value: val, Scope: "deref", Expr: inner}
+	v.Children = ParseCompoundChildren(v)
+	return []DebugVariable{v}, nil
+}
+
+// FrameVars reads the variables of a frame of the thread that stopped.
+func (g *gdbBackend) FrameVars(frameIdx int) []DebugVariable {
+	if g.lang == analysis.LangASM {
+		return nil
+	}
+	return g.readFrameVariables(g.thread, frameIdx)
 }
 
 // Interrupt signals the program, which makes gdb stop it.
@@ -362,6 +455,8 @@ func (g *gdbBackend) sendCmd(mi string) ([]string, error) {
 }
 
 func (g *gdbBackend) sendExecCmd(mi string) ([]string, error) {
+	g.running.Store(true)
+	defer g.running.Store(false)
 	if _, err := io.WriteString(g.stdin, mi+"\n"); err != nil {
 		return nil, err
 	}
@@ -568,10 +663,11 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 	}
 
 	threads, thread := g.threads()
+	g.thread = thread
 
 	// Fetch real stack frames
 	var frames []DebugFrame
-	frameRecs, _ := g.sendCmd("-stack-list-frames 0 15")
+	frameRecs, _ := g.sendCmd(fmt.Sprintf("-stack-list-frames 0 %d", gdbFrames-1))
 	for _, r := range frameRecs {
 		if !strings.Contains(r, "stack=[") {
 			continue
@@ -623,12 +719,12 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 				frames = []DebugFrame{{FuncName: stopFields["func"], FilePath: fp, Line: ln, Vars: g.readFrameVariables(thread, 0)}}
 			}
 		} else {
-			maxFrames := len(frames)
-			if maxFrames > 6 {
-				maxFrames = 6
-			}
-			for i := 0; i < maxFrames; i++ {
-				frames[i].Vars = g.readFrameVariables(thread, frames[i].Index)
+			for i := range frames {
+				if i < gdbFramesRead {
+					frames[i].Vars = g.readFrameVariables(thread, frames[i].Index)
+				} else {
+					frames[i].Unread = true
+				}
 			}
 		}
 	}
@@ -643,6 +739,10 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 	} else if reason != "" {
 		note = "gdb: " + reason
 	}
+	if value, ok := stopFields["return-value"]; ok && reason == "function-finished" && g.inFunc != "" {
+		note += fmt.Sprintf(" · %s returned %s", g.inFunc, value)
+	}
+	g.inFunc = top.FuncName
 
 	return DebugStep{
 		Line:     top.Line,
@@ -743,6 +843,32 @@ func (g *gdbBackend) Close() {
 	if !g.closing.CompareAndSwap(false, true) {
 		return
 	}
+	if g.attached {
+		// The program goes on by itself: gdb has to take its breakpoints out of it and let go, which
+		// it does only while the program is stopped.
+		if g.running.Load() {
+			_ = g.Interrupt()
+			for wait := 0; wait < 200 && g.running.Load(); wait++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		if !g.running.Load() {
+			_, _ = io.WriteString(g.stdin, "-target-detach\n-gdb-exit\n")
+			done := make(chan struct{})
+			go func() { _ = g.cmd.Wait(); close(done) }()
+			select {
+			case <-done:
+				_ = g.stdin.Close()
+				_ = os.Remove(g.outFile)
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+		_ = g.cmd.Process.Kill()
+		_ = g.stdin.Close()
+		_ = os.Remove(g.outFile)
+		return
+	}
 	// gdb does not read commands while the program runs, and killing gdb kills what it started.
 	if pid := int(g.pid.Load()); pid > 0 {
 		if p, err := os.FindProcess(pid); err == nil {
@@ -818,7 +944,7 @@ func buildForDebugging(ctx context.Context, lang analysis.Lang, o Options, bin s
 // programEnv is the environment for a program that runs in the debugger.
 func programEnv(o Options) []string {
 	if o.TTY == "" {
-		return os.Environ()
+		return append(os.Environ(), o.Env...)
 	}
-	return term.Environ()
+	return append(term.Environ(), o.Env...)
 }

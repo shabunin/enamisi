@@ -13,7 +13,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -60,6 +59,15 @@ func (b *lockedBuffer) lines() []string {
 
 func (p *pythonBackend) Name() string { return "python bdb" }
 
+type pyVar struct {
+	Name, Type, Value, Scope, Expr string
+	Lazy                           bool
+}
+
+func (v pyVar) variable() DebugVariable {
+	return DebugVariable{Name: v.Name, Type: v.Type, Value: v.Value, Scope: v.Scope, Expr: v.Expr, Lazy: v.Lazy}
+}
+
 type pyEvent struct {
 	Event  string
 	Exited bool
@@ -67,12 +75,21 @@ type pyEvent struct {
 	Value  string
 	Type   string
 	Error  string
+	Vars   []pyVar // the parts of a value that was asked for
 	Frames []struct {
 		Index int
 		Func  string
 		File  string
 		Line  int
-		Vars  []struct{ Name, Type, Value, Scope string }
+		Vars  []pyVar
+	}
+	Threads []struct {
+		ID      int
+		Name    string
+		Current bool
+		Func    string
+		File    string
+		Line    int
 	}
 }
 
@@ -81,14 +98,16 @@ func (ev pyEvent) step() DebugStep {
 	for _, f := range ev.Frames {
 		fr := DebugFrame{Index: f.Index, FuncName: f.Func, FilePath: f.File, Line: f.Line}
 		for _, v := range f.Vars {
-			fr.Vars = append(fr.Vars, DebugVariable{Name: v.Name, Type: v.Type, Value: v.Value, Scope: v.Scope})
+			fr.Vars = append(fr.Vars, v.variable())
 		}
 		st.Frames = append(st.Frames, fr)
 	}
 	if len(st.Frames) > 0 {
 		top := st.Frames[0]
 		st.FilePath, st.Line = top.FilePath, top.Line
-		st.Goroutines = []DebugGoroutine{{ID: 1, State: "main thread", FuncName: top.FuncName, FilePath: top.FilePath, Line: top.Line, Current: true}}
+	}
+	for _, t := range ev.Threads {
+		st.Goroutines = append(st.Goroutines, DebugGoroutine{ID: t.ID, State: t.Name, FuncName: t.Func, FilePath: t.File, Line: t.Line, Current: t.Current})
 	}
 	return st
 }
@@ -116,10 +135,6 @@ func startPythonSession(ctx context.Context, o Options) (DebugBackend, DebugStep
 			}
 		}
 	}
-	bpJSON, err := json.Marshal(bps)
-	if err != nil {
-		return fail(err)
-	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -136,8 +151,14 @@ func startPythonSession(ctx context.Context, o Options) (DebugBackend, DebugStep
 		function = o.Target
 	}
 
-	port := listener.Addr().(*net.TCPAddr).Port
-	cmd := exec.Command(py, "-u", "-c", pythonDriver, strconv.Itoa(port), secret, o.File, function, string(bpJSON))
+	setup, err := json.Marshal(map[string]any{
+		"port": listener.Addr().(*net.TCPAddr).Port, "secret": secret, "target": o.File, "function": function,
+		"breakpoints": bps, "args": o.Args, "root": o.dir(), "catch": o.Catch,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	cmd := exec.Command(py, "-u", "-c", pythonDriver, string(setup))
 	cmd.Dir = o.dir()
 	cmd.Env = programEnv(o)
 	p := &pythonBackend{cmd: cmd, output: &lockedBuffer{}, exited: make(chan struct{})}
@@ -239,6 +260,9 @@ func (p *pythonBackend) Continue() (DebugStep, []string, bool, error) { return p
 
 func (p *pythonBackend) SetBreakpoint(filePath string, line int, cond string) error {
 	_, err := p.ask(map[string]any{"cmd": "set_break", "file": filePath, "line": line, "cond": cond})
+	if err != nil && strings.Contains(err.Error(), "nothing runs at line") {
+		return &NoCodeError{Line: line}
+	}
 	return err
 }
 
@@ -252,8 +276,33 @@ func (p *pythonBackend) SetVariable(name, expr string, frameIdx int) error {
 	return err
 }
 
-func (p *pythonBackend) SwitchGoroutine(int) (DebugStep, error) {
-	return DebugStep{}, errors.New("bdb follows the main thread only")
+// SwitchGoroutine shows another thread: where it is, and what it holds. Steps go on in the thread
+// that stopped.
+func (p *pythonBackend) SwitchGoroutine(id int) (DebugStep, error) {
+	ev, err := p.ask(map[string]any{"cmd": "thread", "id": id})
+	if err != nil {
+		return DebugStep{}, err
+	}
+	return ev.step(), nil
+}
+
+// Open reads the parts of a value.
+func (p *pythonBackend) Open(expr string, frameIdx int) ([]DebugVariable, error) {
+	ev, err := p.ask(map[string]any{"cmd": "children", "expr": expr, "frame": frameIdx})
+	if err != nil {
+		return nil, err
+	}
+	var parts []DebugVariable
+	for _, v := range ev.Vars {
+		parts = append(parts, v.variable())
+	}
+	return parts, nil
+}
+
+// Catch makes the program stop where its own code raises an exception, or no longer.
+func (p *pythonBackend) Catch(on bool) error {
+	_, err := p.ask(map[string]any{"cmd": "catch", "on": on})
+	return err
 }
 
 func (p *pythonBackend) SetWatchpoint(string) error {

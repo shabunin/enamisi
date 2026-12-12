@@ -3,6 +3,7 @@ package debugger
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -121,8 +122,15 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 		in, out = o.TTY, o.TTY
 	}
 	launchCmd := fmt.Sprintf("process launch --stdin %q --stdout %q --stderr %q", in, out, out)
+	var programArgs []string
 	if isGoTest && targetName != "" && targetName != "main" {
-		launchCmd += fmt.Sprintf(" -- -test.run=^%s$", targetName)
+		programArgs = []string{fmt.Sprintf("-test.run=^%s$", targetName)}
+	}
+	if programArgs = append(programArgs, o.Args...); len(programArgs) > 0 {
+		launchCmd += " --"
+		for _, arg := range programArgs {
+			launchCmd += fmt.Sprintf(" %q", arg)
+		}
 	}
 	runLines, err := l.runCmd(launchCmd)
 	if err != nil {
@@ -195,8 +203,24 @@ func (l *lldbBackend) SwitchGoroutine(id int) (DebugStep, error) {
 }
 
 func (l *lldbBackend) SetWatchpoint(expr string) error {
-	_, err := l.runCmd("watchpoint set variable " + strings.TrimSpace(expr))
+	lines, err := l.runCmd("watchpoint set variable " + strings.TrimSpace(expr))
+	for _, ln := range lines {
+		if strings.HasPrefix(strings.TrimSpace(ln), "error:") {
+			return errors.New(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "error:")))
+		}
+	}
 	return err
+}
+
+// ClearWatchpoint takes back the watchpoints: lldb does not tell which of them watches what.
+func (l *lldbBackend) ClearWatchpoint(string) error {
+	_, err := l.runCmd("watchpoint delete")
+	return err
+}
+
+// Open reads what a pointer points to.
+func (l *lldbBackend) Open(expr string, frameIdx int) ([]DebugVariable, error) {
+	return openPointer(l.Eval, expr, frameIdx)
 }
 
 func (l *lldbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *DebugStep, bool, error) {

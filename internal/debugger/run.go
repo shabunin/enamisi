@@ -25,6 +25,26 @@ type Command struct {
 	Project *cbuild.Project // which does the build, if any
 	// Program finds what to run afterwards, if only the build shows what that is.
 	Program func(context.Context) (string, error)
+
+	Args []string // what the program that Program finds is started with
+	Env  []string // NAME=value, added to the environment
+}
+
+// With returns the command that starts its program with arguments, in an environment that has
+// more variables. The program is the last step, or what Program finds.
+func (c Command) With(args, env []string) Command {
+	c.Env = append(c.Env[:len(c.Env):len(c.Env)], env...)
+	switch {
+	case len(args) == 0:
+	case c.Program != nil:
+		c.Args = append(c.Args[:len(c.Args):len(c.Args)], args...)
+	case len(c.Steps) > 0:
+		steps := append([][]string(nil), c.Steps...)
+		last := steps[len(steps)-1]
+		steps[len(steps)-1] = append(last[:len(last):len(last)], args...)
+		c.Steps = steps
+	}
+	return c
 }
 
 // String shows the command as it would be typed.

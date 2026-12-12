@@ -1,6 +1,7 @@
 package debugger
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -542,7 +543,7 @@ func main() {
 	if got, typ := s.EvaluateWatch("nothing"); typ != "error" || !strings.Contains(got, "could not find symbol") {
 		t.Errorf("a name that is not there: %q (%s)", got, typ)
 	}
-	if err := s.SyncBreakpoint(s.EntryFile, 18, true, ""); err == nil || !strings.Contains(err.Error(), "main.go:18") {
+	if err := s.SyncBreakpoint(s.EntryFile, 18, true, ""); err == nil || err.Error() != "nothing runs at line 18" {
 		t.Errorf("a breakpoint where nothing runs: %v", err)
 	}
 }
@@ -586,5 +587,549 @@ func main() {
 	}
 	if msg := s.Continue(); !s.Exited || !strings.Contains(msg, "exited (code 2)") {
 		t.Errorf("after it: %s", msg)
+	}
+}
+
+// launchWith debugs a file of a new project as the options say.
+func launchWith(t *testing.T, files map[string]string, active string, stops []int, set func(*Options)) *DebugSession {
+	t.Helper()
+	root := project(t, files)
+	o := Options{Root: root, File: filepath.Join(root, active), Breakpoints: map[string]map[int]bool{}}
+	for _, line := range stops {
+		if o.Breakpoints[o.File] == nil {
+			o.Breakpoints[o.File] = map[int]bool{}
+		}
+		o.Breakpoints[o.File][line] = true
+	}
+	if set != nil {
+		set(&o)
+	}
+	s := Launch(context.Background(), o)
+	t.Cleanup(s.Close)
+	if s.Exited {
+		t.Fatalf("not started: %+v", s.CurrentStep())
+	}
+	return s
+}
+
+// tree lists the variables of the frame that is shown as its tree shows them, a row for each:
+// its path, and what it is.
+func tree(s *DebugSession) map[string]string {
+	shown := map[string]string{}
+	for _, r := range s.FlattenFrameVarTree(s.ActiveFrame()) {
+		shown[r.Path] = r.Value
+	}
+	return shown
+}
+
+// has checks rows of the tree of variables.
+func has(t *testing.T, s *DebugSession, want map[string]string) {
+	t.Helper()
+	shown := tree(s)
+	for path, value := range want {
+		if got, ok := shown[path]; !ok || got != value {
+			t.Errorf("%s = %q (shown: %v), want %q", path, got, ok, value)
+		}
+	}
+	if t.Failed() {
+		t.Logf("the tree: %v", shown)
+	}
+}
+
+func TestProgramsHaveTheirArguments(t *testing.T) {
+	with := func(o *Options) { o.Args, o.Env = []string{"one", "two words"}, []string{"CHARM_SAYS=hello there"} }
+	if !missing("dlv") && !missing("go") {
+		src := "package main\n\nimport \"os\"\n\nfunc main() {\n\targs, says := os.Args[1:], os.Getenv(\"CHARM_SAYS\")\n\tprintln(len(args), says)\n}\n"
+		s := launchWith(t, map[string]string{"main.go": src, "go.mod": "module probe\n\ngo 1.22\n"}, "main.go", []int{7}, with)
+		at(t, s, s.Continue(), 7)
+		value(t, s, "args[1]", "two words")
+		value(t, s, "says", "hello there")
+	}
+	if !missing("gdb") && !missing("cc") {
+		src := "#include <stdlib.h>\nint main(int argc, char **argv) {\n\tconst char *says = getenv(\"CHARM_SAYS\");\n\treturn argc + (says != 0);\n}\n"
+		s := launchWith(t, map[string]string{"a.c": src}, "a.c", []int{4}, with)
+		at(t, s, s.Continue(), 4)
+		value(t, s, "argc", "3")
+		if got, _ := s.EvaluateWatch("argv[2]"); !strings.HasSuffix(got, `"two words"`) {
+			t.Errorf("argv[2] = %s", got)
+		}
+		if got, _ := s.EvaluateWatch("says"); !strings.HasSuffix(got, `"hello there"`) {
+			t.Errorf("says = %s", got)
+		}
+	}
+	if !missing("python3") {
+		src := "import os\nimport sys\nargs, says = sys.argv[1:], os.environ.get('CHARM_SAYS')\nprint(args, says)\n"
+		s := launchWith(t, map[string]string{"a.py": src}, "a.py", []int{4}, with)
+		at(t, s, s.Continue(), 4)
+		value(t, s, "args", "['one', 'two words']")
+		value(t, s, "says", "'hello there'")
+	}
+}
+
+func TestPythonShowsWhatValuesHold(t *testing.T) {
+	if missing("python3") {
+		t.Skip()
+	}
+	src := `import threading
+
+
+class Point:
+    def __init__(self, x, y):
+        self.x = x
+        self.y = y
+
+
+limit = 7
+names = {"ann": Point(1, 2)}
+
+
+def add(a, b):
+    total = a + b + limit
+    return total
+
+
+def work():
+    got = add(1, 2)
+    print("in a thread", got)
+
+
+def failing():
+    try:
+        return {}["missing"]
+    except KeyError:
+        return None
+
+
+def main():
+    p = Point(3, [4, 5])
+    big = list(range(1000))
+    # nothing runs on this line
+    print(p, len(big), add(2, 3))
+    t = threading.Thread(target=work, name="worker")
+    t.start()
+    t.join()
+    failing()
+    print("done")
+
+
+main()
+`
+	s := launchWith(t, map[string]string{"a.py": src}, "a.py", []int{35}, nil)
+	at(t, s, s.Continue(), 35)
+	// An object and a long list are closed, and say what they are; opened, they show what they hold.
+	has(t, s, map[string]string{"p": tree(s)["p"], "big": "len 1000 " + tree(s)["big"][len("len 1000 "):]})
+	if got := tree(s)["p"]; !strings.Contains(got, "Point object") {
+		t.Errorf("p = %s", got)
+	}
+	if _, open := tree(s)["p.x"]; open {
+		t.Error("p is open before it is asked for")
+	}
+	s.ToggleVarExpand("p")
+	has(t, s, map[string]string{"p.x": "3", "p.y": "[4, 5]"})
+	s.ToggleVarExpand("p.y")
+	has(t, s, map[string]string{"p.y.[1]": "5"})
+	s.ToggleVarExpand("big")
+	has(t, s, map[string]string{"big.[99]": "99", "big.…": "more, not read"})
+	for _, r := range s.FlattenFrameVarTree(s.ActiveFrame()) {
+		if r.Path == "p.y.[1]" && r.Expr != "((p).y)[1]" {
+			t.Errorf("the expression of p.y[1] is %q", r.Expr)
+		}
+	}
+	value(t, s, "((p).y)[1]", "5")
+
+	// Where nothing runs, no breakpoint.
+	if err := s.SyncBreakpoint(s.EntryFile, 34, true, ""); err == nil || !strings.Contains(err.Error(), "nothing runs at line 34") {
+		t.Errorf("a breakpoint on a comment: %v", err)
+	}
+
+	// A function shows the names of the module that it uses, and says what it returned.
+	_ = s.SyncBreakpoint(s.EntryFile, 16, true, "")
+	at(t, s, s.Continue(), 16)
+	has(t, s, map[string]string{"a": "2", "total": "12", "limit": "7"})
+	if _, shown := tree(s)["names"]; shown {
+		t.Error("a function shows a name of the module that it does not use")
+	}
+	if msg := s.StepOut(); !strings.Contains(msg, "add returned 12") {
+		t.Errorf("after the step out: %s", msg)
+	}
+
+	// A breakpoint stops a thread too, which is then the one that steps are taken in.
+	at(t, s, s.Continue(), 16)
+	st := s.CurrentStep()
+	var threads []string
+	worker := 0
+	for _, g := range st.Goroutines {
+		threads = append(threads, fmt.Sprintf("%s %v %s:%d", g.State, g.Current, g.FuncName, g.Line))
+		if g.State == "MainThread" {
+			worker = -g.ID
+		}
+	}
+	if got := strings.Join(threads, "; "); len(threads) != 2 || !strings.Contains(got, "worker true add:16") || !strings.Contains(got, "MainThread false main:") {
+		t.Fatalf("threads: %s", got)
+	}
+	at(t, s, s.StepOut(), 21)
+	if fr := s.ActiveFrame(); fr.FuncName != "work" {
+		t.Errorf("after a step out in the thread: in %s", fr.FuncName)
+	}
+	// The other thread can be looked at.
+	if msg := s.SwitchGoroutine(-worker); s.ActiveFrame().FuncName == "work" || !strings.Contains(msg, "MainThread") {
+		t.Errorf("the main thread: %s, in %s", msg, s.ActiveFrame().FuncName)
+	}
+	has(t, s, map[string]string{"p": tree(s)["p"]})
+
+	// With catching on, it stops where its own code raises an exception that is caught later.
+	if msg := s.SetCatch(true); !strings.HasPrefix(msg, "Stops where") {
+		t.Error(msg)
+	}
+	_ = s.SyncBreakpoint(s.EntryFile, 16, false, "")
+	msg := s.Continue()
+	at(t, s, msg, 26)
+	if !strings.Contains(msg, "KeyError raised: 'missing'") {
+		t.Error(msg)
+	}
+	_ = s.SetCatch(false)
+	if msg := s.Continue(); !s.Exited || !strings.Contains(msg, "ended normally") {
+		t.Errorf("the end: %s", msg)
+	}
+}
+
+func TestGDBOpensPointersAndFrames(t *testing.T) {
+	if missing("gdb") || missing("cc") {
+		t.Skip()
+	}
+	src := `struct node {
+	int val;
+	struct node *next;
+};
+
+static int deep(int n, struct node *list) {
+	int here = n * 2;
+	if (n == 0)
+		return here + list->val;
+	return deep(n - 1, list) + 1;
+}
+
+static int add(int a, int b) {
+	int total = a + b;
+	return total;
+}
+
+int main(void) {
+	struct node last = {3, 0}, mid = {2, &last}, first = {1, &mid};
+	struct node *list = &first;
+	int n = add(2, 3);
+	// nothing runs on this line
+	n += deep(20, list);
+	return n;
+}
+`
+	s := launchWith(t, map[string]string{"a.c": src}, "a.c", []int{15}, nil)
+	at(t, s, s.Continue(), 15)
+	if msg := s.StepOut(); !strings.Contains(msg, "add returned 5") {
+		t.Errorf("after the step out: %s", msg)
+	}
+	at(t, s, s.StepOver(), 23)
+
+	// What a pointer points to is read when it is opened, and so on down the list.
+	if _, open := tree(s)["list.*list"]; open {
+		t.Error("the pointer is open before it is asked for")
+	}
+	s.ToggleVarExpand("list")
+	has(t, s, map[string]string{"list.*list.val": "1"})
+	s.ToggleVarExpand("list.*list.next")
+	has(t, s, map[string]string{"list.*list.next.*next.val": "2"})
+	s.ToggleVarExpand("list.*list.next.*next.next")
+	has(t, s, map[string]string{"list.*list.next.*next.next.*next.val": "3", "list.*list.next.*next.next.*next.next": "0x0"})
+	for _, r := range s.FlattenFrameVarTree(s.ActiveFrame()) {
+		if r.Path == "list.*list.next.*next.val" {
+			if got, _ := s.EvaluateWatch(r.Expr); got != "2" {
+				t.Errorf("%s = %s", r.Expr, got)
+			}
+		}
+	}
+
+	if err := s.SyncBreakpoint(s.EntryFile, 22, true, ""); err == nil || !strings.Contains(err.Error(), "nothing runs at line 22; the next line that does is 23") {
+		t.Errorf("a breakpoint on a comment: %v", err)
+	}
+
+	// A deep stack is listed whole, and a frame far out shows its variables when it is looked at.
+	_ = s.SyncBreakpoint(s.EntryFile, 9, true, "")
+	at(t, s, s.Continue(), 9)
+	st := s.CurrentStep()
+	if len(st.Frames) != 22 || st.Frames[21].FuncName != "main" {
+		t.Fatalf("%d frames, the outermost %s", len(st.Frames), st.Frames[len(st.Frames)-1].FuncName)
+	}
+	if !st.Frames[15].Unread || len(st.Frames[15].Vars) != 0 {
+		t.Errorf("frame 15 was read at once: %+v", st.Frames[15])
+	}
+	s.SelectFrame(15)
+	has(t, s, map[string]string{"n": "15", "here": "30"})
+	value(t, s, "n", "15")
+
+	// A watchpoint can be taken back.
+	s.SelectFrame(0)
+	_ = s.SyncBreakpoint(s.EntryFile, 9, false, "")
+	_ = s.SyncBreakpoint(s.EntryFile, 24, true, "")
+	if msg := s.AddWatchpoint("here"); !strings.Contains(msg, "Will stop") {
+		t.Fatal(msg)
+	}
+	if msg := s.RemoveWatch("here"); !strings.Contains(msg, "no longer stops") || len(s.Watches) != 0 {
+		t.Errorf("%s; watches %v", msg, s.Watches)
+	}
+	at(t, s, s.Continue(), 24)
+}
+
+// TestBreakpointsThatTell checks a breakpoint with a message: it says it each time, and the
+// program goes on.
+func TestBreakpointsThatTell(t *testing.T) {
+	if missing("python3") {
+		t.Skip()
+	}
+	src := "total = 0\nfor i in range(4):\n    total += i\nprint(total)\n"
+	s := launchWith(t, map[string]string{"a.py": src}, "a.py", []int{3, 4}, func(o *Options) {
+		o.Logs = map[string]map[int]string{o.File: {3: "i is {i}, total {total + 100}, {nothing}"}}
+	})
+	at(t, s, s.Continue(), 4)
+	var said []string
+	for _, ln := range s.ConsoleLog {
+		if strings.HasPrefix(ln, "a.py:3: ") {
+			said = append(said, strings.TrimPrefix(ln, "a.py:3: "))
+		}
+	}
+	if got := strings.Join(said, " | "); len(said) != 4 || !strings.HasPrefix(got, "i is 0, total 100, err: name 'nothing' is not defined | i is 1, total 100,") {
+		t.Errorf("said: %s", got)
+	}
+
+	// Told while the program runs, if someone listens; and a message taken away stops it again.
+	s = launchWith(t, map[string]string{"a.py": src}, "a.py", []int{3}, func(o *Options) {
+		o.Logs = map[string]map[int]string{o.File: {3: "{i}"}}
+	})
+	heard := make(chan string, 8)
+	s.Tell = func() { heard <- s.Told() } // as the one that the session belongs to would, later
+	if msg := s.Continue(); !s.Exited {
+		t.Fatal(msg)
+	}
+	if len(heard) != 4 || <-heard != "a.py:3: 0" {
+		t.Errorf("heard %d", len(heard))
+	}
+	s = launchWith(t, map[string]string{"a.py": src}, "a.py", []int{3}, func(o *Options) {
+		o.Logs = map[string]map[int]string{o.File: {3: "{i}"}}
+	})
+	s.SetLogpoint(s.EntryFile, 3, "")
+	at(t, s, s.Continue(), 3)
+}
+
+// started starts a program that counts until it is killed, and returns its process.
+func started(t *testing.T, argv ...string) int {
+	t.Helper()
+	cmd := exec.Command(argv[0], argv[1:]...)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	time.Sleep(300 * time.Millisecond)
+	return cmd.Process.Pid
+}
+
+// alive tells whether a process still runs.
+func alive(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	return len(fields) > 0 && fields[0] != "Z"
+}
+
+func TestAttachToAProgramThatRuns(t *testing.T) {
+	if scope, err := os.ReadFile("/proc/sys/kernel/yama/ptrace_scope"); runtime.GOOS != "linux" || err == nil && strings.TrimSpace(string(scope)) != "0" {
+		t.Skip("this system lets a debugger attach only to what it started")
+	}
+	if !missing("gdb") && !missing("cc") {
+		root := project(t, map[string]string{"a.c": "#include <unistd.h>\nvolatile long count;\nint main(void) {\n\tfor (;;) {\n\t\tcount++;\n\t\tusleep(1000);\n\t}\n}\n"})
+		bin := filepath.Join(root, "a")
+		if out, err := exec.Command("cc", "-g", "-O0", "-o", bin, filepath.Join(root, "a.c")).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		pid := started(t, bin)
+		file := filepath.Join(root, "a.c")
+		s := Launch(context.Background(), Options{Root: root, File: file, Attach: pid, Breakpoints: map[string]map[int]bool{file: {5: true}}})
+		t.Cleanup(s.Close)
+		if s.Exited || !strings.Contains(s.CurrentStep().Note, fmt.Sprintf("attached to process %d", pid)) {
+			t.Fatalf("gdb: %+v", s.CurrentStep())
+		}
+		at(t, s, s.Continue(), 5)
+		first, _ := s.EvaluateWatch("count")
+		at(t, s, s.Continue(), 5)
+		if second, _ := s.EvaluateWatch("count"); first == second || first == "" {
+			t.Errorf("count was %s, and is %s", first, second)
+		}
+		s.Close()
+		time.Sleep(300 * time.Millisecond)
+		if !alive(pid) {
+			t.Error("the program did not outlive gdb")
+		}
+		if s := Launch(context.Background(), Options{Root: root, File: file, Attach: 1 << 30}); !s.Exited || !strings.Contains(s.CurrentStep().Note, "Cannot debug") {
+			t.Errorf("a process that is not there: %+v", s.CurrentStep())
+		}
+	}
+	if !missing("dlv") && !missing("go") {
+		root := project(t, map[string]string{
+			"go.mod":  "module probe\n\ngo 1.22\n",
+			"main.go": "package main\n\nimport \"time\"\n\nvar count int\n\nfunc main() {\n\tfor {\n\t\tcount++\n\t\ttime.Sleep(time.Millisecond)\n\t}\n}\n",
+		})
+		bin := filepath.Join(root, "a")
+		build := exec.Command("go", "build", "-buildvcs=false", "-gcflags=all=-N -l", "-o", bin, ".")
+		build.Dir = root
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		pid := started(t, bin)
+		file := filepath.Join(root, "main.go")
+		s := Launch(context.Background(), Options{Root: root, File: file, Attach: pid, Breakpoints: map[string]map[int]bool{file: {9: true}}})
+		t.Cleanup(s.Close)
+		if s.Exited || s.BackendName != "dlv" || !strings.Contains(s.CurrentStep().Note, fmt.Sprintf("attached to process %d", pid)) {
+			t.Fatalf("dlv: %s %+v", s.BackendName, s.CurrentStep())
+		}
+		at(t, s, s.Continue(), 9)
+		first, _ := s.EvaluateWatch("count")
+		at(t, s, s.Continue(), 9)
+		if second, _ := s.EvaluateWatch("count"); first == second || first == "" {
+			t.Errorf("count was %s, and is %s", first, second)
+		}
+		s.Close()
+		time.Sleep(300 * time.Millisecond)
+		if !alive(pid) {
+			t.Error("the program did not outlive Delve")
+		}
+	}
+}
+
+func TestDelveCallsFunctionsAndOpensValues(t *testing.T) {
+	if missing("dlv") || missing("go") {
+		t.Skip()
+	}
+	src := `package main
+
+type node struct {
+	val  int
+	next *node
+}
+
+type shape interface{ area() int }
+
+type square struct{ side int }
+
+func (s square) area() int { return s.side * s.side }
+
+func double(n int) int { return n * 2 }
+
+func add(a, b int) (int, bool) {
+	total := a + b
+	return total, total > 4
+}
+
+func main() {
+	list := &node{1, &node{2, &node{3, &node{4, nil}}}}
+	var sh shape = square{3}
+	big := make([]int, 500)
+	big[400] = 7
+	n, ok := add(2, 3)
+	println(list.val, sh.area(), len(big), n, ok, double(n))
+}
+`
+	s := launchWith(t, map[string]string{"main.go": src, "go.mod": "module probe\n\ngo 1.22\n"}, "main.go", []int{17}, nil)
+	at(t, s, s.Continue(), 17)
+	if msg := s.StepOut(); !strings.Contains(msg, "main.add returned 5, true") {
+		t.Errorf("after the step out: %s", msg)
+	}
+	at(t, s, s.StepOver(), 27)
+
+	// A function of the program can be called in an expression.
+	value(t, s, "double(n) + 1", "11")
+	value(t, s, "sh.area()", "9")
+
+	// What Delve did not follow is read when it is opened.
+	var deep, far string
+	for _, r := range s.FlattenFrameVarTree(s.ActiveFrame()) {
+		if strings.HasSuffix(r.Path, ".next") && r.HasChildren && !r.Expanded {
+			deep = r.Path
+		}
+		if r.Name == "…" || strings.Contains(r.Value, "not read") {
+			far = r.Path
+		}
+	}
+	if deep == "" {
+		t.Fatalf("no pointer that is not followed: %v", tree(s))
+	}
+	s.ToggleVarExpand(deep)
+	found := false
+	for _, r := range s.FlattenFrameVarTree(s.ActiveFrame()) {
+		if strings.HasPrefix(r.Path, deep+".") && r.Name == "val" {
+			found = true
+			if got, _ := s.EvaluateWatch(r.Expr); got != r.Value {
+				t.Errorf("%s = %s, shown as %s", r.Expr, got, r.Value)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("%s did not open: %v", deep, tree(s))
+	}
+	_ = far
+	value(t, s, "big[400]", "7")
+
+	// A watchpoint can be taken back.
+	_ = s.SyncBreakpoint(s.EntryFile, 27, false, "")
+	if msg := s.AddWatchpoint("n"); !strings.Contains(msg, "Will stop") {
+		t.Fatal(msg)
+	}
+	if msg := s.RemoveWatch("n"); !strings.Contains(msg, "no longer stops") {
+		t.Error(msg)
+	}
+	if msg := s.Continue(); !s.Exited {
+		t.Errorf("it stopped again: %s", msg)
+	}
+}
+
+// TestDelveTellsOfAFatalError checks that the text of an error that the runtime gives up on is
+// told, and that a watched variable that is gone with its function is said to be gone.
+func TestDelveTellsOfAFatalError(t *testing.T) {
+	if missing("dlv") || missing("go") {
+		t.Skip()
+	}
+	src := `package main
+
+func count() int {
+	n := 1
+	m := 2
+	n += m
+	return n
+}
+
+func main() {
+	count()
+	ch := make(chan int)
+	<-ch
+}
+`
+	s := launchWith(t, map[string]string{"main.go": src, "go.mod": "module probe\n\ngo 1.22\n"}, "main.go", []int{5}, nil)
+	at(t, s, s.Continue(), 5)
+	if msg := s.AddWatchpoint("n"); !strings.Contains(msg, "Will stop") {
+		t.Fatal(msg)
+	}
+	_ = s.SyncBreakpoint(s.EntryFile, 5, false, "")
+	var notes []string
+	for i := 0; i < 4 && !s.Exited; i++ {
+		notes = append(notes, s.Continue())
+		if strings.Contains(notes[len(notes)-1], "fatal error") {
+			break
+		}
+	}
+	told := strings.Join(notes, "\n")
+	if !strings.Contains(told, "`n` is gone with its function, and is no longer watched") {
+		t.Errorf("nothing said of the watched variable that is gone:\n%s", told)
+	}
+	if !strings.Contains(told, "fatal error: all goroutines are asleep - deadlock!") {
+		t.Errorf("the fatal error is not told:\n%s", told)
 	}
 }
