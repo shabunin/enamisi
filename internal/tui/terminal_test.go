@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"charm-ide/internal/debugger"
 	"charm-ide/internal/fs"
 	"charm-ide/internal/term"
 	"charm-ide/internal/ui"
@@ -301,4 +302,42 @@ func TestDebuggedProgramHasATerminal(t *testing.T) {
 		t.Fatal("not stopped")
 	}
 	until(t, app, "output", func() bool { return strings.Contains(strings.Join(app.OutputLines, "\n"), "Hi Ann") })
+}
+
+func TestConditionOfABreakpointIsChecked(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	app, root := terminalApp(t, map[string]string{"sum.py": "total = 0\nfor i in range(10):\n    total += i\nprint(total)\n"})
+	file := filepath.Join(root, "sum.py")
+	app.OpenFile(file)
+	app.Render()
+	app.StartDebugger("")
+	until(t, app, "session", func() bool { return app.Debug != nil })
+	t.Cleanup(func() { debugger.SetBreakpointCond(file, 3, "") })
+	app.ActiveBuffer().Cursor.Line = 2
+
+	// One that makes no sense is refused, and leaves no breakpoint behind.
+	app.executeExCommand("cond i ==")
+	if !strings.HasPrefix(app.StatusMsg, "Refused: condition `i ==` at sum.py:3") || app.Breakpoints[file][3] || app.BreakpointConds[file][3] != "" {
+		t.Fatalf("%q, breakpoint %v, condition %q", app.StatusMsg, app.Breakpoints[file][3], app.BreakpointConds[file][3])
+	}
+	app.executeExCommand("cond i == 7")
+	if !strings.Contains(app.StatusMsg, "when `i == 7`") {
+		t.Fatal(app.StatusMsg)
+	}
+	// Nor does it take the place of one that was right.
+	app.executeExCommand("cond i >")
+	if !strings.HasPrefix(app.StatusMsg, "Refused:") || app.BreakpointConds[file][3] != "i == 7" || !app.Breakpoints[file][3] {
+		t.Fatalf("%q, condition %q", app.StatusMsg, app.BreakpointConds[file][3])
+	}
+	press(app, "c")
+	until(t, app, "stop", func() bool { return !app.Debug.Running })
+	if st := app.Debug.CurrentStep(); st.Line != 3 {
+		t.Fatalf("at line %d: %s", st.Line, app.StatusMsg)
+	}
+	if got, _ := app.Debug.EvaluateWatch("total"); got != "21" {
+		t.Errorf("stopped when total is %s, not when i == 7", got)
+	}
+	press(app, "x")
 }

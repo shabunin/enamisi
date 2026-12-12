@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 
 	"charm-ide/internal/analysis"
@@ -283,7 +284,30 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 		Steps:   []DebugStep{firstStep},
 		backend: backend,
 	}
+	if !exited {
+		sess.ConsoleLog = append(sess.ConsoleLog, checkConditions(backend, breakpoints)...)
+	}
 	return sess
+}
+
+// checkConditions sets the breakpoints that have a condition once more, now that the debugger can
+// say what it makes of them. One that it does not take is dropped, and told of: better to stop
+// there each time than never.
+func checkConditions(backend DebugBackend, breakpoints map[string]map[int]bool) (notes []string) {
+	for file, lines := range breakpoints {
+		for line, on := range lines {
+			cond := lookupBreakpointCond(file, line)
+			if !on || cond == "" {
+				continue
+			}
+			if err := backend.SetBreakpoint(file, line, cond); err != nil {
+				_ = backend.SetBreakpoint(file, line, "")
+				notes = append(notes, fmt.Sprintf("Condition `%s` of %s:%d is refused (%v): it stops there every time", cond, filepath.Base(file), line, err))
+			}
+		}
+	}
+	sort.Strings(notes)
+	return notes
 }
 
 func initialConsoleBanner(backendName, stopNote string) string {
@@ -1023,6 +1047,7 @@ func (s *DebugSession) SyncBreakpoint(filePath string, line int, enabled bool, c
 	if s.Breakpoints[filePath] == nil {
 		s.Breakpoints[filePath] = make(map[int]bool)
 	}
+	was, before := s.Breakpoints[filePath][line], lookupBreakpointCond(filePath, line)
 	if enabled {
 		s.Breakpoints[filePath][line] = true
 		SetBreakpointCond(filePath, line, cond)
@@ -1039,7 +1064,17 @@ func (s *DebugSession) SyncBreakpoint(filePath string, line int, enabled bool, c
 	}
 	if enabled {
 		_ = s.backend.ClearBreakpoint(filePath, line)
-		return s.backend.SetBreakpoint(filePath, line, cond)
+		err := s.backend.SetBreakpoint(filePath, line, cond)
+		if err != nil && cond != "" {
+			// A condition that the debugger does not take leaves the breakpoint as it was.
+			SetBreakpointCond(filePath, line, before)
+			if s.Breakpoints[filePath][line] = was; was {
+				_ = s.backend.SetBreakpoint(filePath, line, before)
+			} else {
+				delete(s.Breakpoints[filePath], line)
+			}
+		}
+		return err
 	}
 	return s.backend.ClearBreakpoint(filePath, line)
 }

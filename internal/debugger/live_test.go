@@ -17,6 +17,12 @@ import (
 // launch debugs a file of a new project on a terminal of its own.
 func launch(t *testing.T, active, target string, stops []int, files map[string]string) (*DebugSession, *term.Session) {
 	t.Helper()
+	return launchIn(t, project(t, files), active, target, stops)
+}
+
+// project writes the files of a new project and returns its root.
+func project(t *testing.T, files map[string]string) string {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -26,6 +32,13 @@ func launch(t *testing.T, active, target string, stops []int, files map[string]s
 			t.Fatal(err)
 		}
 	}
+	return root
+}
+
+// launchIn debugs a file of a project on a terminal of its own.
+func launchIn(t *testing.T, root, active, target string, stops []int) (*DebugSession, *term.Session) {
+	t.Helper()
+	var err error
 	o := Options{Root: root, File: filepath.Join(root, active), Target: target, Breakpoints: map[string]map[int]bool{}}
 	for _, line := range stops {
 		if o.Breakpoints[o.File] == nil {
@@ -331,7 +344,74 @@ func twice(x int) int { return 2 * x }
 	if !states["waiting"] || states["goroutine"] {
 		t.Errorf("goroutine states: %v", states)
 	}
+	if msg := s.AddWatchpoint("n"); !strings.Contains(msg, "Will stop") {
+		t.Error(msg)
+	}
+	if msg := s.Continue(); s.Exited || !strings.Contains(msg, "n: 5 -> 10") {
+		t.Errorf("watchpoint: %s", msg)
+	}
+	s.RunConsoleCommand("clearall")
 	bin := s.backend.(*dlvBackend).binFile
 	testClose(t, s)
 	noneLeft(t, "^"+bin)
+}
+
+// TestConditions stops in a loop only when the condition of the breakpoint holds.
+func TestConditions(t *testing.T) {
+	if !term.Supported() {
+		t.Skip()
+	}
+	for _, c := range []struct {
+		tool, file, target string
+		line               int
+		files              map[string]string
+	}{
+		{"python3", "a.py", "", 3, map[string]string{"a.py": "total = 0\nfor i in range(10):\n    total += i\nprint(total)\n"}},
+		{"gdb", "a.c", "", 5, map[string]string{"a.c": "#include <stdio.h>\nint main(void) {\n\tint total = 0;\n\tfor (int i = 0; i < 10; i++)\n\t\ttotal += i;\n\tprintf(\"%d\\n\", total);\n\treturn 0;\n}\n"}},
+		{"dlv", "main.go", "main", 8, map[string]string{"go.mod": "module demo\ngo 1.21\n", "main.go": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\ttotal := 0\n\tfor i := 0; i < 10; i++ {\n\t\ttotal += i\n\t}\n\tfmt.Println(total)\n}\n"}},
+	} {
+		t.Run(c.tool, func(t *testing.T) {
+			if missing(c.tool) || c.tool == "gdb" && missing("cc") || c.tool == "dlv" && missing("go") {
+				t.Skip()
+			}
+			s, _ := launch(t, c.file, c.target, nil, c.files)
+			file := filepath.Join(filepath.Dir(s.EntryFile), c.file)
+			if err := s.SyncBreakpoint(file, c.line, true, "i == 7"); err != nil {
+				t.Fatal(err)
+			}
+			at(t, s, s.Continue(), c.line)
+			value(t, s, "i", "7")
+			value(t, s, "total", "21")
+			// The condition can be changed while the program is stopped.
+			if err := s.SyncBreakpoint(file, c.line, true, "total > 30"); err != nil {
+				t.Fatal(err)
+			}
+			// One that makes no sense is refused, and the breakpoint stays as it was.
+			if err := s.SyncBreakpoint(file, c.line, true, "i =="); err == nil {
+				t.Error("a condition that makes no sense was taken")
+			}
+			if got := lookupBreakpointCond(file, c.line); got != "total > 30" || !s.Breakpoints[file][c.line] {
+				t.Errorf("after a refused condition: %q, set %v", got, s.Breakpoints[file][c.line])
+			}
+			at(t, s, s.Continue(), c.line)
+			value(t, s, "i", "9")
+			if msg := s.Continue(); !s.Exited {
+				t.Errorf("did not run to the end: %s", msg)
+			}
+			SetBreakpointCond(file, c.line, "")
+
+			// One that was set before the program ran is checked when it starts: the program stops
+			// there each time rather than never, and says why.
+			root := project(t, c.files)
+			file = filepath.Join(root, c.file)
+			SetBreakpointCond(file, c.line, "i ==")
+			defer SetBreakpointCond(file, c.line, "")
+			s, _ = launchIn(t, root, c.file, c.target, []int{c.line})
+			if log := strings.Join(s.ConsoleLog, "\n"); !strings.Contains(log, "Condition `i ==` of "+c.file) || !strings.Contains(log, "is refused") {
+				t.Errorf("a refused condition is not told of: %s", log)
+			}
+			at(t, s, s.Continue(), c.line)
+			value(t, s, "i", "0")
+		})
+	}
 }

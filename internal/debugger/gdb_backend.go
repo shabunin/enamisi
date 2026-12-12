@@ -172,6 +172,9 @@ func (g *gdbBackend) SetBreakpoint(filePath string, line int, cond string) error
 		return err
 	}
 	for _, r := range recs {
+		if strings.HasPrefix(r, "^error") {
+			return errors.New(strings.TrimSuffix(strings.TrimSpace(parseMIFields(r)["msg"]), "."))
+		}
 		if strings.HasPrefix(r, "^done") && strings.Contains(r, "bkpt={") {
 			f := parseMIFields(r)
 			if num, nerr := strconv.Atoi(f["number"]); nerr == nil && num > 0 {

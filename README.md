@@ -59,6 +59,12 @@ click Output.
 
 **Debugging** (`Space d`): `n` next, `s` step in, `o` step out, `c` continue or pause, `b` breakpoint,
 `p` print, `x` stop. The code is read-only meanwhile, and the program has a terminal in Output.
+`B`, or `:cond i == 5`, gives the breakpoint of the line a condition, in the language of the program:
+it stops there only when that holds. The debugger that runs checks the condition, and one that it
+cannot make sense of is refused; one set before the program ran is told of when it starts, and
+stops each time rather than never. `e` evaluates an expression, and `Ctrl+W` there keeps it among
+the watches, which are shown anew at each stop; `W`, or `:watchpoint n`, stops the program when a
+variable changes, and says what it was and what it has become.
 
 **Go** is read the way the compiler reads it. Definitions, references, implementations and the call
 hierarchy follow the declaration a name refers to, not its spelling. Completion knows the fields and

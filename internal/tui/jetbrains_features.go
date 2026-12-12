@@ -998,11 +998,23 @@ func (a *App) SetConditionalBreakpoint(filePath string, line1Based int, cond str
 		a.StatusMsg = fmt.Sprintf("Cleared condition on breakpoint at %s:%d", path.Base(filePath), line1Based)
 		return
 	}
+	was, before := a.Breakpoints[filePath][line1Based], a.BreakpointConds[filePath][line1Based]
 	a.Breakpoints[filePath][line1Based] = true
 	a.BreakpointConds[filePath][line1Based] = cond
-	debugger.SetBreakpointCond(filePath, line1Based, cond)
-	if a.Debug != nil && a.Debug.Active && !a.Debug.Exited {
-		_ = a.Debug.SyncBreakpoint(filePath, line1Based, true, cond)
+	if a.Debug == nil || !a.Debug.Active || a.Debug.Exited {
+		debugger.SetBreakpointCond(filePath, line1Based, cond)
+	} else {
+		// The debugger that runs knows whether the condition makes sense where it is set.
+		if err := a.Debug.SyncBreakpoint(filePath, line1Based, true, cond); err != nil {
+			if a.BreakpointConds[filePath][line1Based] = before; before == "" {
+				delete(a.BreakpointConds[filePath], line1Based)
+			}
+			if a.Breakpoints[filePath][line1Based] = was; !was {
+				delete(a.Breakpoints[filePath], line1Based)
+			}
+			a.StatusMsg = fmt.Sprintf("Refused: condition `%s` at %s:%d: %v", cond, path.Base(filePath), line1Based, err)
+			return
+		}
 	}
 	a.StatusMsg = fmt.Sprintf("Set conditional breakpoint ◉ at %s:%d when `%s`", path.Base(filePath), line1Based, cond)
 }

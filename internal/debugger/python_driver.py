@@ -108,7 +108,12 @@ class Debugger(bdb.Bdb):
                 self.clear_break(file, req["line"])
                 error = None
                 if cmd == "set_break":
-                    error = self.set_break(file, req["line"], cond=req.get("cond") or None)
+                    cond = req.get("cond") or None
+                    try:
+                        compile(cond or "0", "<condition>", "eval")
+                        error = self.set_break(file, req["line"], cond=cond)
+                    except SyntaxError as e:
+                        error = "%s in the condition" % e.msg
                 send(event="ack", error=error)
             elif cmd == "set_var":
                 try:
