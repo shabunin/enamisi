@@ -51,7 +51,9 @@ type Buffer struct {
 	EOL              string // line ending used on disk: "\n" or "\r\n" (Lines never contain the "\r")
 	UndoStack        []Snapshot
 	RedoStack        []Snapshot
-	LoadErr          string // why the file could not be loaded for editing; such buffers are never saved
+	LoadErr          string   // why the file could not be loaded for editing; such buffers are never saved
+	Folds            []Fold   // the blocks that are closed, in order and apart from each other
+	foldLines        []string // the lines as they were when the folds were last put right
 	coalescingInsert bool
 	saved            string // content as of the last load or save, used to recompute Dirty on undo
 }
