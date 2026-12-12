@@ -1918,9 +1918,6 @@ func (a *App) renderOverlay() string {
 	case OverlayRecentLocations:
 		return a.renderRecentLocationsOverlay()
 
-	case OverlayDocScanPrompt:
-		return a.renderDocScanPromptOverlay()
-
 	case OverlayDocScanProgress:
 		return a.renderDocScanProgressOverlay()
 	}

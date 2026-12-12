@@ -134,7 +134,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, app.FatalMsg)
 		}
 	}()
-	app.CheckFirstStartDocScan()
+	app.IndexDocsAtFirstStart()
 	app.Render()
 
 	// Listen for terminal resize events and graceful shutdown signals across Unix & Windows

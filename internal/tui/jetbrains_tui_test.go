@@ -325,10 +325,9 @@ func TestZenModeLineNumbers(t *testing.T) {
 	}
 }
 
-func TestFirstStartDocScanPromptAndLiveProgressBar(t *testing.T) {
+func TestFirstStartDocScanAndLiveProgressBar(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cacheDir)
-	t.Setenv("CHARM_IDE_DOC_PROMPT_MARKER", filepath.Join(cacheDir, "doc-prompt-dismissed"))
 
 	root := t.TempDir()
 	ownSettings(t, filepath.Join(root, ".charm-ide-config.json"))
@@ -341,33 +340,31 @@ func TestFirstStartDocScanPromptAndLiveProgressBar(t *testing.T) {
 		Write: func(ansi string) { frames = append(frames, ansi) },
 	}, mainPath)
 
-	// 1. On fresh cache dir, CheckFirstStartDocScan opens the first-start prompt modal
-	if !app.CheckFirstStartDocScan() {
-		t.Fatal("expected CheckFirstStartDocScan to prompt when doc caches have not been scanned yet")
+	// 1. With nothing read yet the scan begins by itself, in the background: no question, no
+	// window over the editor, and a key typed at once goes to the editor.
+	if !app.IndexDocsAtFirstStart() {
+		t.Fatal("the documentation was not read at the first start")
 	}
-	if app.Overlay != OverlayDocScanPrompt {
-		t.Fatalf("expected OverlayDocScanPrompt, got %v", app.Overlay)
+	if !app.DocScan.Active || !app.DocScan.Background || app.Overlay != OverlayNone {
+		t.Fatalf("the first scan is not in the background: active %v, background %v, overlay %q", app.DocScan.Active, app.DocScan.Background, app.Overlay)
 	}
-	app.Render()
-	last := frames[len(frames)-1]
-	if !strings.Contains(last, "First-Start") || !strings.Contains(last, "In Background") {
-		t.Fatalf("expected first-start doc scan prompt modal with In Background option in rendered frame")
+	app.HandleKey("j")
+	if buf := app.ActiveBuffer(); buf == nil || buf.Cursor.Line != 1 {
+		t.Fatal("the first key typed did not reach the editor")
 	}
-
-	// 2. Pressing 's' skips for now without permanently dismissing
-	app.HandleKey("s")
-	if app.Overlay != OverlayNone {
-		t.Fatalf("expected 's' to dismiss prompt overlay, got %v", app.Overlay)
+	app.HandleKey("k")
+	if !app.WaitForDocScan(30 * time.Second) {
+		t.Fatal("the first scan did not end")
 	}
-	if !app.CheckFirstStartDocScan() {
-		t.Fatal("expected Skip for Now to still prompt on next start while caches are missing")
+	if app.IndexDocsAtFirstStart() {
+		t.Fatal("what was read once is read again at the next start")
 	}
 
-	// 3. Pressing 'y' launches async scan with live progress modal + "In Background" button
+	// 2. :rescan-docs reads it all again, with a live progress modal + "In Background" button
 	frames = nil
-	app.HandleKey("y")
+	app.RescanStdlibDocs()
 	if !app.DocScan.Active {
-		t.Fatalf("expected async DocScan.Active == true immediately after pressing y")
+		t.Fatalf("expected async DocScan.Active == true immediately after :rescan-docs")
 	}
 	if app.Overlay != OverlayDocScanProgress {
 		t.Fatalf("expected OverlayDocScanProgress while foreground scanning, got %v", app.Overlay)
@@ -415,22 +412,5 @@ func TestFirstStartDocScanPromptAndLiveProgressBar(t *testing.T) {
 	}
 	if app.DocScan.OverallPct != 100 {
 		t.Fatalf("expected DocScan.OverallPct == 100 after completion, got %d", app.DocScan.OverallPct)
-	}
-
-	// 5. After scanning, caches exist on disk so CheckFirstStartDocScan no longer prompts!
-	if app.CheckFirstStartDocScan() {
-		t.Fatal("expected CheckFirstStartDocScan to return false once doc caches are built")
-	}
-
-	// 6. Verify 'n' (Don't Ask Again) persists dismissal even on a brand new empty cache dir
-	emptyCache2 := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", emptyCache2)
-	t.Setenv("CHARM_IDE_DOC_PROMPT_MARKER", filepath.Join(emptyCache2, "doc-prompt-dismissed"))
-	if !app.CheckFirstStartDocScan() {
-		t.Fatal("expected prompt on second empty cache dir")
-	}
-	app.HandleKey("n")
-	if app.CheckFirstStartDocScan() {
-		t.Fatal("expected 'n' (Don't Ask Again) to permanently suppress future first-start prompts")
 	}
 }

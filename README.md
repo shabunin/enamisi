@@ -104,7 +104,9 @@ are not imported yet, adding the import when you accept. While you type a call i
 above the cursor; the types that `:=` leaves out are shown after the line (`inlay_hints`), and names
 are colored by what they are (`semantic_highlight`). The packages of a project are loaded in the
 background when it is opened, which takes a second or so; until then these features fall back to an
-index of names.
+index of names. The documentation of the Go, Python and C that are installed is read once, at the
+first start, in the background: a second or two, with the progress in the status line.
+`:rescan-docs` reads it again.
 
 **Problems in Go** come from what knows, not from guesses. While you type, the errors are those of
 the parser and of the type checker, which are the compiler's; `Enter` fixes the plain ones: a

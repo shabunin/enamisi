@@ -58,7 +58,6 @@ const (
 	OverlayTodosBookmarks   OverlayMode = "todos-bookmarks"
 	OverlayBreakpoints      OverlayMode = "breakpoints"
 	OverlayRecentLocations  OverlayMode = "recent-locations"
-	OverlayDocScanPrompt    OverlayMode = "doc-scan-prompt"
 	OverlayDocScanProgress  OverlayMode = "doc-scan-progress"
 	OverlayBgTasks          OverlayMode = "bg-tasks"
 )

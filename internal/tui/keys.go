@@ -252,10 +252,6 @@ func (a *App) handleOverlayKey(raw string) {
 		a.handleRecentLocationsKey(raw)
 		return
 
-	case OverlayDocScanPrompt:
-		a.handleDocScanPromptKey(raw)
-		return
-
 	case OverlayDocScanProgress:
 		a.handleDocScanProgressKey(raw)
 		return

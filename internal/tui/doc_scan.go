@@ -24,8 +24,8 @@ type DocScanStageState struct {
 	Weight  float64
 }
 
-// DocScanState stores live async progress bar state, background mode flag,
-// and first-start prompt choices for workspace + library + stdlib scanning.
+// DocScanState stores live async progress bar state and the background mode flag
+// for workspace + library + stdlib scanning.
 type DocScanState struct {
 	Active       bool
 	Background   bool // true when user clicked "In Background" (IntelliJ-style status bar progress)
@@ -38,67 +38,19 @@ type DocScanState struct {
 	CurrentItem  string
 	TotalSymbols int
 	Stages       []DocScanStageState
-	PromptItems  []analysis.DocCacheItemStatus
-	PromptIdx    int // 0 = Scan Now, 1 = Scan in Background, 2 = Skip for now, 3 = Don't ask again
 }
 
 var docSpinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
-// CheckFirstStartDocScan inspects persistent doc caches on startup.
-// If any installed toolchain's documentation cache has not been built yet (and the user hasn't
-// dismissed the prompt permanently), it opens OverlayDocScanPrompt and returns true.
-func (a *App) CheckFirstStartDocScan() bool {
-	if analysis.IsDocPromptDismissed() {
+// IndexDocsAtFirstStart reads the documentation of the toolchains that are installed, if it was
+// not read before, and says whether it began to. It takes a second or two and is kept on disk, so
+// nothing is asked: the progress is in the status line and the editor takes keys meanwhile.
+func (a *App) IndexDocsAtFirstStart() bool {
+	if len(analysis.InspectDocCaches(a.FS).MissingAvailable()) == 0 {
 		return false
 	}
-	summary := analysis.InspectDocCaches(a.FS)
-	missing := summary.MissingAvailable()
-	if len(missing) == 0 {
-		return false
-	}
-	a.DocScan.PromptItems = summary.Items
-	a.DocScan.PromptIdx = 0
-	a.Overlay = OverlayDocScanPrompt
-	a.StatusMsg = fmt.Sprintf("Index %d toolchain doc cache(s)? Enter scan · b background · Esc skip", len(missing))
+	a.StartAsyncDocScan(true)
 	return true
-}
-
-func (a *App) handleDocScanPromptKey(raw string) {
-	switch raw {
-	case "y", "Y":
-		a.Overlay = OverlayNone
-		a.StartAsyncDocScan(false)
-	case "b", "B":
-		a.Overlay = OverlayNone
-		a.StartAsyncDocScan(true)
-	case "s", "S", "q", "\x1b":
-		a.Overlay = OverlayNone
-		a.StatusMsg = "Skipped doc scan (:rescan-docs)"
-	case "n", "N":
-		_ = analysis.SetDocPromptDismissed(true)
-		a.Overlay = OverlayNone
-		a.StatusMsg = "Doc scan prompt disabled (:rescan-docs)"
-	case "j", "\x1b[B", "l", "\x1b[C", "\t":
-		a.DocScan.PromptIdx = (a.DocScan.PromptIdx + 1) % 4
-	case "k", "\x1b[A", "h", "\x1b[D":
-		a.DocScan.PromptIdx = (a.DocScan.PromptIdx + 3) % 4
-	case "\r", "\n":
-		switch a.DocScan.PromptIdx {
-		case 0:
-			a.Overlay = OverlayNone
-			a.StartAsyncDocScan(false)
-		case 1:
-			a.Overlay = OverlayNone
-			a.StartAsyncDocScan(true)
-		case 2:
-			a.Overlay = OverlayNone
-			a.StatusMsg = "Skipped doc scan (:rescan-docs)"
-		case 3:
-			_ = analysis.SetDocPromptDismissed(true)
-			a.Overlay = OverlayNone
-			a.StatusMsg = "Doc scan prompt disabled (:rescan-docs)"
-		}
-	}
 }
 
 // SendDocScanToBackground moves an active scan modal into the status bar so the user
@@ -129,58 +81,6 @@ func (a *App) handleDocScanProgressKey(raw string) {
 	case "b", "B", "\r", "\n", "\x1b", "q":
 		a.SendDocScanToBackground()
 	}
-}
-
-func (a *App) renderDocScanPromptOverlay() string {
-	w := minInt(84, a.Cols-4)
-	h := 14
-	x := maxInt(1, (a.Cols-w)/2)
-	y := maxInt(2, (a.Rows-h)/2)
-
-	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, " First-Start Toolchain Scan ", func(innerW, innerH int) []string {
-		rows := []string{
-			" \x1b[1;38;5;255mIndex toolchain docs & library headers for Hover (K) and Go-to-Def (gd)?\x1b[0m",
-			" \x1b[38;5;245mCaches locally to ~/.cache/charm-ide and runs in the background.\x1b[0m",
-			ui.HorizontalRule(innerW, ""),
-		}
-		for _, it := range a.DocScan.PromptItems {
-			var badge, status string
-			switch {
-			case !it.Available:
-				badge = "\x1b[38;5;240m–\x1b[0m"
-				status = "\x1b[38;5;240mnot installed\x1b[0m"
-			case it.Cached:
-				badge = "\x1b[1;38;5;114m✓\x1b[0m"
-				status = "\x1b[38;5;114mcached\x1b[0m"
-			default:
-				badge = "\x1b[1;38;5;214m○\x1b[0m"
-				status = "\x1b[38;5;214mready to scan\x1b[0m"
-			}
-			rows = append(rows, fmt.Sprintf("  %s  \x1b[1;38;5;81m%-18s\x1b[0m  %s", badge, it.Label, status))
-		}
-		rows = append(rows, ui.HorizontalRule(innerW, ""))
-
-		opts := []string{
-			"[y] Scan Now",
-			"[b] In Background",
-			"[s] Skip",
-			"[n] Don't Ask",
-		}
-		var btnParts []string
-		for i, lbl := range opts {
-			if i == a.DocScan.PromptIdx {
-				btnParts = append(btnParts, ui.Badge(lbl, ui.VariantPrimary))
-			} else {
-				btnParts = append(btnParts, "\x1b[38;5;250m "+lbl+" \x1b[0m")
-			}
-		}
-		rows = append(rows, " "+strings.Join(btnParts, " "))
-		rows = append(rows, "")
-		rows = append(rows, " \x1b[38;5;244m←/→ choose · Enter confirm · b run in background\x1b[0m")
-		return rows
-	})
-	return out.String()
 }
 
 func (a *App) initDocScanProgress(summary analysis.DocCacheSummary, background bool) uint64 {
@@ -229,7 +129,6 @@ func (a *App) initDocScanProgress(summary analysis.DocCacheSummary, background b
 		ActiveStage: "Workspace",
 		CurrentItem: "initializing async indexer...",
 		Stages:      stages,
-		PromptItems: summary.Items,
 	}
 	return id
 }

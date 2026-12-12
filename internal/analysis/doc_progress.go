@@ -2,8 +2,6 @@ package analysis
 
 import (
 	"os"
-	"path/filepath"
-	"strings"
 
 	"charm-ide/internal/fs"
 )
@@ -94,33 +92,4 @@ func InspectDocCaches(fsys fs.FileSystem) DocCacheSummary {
 			},
 		},
 	}
-}
-
-func docPromptDismissedMarkerPath() string {
-	if custom := strings.TrimSpace(os.Getenv("CHARM_IDE_DOC_PROMPT_MARKER")); custom != "" {
-		return custom
-	}
-	return nativeCachePath("doc-prompt-dismissed")
-}
-
-// IsDocPromptDismissed reports whether the user previously chose "Don't ask again" for the first-start doc scan prompt.
-func IsDocPromptDismissed() bool {
-	_, err := os.Stat(docPromptDismissedMarkerPath())
-	return err == nil
-}
-
-// SetDocPromptDismissed persists (or clears) the "Don't ask again" choice for the first-start doc scan prompt.
-func SetDocPromptDismissed(dismissed bool) error {
-	p := docPromptDismissedMarkerPath()
-	if !dismissed {
-		err := os.Remove(p)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(p, []byte("dismissed\n"), 0o644)
 }
