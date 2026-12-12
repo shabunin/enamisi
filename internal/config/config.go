@@ -43,9 +43,12 @@ type Config struct {
 	LiveDiagnostics bool `json:"live_diagnostics"`
 	CodeInspections bool `json:"code_inspections"`
 	// StyleInspections adds the suggestions that are a matter of taste to the inspections.
-	StyleInspections bool   `json:"style_inspections"`
-	AutoSaveOnRun    bool   `json:"auto_save_on_run"`
-	PreferDebugger   string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
+	StyleInspections bool `json:"style_inspections"`
+	// Gopls says how gopls is used for more findings in Go, if it is installed: "off"; "save",
+	// started for a check and ended after it; "live", kept running.
+	Gopls          string `json:"gopls"`
+	AutoSaveOnRun  bool   `json:"auto_save_on_run"`
+	PreferDebugger string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
 
 	FuzzSeconds int `json:"fuzz_seconds"` // how long :fuzz runs
 
@@ -67,6 +70,9 @@ var ValidLineNumberModes = []string{"absolute", "relative", "hybrid", "off"}
 
 // ValidDebuggers lists supported debugger backend preferences.
 var ValidDebuggers = []string{"auto", "dlv", "gdb", "lldb"}
+
+// ValidGoplsModes lists the ways gopls is used: not at all, for a check at a time, kept running.
+var ValidGoplsModes = []string{"off", "save", "live"}
 
 // Default returns the canonical out-of-the-box CharmIDE configuration.
 func Default() Config {
@@ -96,6 +102,7 @@ func Default() Config {
 		CodeInspections:        true,
 		AutoSaveOnRun:          true,
 		PreferDebugger:         "auto",
+		Gopls:                  "off",
 	}
 }
 
@@ -142,6 +149,9 @@ func (c *Config) Normalize() {
 		if c.BottomHeight > 24 {
 			c.BottomHeight = 24
 		}
+	}
+	if !containsStr(ValidGoplsModes, c.Gopls) {
+		c.Gopls = "off"
 	}
 	if !containsStr(ValidDebuggers, c.PreferDebugger) {
 		c.PreferDebugger = "auto"
@@ -318,6 +328,7 @@ func Specs() []SettingSpec {
 		{Key: "code_inspections", Label: "Code Inspections", Category: "Toolchain", Type: "bool", Description: "Run the go vet and modernize analyzers on the package after saving"},
 		{Key: "style_inspections", Label: "Style Inspections", Category: "Toolchain", Type: "bool", Description: "Also suggest matters of taste: field order, context first, %w in fmt.Errorf"},
 		{Key: "auto_save_on_run", Label: "Auto-Save on Run", Category: "Toolchain", Type: "bool", Description: "Save buffer before Run, Debug, or Test"},
+		{Key: "gopls", Label: "gopls", Category: "Toolchain", Type: "enum", Options: ValidGoplsModes, Description: "More Go findings from gopls, if installed: off; save (runs for a check, keeps no memory); live (stays running, answers sooner)"},
 		{Key: "prefer_debugger", Label: "Debugger", Category: "Toolchain", Type: "enum", Options: ValidDebuggers, Description: "auto, dlv, gdb, or lldb"},
 		{Key: "fuzz_seconds", Label: "Fuzzing Time", Category: "Toolchain", Type: "int", Min: 1, Max: maxFuzzSeconds, Step: 5, Description: "Seconds that :fuzz looks for failing inputs"},
 
@@ -434,6 +445,8 @@ func (c *Config) GetString(key string) (string, bool) {
 		return strconv.FormatBool(c.LiveDiagnostics), true
 	case "auto_save_on_run":
 		return strconv.FormatBool(c.AutoSaveOnRun), true
+	case "gopls":
+		return c.Gopls, true
 	case "prefer_debugger":
 		return c.PreferDebugger, true
 	default:
@@ -634,6 +647,11 @@ func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
 			return key, "", err
 		}
 		c.AutoSaveOnRun = b
+	case "gopls":
+		if !containsStr(ValidGoplsModes, val) {
+			return key, "", fmt.Errorf("gopls must be one of %s", strings.Join(ValidGoplsModes, ", "))
+		}
+		c.Gopls = val
 	case "prefer_debugger":
 		if !containsStr(ValidDebuggers, val) {
 			return key, "", fmt.Errorf("prefer_debugger must be one of %s", strings.Join(ValidDebuggers, ", "))

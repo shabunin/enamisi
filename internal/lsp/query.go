@@ -1,4 +1,4 @@
-package clangd
+package lsp
 
 import (
 	"context"
@@ -25,9 +25,16 @@ type TextEdit struct {
 	NewText string `json:"newText"`
 }
 
-// WorkspaceEdit replaces parts of files, by URI.
+// WorkspaceEdit replaces parts of files, by URI. Servers write it in one of two ways.
 type WorkspaceEdit struct {
-	Changes map[string][]TextEdit `json:"changes"`
+	Changes         map[string][]TextEdit `json:"changes"`
+	DocumentChanges []struct {
+		Kind         string `json:"kind"` // set when a file is created, renamed or deleted
+		TextDocument struct {
+			URI string `json:"uri"`
+		} `json:"textDocument"`
+		Edits []TextEdit `json:"edits"`
+	} `json:"documentChanges"`
 }
 
 func (w WorkspaceEdit) byPath() map[string][]TextEdit {
@@ -35,7 +42,25 @@ func (w WorkspaceEdit) byPath() map[string][]TextEdit {
 	for uri, edits := range w.Changes {
 		out[fromURI(uri)] = edits
 	}
+	for _, change := range w.DocumentChanges {
+		if change.Kind == "" {
+			path := fromURI(change.TextDocument.URI)
+			out[path] = append(out[path], change.Edits...)
+		}
+	}
 	return out
+}
+
+// only returns the edits of w if all that it changes is the text of the file at path.
+func (w WorkspaceEdit) only(path string) ([]TextEdit, bool) {
+	for _, change := range w.DocumentChanges {
+		if change.Kind != "" {
+			return nil, false
+		}
+	}
+	by := w.byPath()
+	edits, ok := by[path]
+	return edits, ok && len(by) == 1
 }
 
 // Apply returns a text with edits made, which refer to the text as it was.
@@ -325,6 +350,17 @@ type Diagnostic struct {
 	Source   string          `json:"source"`
 	Message  string          `json:"message"`
 	Actions  []Action        `json:"codeActions"`
+
+	wire json.RawMessage // as the server wrote it, to tell it which one is meant
+}
+
+func (d *Diagnostic) UnmarshalJSON(b []byte) error {
+	type plain Diagnostic
+	if err := json.Unmarshal(b, (*plain)(d)); err != nil {
+		return err
+	}
+	d.wire = append(json.RawMessage(nil), b...)
+	return nil
 }
 
 // Diagnostics returns what is wrong with a file, and the content that is true of. It fails if that
@@ -340,7 +376,7 @@ func (c *Client) Diagnostics(path string) (list []Diagnostic, content string, ok
 	return f.list, t.content, true
 }
 
-// Action is a change that clangd can make.
+// Action is a change that the server can make.
 type Action struct {
 	Title   string          `json:"title"`
 	Kind    string          `json:"kind"`

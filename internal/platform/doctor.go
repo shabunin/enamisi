@@ -112,6 +112,11 @@ func RunDoctor() *DoctorReport {
 		add(DoctorCheck{Category: "Go Toolchain", Name: "GOROOT/src", Status: StatusMissing, Required: false, Detail: "Set GOROOT or install Go stdlib sources for live K hover & gd"})
 	}
 
+	if bin := ResolveTool("gopls"); bin != "" {
+		add(DoctorCheck{Category: "Go Toolchain", Name: "gopls", Status: StatusOK, Required: false, Path: bin, Version: ToolVersion(bin, "version"), Detail: "More findings in Go, if the gopls setting asks for it"})
+	} else {
+		add(DoctorCheck{Category: "Go Toolchain", Name: "gopls", Status: StatusOptional, Required: false, Detail: "More findings in Go: staticcheck, unused parameters, deprecated calls (go install golang.org/x/tools/gopls@latest)"})
+	}
 	dlvBin := ResolveTool("dlv")
 	if dlvBin != "" {
 		add(DoctorCheck{Category: "Go Toolchain", Name: "dlv", Status: StatusOK, Required: false, Path: dlvBin, Version: ToolVersion(dlvBin, "version")})

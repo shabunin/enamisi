@@ -116,6 +116,7 @@ func main() {
 		app.CancelBgJobs()
 		app.CloseTerminals()
 		analysis.StopClangd()
+		analysis.StopGopls()
 		analysis.StopJedi()
 		if app.Debug != nil {
 			app.Debug.Close()

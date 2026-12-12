@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -336,8 +337,16 @@ func (a *App) scheduleGoVet(fp string) {
 			fsys, root, style := a.FS, a.ProjectRoot, a.Settings.StyleInspections
 			unsaved := a.unsavedBuffers()
 			src := a.readCurrentContent(fp)
+			gopls, goFiles := a.Settings.Gopls, []string(nil)
+			if goAsm {
+				gopls = analysis.GoplsOff
+			}
+			if gopls == analysis.GoplsLive {
+				goFiles = a.goplsFiles()
+			}
 			a.background("inspections", func() {
 				found := analysis.AnalyzeGoVet(fsys, root, fp, src, unsaved, style)
+				defer a.askGopls(gopls, root, fp, src, unsaved, goFiles, found[fp])
 				texts := make(map[string]string, len(found))
 				for file := range found {
 					if content, ok := unsaved[file]; ok {
@@ -378,6 +387,47 @@ func (a *App) scheduleGoVet(fp string) {
 			})
 		})
 	})
+}
+
+// askGopls adds what gopls finds in a file to what our analyzers found, if the user wants it. It
+// takes longer than they do, so it comes after them. It is called in the background.
+func (a *App) askGopls(mode, root, fp, src string, unsaved map[string]string, goFiles []string, ours []analysis.Diagnostic) {
+	more := analysis.GoplsFindings(mode, root, fp, src, unsaved, goFiles, ours)
+	if len(more) == 0 {
+		return
+	}
+	a.PostAsync(func() {
+		// It holds for the text it was asked about, whatever was asked since.
+		v, ok := a.VetDiagnostics[fp]
+		if ok && v.src != src || !ok && a.readCurrentContent(fp) != src {
+			return
+		}
+		diags := slices.DeleteFunc(slices.Clone(v.diags), func(d analysis.Diagnostic) bool { return strings.HasPrefix(d.Code, "GOPLS-") })
+		if a.VetDiagnostics == nil {
+			a.VetDiagnostics = make(map[string]vetResult)
+		}
+		a.VetDiagnostics[fp] = vetResult{src: src, diags: append(diags, more...)}
+		if a.Settings.LiveDiagnostics {
+			a.Diagnostics[fp] = a.withInspections(fp, a.Diagnostics[fp])
+		}
+		a.Render()
+	})
+}
+
+// goplsFiles lists the files of the project that gopls reads, for it to be told which changed.
+func (a *App) goplsFiles() []string {
+	var out []string
+	for _, fp := range a.Files {
+		switch path.Base(fp) {
+		case "go.mod", "go.sum", "go.work":
+			out = append(out, fp)
+		default:
+			if strings.HasSuffix(fp, ".go") {
+				out = append(out, fp)
+			}
+		}
+	}
+	return out
 }
 
 // inspectOnOpen runs the inspections on a file that is opened, unless they ran on what it holds.

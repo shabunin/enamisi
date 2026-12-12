@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -380,6 +381,21 @@ func (a *App) applySettingSideEffect(key string) {
 		}
 	case "prefer_debugger":
 		debugger.PreferredBackend = a.Settings.PreferDebugger
+	case "gopls":
+		// What it found goes with it, and is asked for again in the new way.
+		if a.Settings.Gopls != analysis.GoplsLive {
+			analysis.StopGopls()
+		}
+		theirs := func(d analysis.Diagnostic) bool { return strings.HasPrefix(d.Code, "GOPLS-") }
+		for fp, v := range a.VetDiagnostics {
+			v.diags = slices.DeleteFunc(slices.Clone(v.diags), theirs)
+			a.VetDiagnostics[fp] = v
+		}
+		for fp, list := range a.Diagnostics {
+			a.Diagnostics[fp] = slices.DeleteFunc(slices.Clone(list), theirs)
+		}
+		a.vetChecked = nil // every file is looked at again when it is opened
+		a.scheduleGoVet(a.ActiveFile)
 	}
 }
 

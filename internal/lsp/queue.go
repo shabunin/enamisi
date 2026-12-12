@@ -1,4 +1,4 @@
-package clangd
+package lsp
 
 import (
 	"errors"
@@ -6,7 +6,7 @@ import (
 	"sync"
 )
 
-// queue holds what is yet to be written to clangd, so that nobody has to wait for it to read.
+// queue holds what is yet to be written to the server, so that nobody has to wait for it to read.
 type queue struct {
 	mu     sync.Mutex
 	more   *sync.Cond
@@ -15,10 +15,10 @@ type queue struct {
 	closed bool
 }
 
-// mostQueued is how many bytes may wait before clangd is taken to be stuck.
+// mostQueued is how many bytes may wait before the server is taken to be stuck.
 const mostQueued = 64 << 20
 
-var errStuck = errors.New("clangd does not respond")
+var errStuck = errors.New("the language server does not respond")
 
 func newQueue() *queue {
 	q := &queue{}

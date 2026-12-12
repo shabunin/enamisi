@@ -1,5 +1,6 @@
-// Package clangd asks clangd, the language server for C, what code means.
-package clangd
+// Package lsp asks a language server what code means: clangd for C, and gopls for what more it
+// finds wrong with Go.
+package lsp
 
 import (
 	"bufio"
@@ -19,12 +20,35 @@ import (
 	"time"
 )
 
-// keepOpen is how many files clangd is told to keep in memory.
+// keepOpen is how many files the server is told to keep in memory.
 const keepOpen = 16
 
-// Client is a running clangd. Its methods may be called from any goroutine.
+// Server is a language server to run.
+type Server struct {
+	Argv     []string // the program and its arguments
+	Language string   // of the files it is told of, as the protocol names it
+	Options  any      // its own settings, if it has any
+	Pull     bool     // it is asked what is wrong with a file, and waited for: see Check
+}
+
+// Clangd is clangd, the server for C, at bin.
+func Clangd(bin string) Server {
+	return Server{Language: "c", Argv: []string{bin, "--background-index", "--completion-style=detailed",
+		"--completion-parse=always", // and no guesses until it has read the headers
+		"--header-insertion=iwyu",
+		"--limit-results=100", "--log=error", "-j=" + strconv.Itoa(max(2, runtime.NumCPU()/2))}}
+}
+
+// Gopls is gopls, the server for Go, at bin. It is asked only for what its analyzers find.
+func Gopls(bin string) Server {
+	return Server{Language: "go", Argv: []string{bin, "serve"}, Pull: true, Options: map[string]any{"pullDiagnostics": true}}
+}
+
+// Client is a running server. Its methods may be called from any goroutine.
 type Client struct {
 	onDiagnostics func(path string)
+	server        Server
+	utf16         bool // columns are counted the way the protocol does by default, not in bytes
 
 	root  string
 	cmd   *exec.Cmd
@@ -48,7 +72,7 @@ type Client struct {
 	applyMu sync.Mutex // held while a command runs that changes files
 }
 
-// doc is a file as clangd was told it is.
+// doc is a file as the server was told it is.
 type doc struct {
 	text    string
 	stamp   string // of the file on disk, if the text came from there
@@ -71,16 +95,13 @@ type reply struct {
 	err    error
 }
 
-// ErrNotRunning says that clangd is not there to be asked.
-var ErrNotRunning = errors.New("clangd is not running")
+// ErrNotRunning says that the server is not there to be asked.
+var ErrNotRunning = errors.New("the language server is not running")
 
-// Start runs clangd for a project. It takes a moment until it answers. onDiagnostics is called, on
-// any goroutine, when there is news of what is wrong with a file.
-func Start(bin, root string, onDiagnostics func(path string)) (*Client, error) {
-	cmd := exec.Command(bin, "--background-index", "--completion-style=detailed",
-		"--completion-parse=always", // and no guesses until it has read the headers
-		"--header-insertion=iwyu",
-		"--limit-results=100", "--log=error", "-j="+strconv.Itoa(max(2, runtime.NumCPU()/2)))
+// Start runs a server for a project. It takes a moment until it answers. onDiagnostics, if given,
+// is called on any goroutine when there is news of what is wrong with a file.
+func Start(server Server, root string, onDiagnostics func(path string)) (*Client, error) {
+	cmd := exec.Command(server.Argv[0], server.Argv[1:]...)
 	cmd.Dir = root
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -94,7 +115,7 @@ func Start(bin, root string, onDiagnostics func(path string)) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{
-		onDiagnostics: onDiagnostics, root: root, cmd: cmd, queue: newQueue(),
+		onDiagnostics: onDiagnostics, server: server, root: root, cmd: cmd, queue: newQueue(),
 		ready: make(chan struct{}), docs: map[string]*doc{}, sent: map[string]string{}, seen: map[string]string{},
 		waiting: map[int]chan reply{}, texts: map[string]text{}, found: map[string]findings{},
 	}
@@ -109,20 +130,20 @@ func Start(bin, root string, onDiagnostics func(path string)) (*Client, error) {
 	return c, nil
 }
 
-// Stop ends clangd.
+// Stop ends the server.
 func (c *Client) Stop() {
 	c.fail(ErrNotRunning)
 	time.AfterFunc(5*time.Second, func() { _ = c.cmd.Process.Kill() })
 }
 
-// Running reports whether clangd can still be asked.
+// Running reports whether the server can still be asked.
 func (c *Client) Running() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.err == nil
 }
 
-// Ready reports whether clangd has started.
+// Ready reports whether the server has started.
 func (c *Client) Ready() bool {
 	select {
 	case <-c.ready:
@@ -154,8 +175,16 @@ func (c *Client) initialize() {
 			},
 		},
 	}
+	if c.server.Options != nil {
+		params["initializationOptions"] = c.server.Options
+	}
+	if c.server.Pull {
+		params["capabilities"].(map[string]any)["textDocument"].(map[string]any)["diagnostic"] = map[string]any{}
+	}
 	var result struct {
-		Capabilities struct {
+		OffsetEncoding string // as clangd says it
+		Capabilities   struct {
+			PositionEncoding       string
 			SemanticTokensProvider struct {
 				Legend struct{ TokenTypes, TokenModifiers []string }
 			}
@@ -174,6 +203,7 @@ func (c *Client) initialize() {
 	}
 	c.mu.Lock()
 	c.legend.types, c.legend.mods = result.Capabilities.SemanticTokensProvider.Legend.TokenTypes, result.Capabilities.SemanticTokensProvider.Legend.TokenModifiers
+	c.utf16 = result.Capabilities.PositionEncoding != "utf-8" && result.OffsetEncoding != "utf-8"
 	c.mu.Unlock()
 	c.out.Lock()
 	c.notify("initialized", struct{}{})
@@ -228,7 +258,7 @@ func (c *Client) begin(before func(), method string, params any) (chan reply, in
 	return ch, id
 }
 
-// call asks clangd something about the given files.
+// call asks the server something about the given files.
 func (c *Client) call(ctx context.Context, files Files, method string, params, result any) error {
 	select {
 	case <-c.ready:
@@ -253,7 +283,7 @@ func (c *Client) call(ctx context.Context, files Files, method string, params, r
 	}
 }
 
-// fail notes that clangd is gone.
+// fail notes that the server is gone.
 func (c *Client) fail(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -267,7 +297,7 @@ func (c *Client) fail(err error) {
 	}
 }
 
-// read takes what clangd says.
+// read takes what the server says.
 func (c *Client) read(r io.Reader) {
 	in := bufio.NewReaderSize(r, 1<<16)
 	for {
@@ -353,7 +383,7 @@ func (c *Client) handle(m message) {
 // Files are the contents of files that are being edited, by path.
 type Files map[string]string
 
-// sync tells clangd what the files are like. Those that it was told of before, and that are not
+// sync tells the server what the files are like. Those that it was told of before, and that are not
 // among them any more, are as they are on disk. c.out is held.
 func (c *Client) sync(files Files) {
 	c.clock++
@@ -391,7 +421,7 @@ func (c *Client) sync(files Files) {
 	}
 }
 
-// put tells clangd what a file is like.
+// put tells the server what a file is like.
 func (c *Client) put(path, content, stamp string) {
 	d := c.docs[path]
 	switch {
@@ -399,7 +429,7 @@ func (c *Client) put(path, content, stamp string) {
 		d = &doc{text: content, version: 1}
 		c.docs[path] = d
 		c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{
-			"uri": toURI(path), "languageId": "c", "version": d.version, "text": content}})
+			"uri": toURI(path), "languageId": c.server.Language, "version": d.version, "text": content}})
 	case d.text != content:
 		d.text = content
 		d.version++
@@ -422,7 +452,7 @@ func (c *Client) close(path string) {
 	c.notify("textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": toURI(path)}})
 }
 
-// Open has clangd read files ahead of questions about them.
+// Open has the server read files ahead of questions about them.
 func (c *Client) Open(files Files) {
 	<-c.ready
 	c.out.Lock()

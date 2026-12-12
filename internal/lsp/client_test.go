@@ -1,4 +1,4 @@
-package clangd
+package lsp
 
 import (
 	"context"
@@ -26,7 +26,7 @@ func script(t *testing.T, body string) string {
 const greeting = `printf 'Content-Length: 38\r\n\r\n{"id":1,"jsonrpc":"2.0","result":{  }}'`
 
 func TestClangdThatIsStuck(t *testing.T) {
-	c, err := Start(script(t, greeting+"\nexec sleep 60"), t.TempDir(), nil)
+	c, err := Start(Clangd(script(t, greeting+"\nexec sleep 60")), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestClangdThatIsStuck(t *testing.T) {
 
 func TestClangdThatFails(t *testing.T) {
 	for _, body := range []string{"exit 1", greeting + "\nexit 1", "echo nonsense; echo; echo more"} {
-		c, err := Start(script(t, body), t.TempDir(), nil)
+		c, err := Start(Clangd(script(t, body)), t.TempDir(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}

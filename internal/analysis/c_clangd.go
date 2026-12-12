@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"charm-ide/internal/cbuild"
-	"charm-ide/internal/clangd"
 	"charm-ide/internal/fs"
+	"charm-ide/internal/lsp"
 	"charm-ide/internal/platform"
 )
 
@@ -30,7 +30,7 @@ var clangds struct {
 }
 
 type cServer struct {
-	client  *clangd.Client
+	client  *lsp.Client
 	started time.Time
 	starts  int
 }
@@ -59,7 +59,7 @@ func StopClangd() {
 }
 
 // clangdFor returns the clangd of a project, which is started if it is not running, or nil.
-func clangdFor(root string) *clangd.Client {
+func clangdFor(root string) *lsp.Client {
 	clangds.mu.Lock()
 	defer clangds.mu.Unlock()
 	if !clangds.on {
@@ -86,7 +86,7 @@ func clangdFor(root string) *clangd.Client {
 	}
 	s.started = time.Now()
 	s.starts++
-	s.client, _ = clangd.Start(bin, root, clangds.news)
+	s.client, _ = lsp.Start(lsp.Clangd(bin), root, clangds.news)
 	return s.client
 }
 
@@ -170,11 +170,11 @@ func InvalidateC(root string) {
 
 // cQuery is a question about a C file.
 type cQuery struct {
-	*clangd.Client
+	*lsp.Client
 	ctx   context.Context
-	files clangd.Files
+	files lsp.Files
 	file  string
-	at    clangd.Position
+	at    lsp.Position
 }
 
 // answerWithin is how long a question to clangd may hold up the one who asks, unless Sem.Wait says
@@ -193,7 +193,7 @@ func (s Sem) clangd(file, src string, line, col int) (*cQuery, context.CancelFun
 	if argv := cCommand(file); argv != nil {
 		client.Commands(map[string][]string{file: argv})
 	}
-	q := &cQuery{Client: client, file: file, at: clangd.Position{Line: line, Col: col}, files: clangd.Files{file: src}}
+	q := &cQuery{Client: client, file: file, at: lsp.Position{Line: line, Col: col}, files: lsp.Files{file: src}}
 	for fp, content := range s.Unsaved {
 		if fp != file && DetectLang(fp) == LangC {
 			q.files[fp] = content
@@ -232,7 +232,7 @@ func (q *cQuery) preview() func(file string, line int) string {
 }
 
 // symbolAt returns a place as a symbol to go to.
-func (q *cQuery) symbolAt(list []clangd.Location, err error) *Symbol {
+func (q *cQuery) symbolAt(list []lsp.Location, err error) *Symbol {
 	if err != nil || len(list) == 0 {
 		return nil
 	}
@@ -379,22 +379,22 @@ func (q *cQuery) complete() ([]CompletionItem, error) {
 		params, callable := strings.CutPrefix(label, c.Filter)
 		callable = callable && strings.HasPrefix(params, "(")
 		switch c.Kind {
-		case clangd.KindFunction:
+		case lsp.KindFunction:
 			it.Kind = SymFunc
-		case clangd.KindText:
+		case lsp.KindText:
 			it.Kind = SymConst
 			if it.Detail == "" {
 				it.Detail = "macro"
 			}
-		case clangd.KindField:
+		case lsp.KindField:
 			it.Kind = SymField
-		case clangd.KindEnumMember:
+		case lsp.KindEnumMember:
 			it.Kind = SymConst
-		case clangd.KindStruct, clangd.KindClass, clangd.KindEnum:
+		case lsp.KindStruct, lsp.KindClass, lsp.KindEnum:
 			it.Kind = SymType
-		case clangd.KindKeyword:
+		case lsp.KindKeyword:
 			it.Kind, it.Detail = SymType, "keyword"
-		case clangd.KindFile, clangd.KindFolder:
+		case lsp.KindFile, lsp.KindFolder:
 			it.Detail = "header"
 		}
 		if callable {
@@ -424,7 +424,7 @@ func (q *cQuery) references() (refs []SemReference) {
 	if err != nil {
 		return nil
 	}
-	isUse := make(map[clangd.Location]bool, len(uses))
+	isUse := make(map[lsp.Location]bool, len(uses))
 	for _, l := range uses {
 		l.In = ""
 		isUse[l] = true
@@ -525,12 +525,12 @@ func (q *cQuery) tokens() (map[int][]SemToken, bool) {
 
 var reCWord = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 
-func (q *cQuery) selected(sel Selection) clangd.Range {
-	return clangd.Range{Start: clangd.Position{Line: sel.Line, Col: sel.Col}, End: clangd.Position{Line: sel.EndLine, Col: sel.EndCol}}
+func (q *cQuery) selected(sel Selection) lsp.Range {
+	return lsp.Range{Start: lsp.Position{Line: sel.Line, Col: sel.Col}, End: lsp.Position{Line: sel.EndLine, Col: sel.EndCol}}
 }
 
 // run makes the change that an action is.
-func (q *cQuery) run(a clangd.Action, rename func(string) string) (RefactorResult, error) {
+func (q *cQuery) run(a lsp.Action, rename func(string) string) (RefactorResult, error) {
 	res := RefactorResult{Title: a.Title, Files: make(map[string]string)}
 	edits, err := q.Run(q.ctx, q.files, a)
 	if err != nil {
@@ -542,7 +542,7 @@ func (q *cQuery) run(a clangd.Action, rename func(string) string) (RefactorResul
 				list[i].NewText = rename(list[i].NewText)
 			}
 		}
-		res.Files[fp] = clangd.Apply(q.source(fp), list)
+		res.Files[fp] = lsp.Apply(q.source(fp), list)
 	}
 	return res, nil
 }
@@ -598,7 +598,7 @@ func (s Sem) CActions(file, src string, sel Selection) []CodeAction {
 				s.Wait = 10 * time.Second
 				q, cancel := s.clangd(file, src, sel.Line, sel.Col)
 				if q == nil {
-					return RefactorResult{}, clangd.ErrNotRunning
+					return RefactorResult{}, lsp.ErrNotRunning
 				}
 				defer cancel()
 				return q.run(a, nil)
@@ -643,7 +643,7 @@ func CDiagnostics(root, file string) (diags []Diagnostic, content string, ok boo
 			}
 			for uri, edits := range a.Edit.Changes {
 				if len(a.Edit.Changes) == 1 && strings.HasSuffix(uri, filepath.Base(file)) {
-					out.Fix = linesFix(a.Title, content, clangd.Apply(content, edits))
+					out.Fix = linesFix(a.Title, content, lsp.Apply(content, edits))
 				}
 			}
 			if out.Fix != nil {
@@ -680,10 +680,10 @@ func MergeCDiagnostics(compiler, found []Diagnostic) []Diagnostic {
 
 // ApplyTextEdits returns a text with edits made, which refer to the text as it was.
 func ApplyTextEdits(src string, edits []TextEdit) string {
-	list := make([]clangd.TextEdit, len(edits))
+	list := make([]lsp.TextEdit, len(edits))
 	for i, e := range edits {
-		list[i] = clangd.TextEdit{NewText: e.NewText, Range: clangd.Range{
-			Start: clangd.Position{Line: e.StartLine, Col: e.StartCol}, End: clangd.Position{Line: e.EndLine, Col: e.EndCol}}}
+		list[i] = lsp.TextEdit{NewText: e.NewText, Range: lsp.Range{
+			Start: lsp.Position{Line: e.StartLine, Col: e.StartCol}, End: lsp.Position{Line: e.EndLine, Col: e.EndCol}}}
 	}
-	return clangd.Apply(src, list)
+	return lsp.Apply(src, list)
 }

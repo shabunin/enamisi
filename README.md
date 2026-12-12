@@ -27,7 +27,8 @@ Linux is the main platform. The code also compiles for macOS and Windows, but is
 CharmIDE runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
 `gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3` and its Jedi, `git`; `dlv`, `gdb`, or `lldb`
 for debugging; `goimports`, `clang-format`, `ruff` or `black` for formatting; `nasm` or `yasm` and
-`llvm-objdump` for assembly, if you write it for NASM or for another processor.
+`llvm-objdump` for assembly, if you write it for NASM or for another processor; `gopls` for more
+findings in Go, if you turn it on.
 
 ## Keys
 
@@ -80,6 +81,15 @@ listed last in Problems and not counted there. Matters of taste are suggested on
 (`style_inspections`): a struct whose fields waste memory in their order, a `context.Context` that
 is not the first parameter, an error that `fmt.Errorf` formats without `%w`. Generated files and
 lines that say `//nolint` are left alone.
+
+**gopls**, if it is installed, can add what its own analyzers find, which are not ours to run:
+the checks of staticcheck, parameters that are not used, calls of what is deprecated, each with its
+fix. It is asked for nothing else: what code means the editor knows by itself, and what both check
+the editor tells. The setting `gopls` says how it is used. `off`, as it is at first: not at all.
+`save`: it is started when a file is opened or saved, tells, and ends, so that it keeps no memory;
+a check takes a few seconds, and longer the larger the project, which it reads each time. `live`:
+it is kept running and answers in a fraction of a second, for some hundreds of megabytes: it holds
+a second copy of what the project means.
 
 **Refactorings for Go** (`Enter` lists those that apply): `:inline` a local variable, a call, or on
 the declaration of a function all of its calls; `:extract-function name` and `:extract-variable name`
