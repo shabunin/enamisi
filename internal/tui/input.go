@@ -387,7 +387,7 @@ func (a *App) completionPopupPos(w, h int) (x, y int) {
 		line = strings.TrimSuffix(line, identPrefix(buf))
 		line = strings.ReplaceAll(line, "\t", strings.Repeat(" ", maxInt(1, a.Settings.TabWidth)))
 		x = r.X + 8 + VisibleWidth(line) - buf.ScrollLeft
-		row := r.Y + 1 + buf.Cursor.Line - buf.ScrollTop
+		row := r.Y + 1 + buf.RowOf(buf.ScrollTop, buf.Cursor.Line)
 		y = row + 1
 		if y+h > a.Rows-1 && row-h >= 1 {
 			y = row - h

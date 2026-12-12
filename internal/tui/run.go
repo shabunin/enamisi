@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,9 @@ func (a *App) runInOutput(kind, label string, cmd debugger.Command) {
 	a.BottomVisible = true
 	a.BottomTab = "output"
 	header := "$ " + cmd.String()
+	if len(cmd.Env) > 0 {
+		header = "$ " + quoteWords(cmd.Env) + " " + cmd.String()
+	}
 	if len(cmd.Steps) == 1 && kind == "shell" {
 		header = "$ " + label
 	}
@@ -34,7 +38,7 @@ func (a *App) runInOutput(kind, label string, cmd debugger.Command) {
 	}
 
 	activeFile, started := a.ActiveFile, time.Now()
-	p := a.startPane(cmd.Argv(), cmd.Dir, true)
+	p := a.startPaneWith(cmd.Argv(), cmd.Dir, cmd.Env, true)
 	if p.sess == nil {
 		a.OutputLines = append(a.OutputLines, p.err.Error())
 		a.StatusMsg = "Cannot start: " + p.err.Error()
@@ -110,7 +114,7 @@ func (a *App) projectBuilt(cmd debugger.Command, label string) {
 				if err != nil {
 					a.StatusMsg = "Cannot run: " + err.Error()
 				} else {
-					a.runInOutput("run", "Run "+label, debugger.Command{Dir: root, Steps: [][]string{{program}}})
+					a.runInOutput("run", "Run "+label, debugger.Command{Dir: root, Steps: [][]string{append([]string{program}, cmd.Args...)}, Env: cmd.Env})
 				}
 				a.Render()
 			})
@@ -224,6 +228,9 @@ func (a *App) runPiped(kind, label, header string, cmd debugger.Command) {
 		argv := cmd.Argv()
 		c := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		c.Dir = cmd.Dir
+		if len(cmd.Env) > 0 {
+			c.Env = append(os.Environ(), cmd.Env...)
+		}
 		platform.ConfigureProcessGroup(c)
 		out, err := c.CombinedOutput()
 		return func() {

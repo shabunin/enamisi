@@ -196,6 +196,8 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 		}
 	case "B": // conditional breakpoint modal at cursor line
 		a.OpenDebugEval(true, "")
+	case "L": // the list of breakpoints
+		a.OpenBreakpointsOverlay()
 	case "e", "E": // live Evaluate Expression modal
 		a.OpenDebugEval(false, "")
 	case "m", "M": // mutate variable under cursor (Set Variable Value)

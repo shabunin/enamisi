@@ -545,6 +545,30 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		if buf != nil {
 			a.toggleBreakpoint(buf.FilePath, buf.Cursor.Line+1)
 		}
+	case "breakpoints", "breaks", "bl":
+		a.OpenBreakpointsOverlay()
+	case "bclear", "breakclear":
+		a.RemoveAllBreakpoints()
+	case "bmute", "bdisable", "boff":
+		if buf != nil {
+			a.MuteBreakpoint(buf.FilePath, buf.Cursor.Line+1)
+		}
+	case "logpoint", "blog", "tracepoint":
+		if buf != nil {
+			a.SetLogpoint(buf.FilePath, buf.Cursor.Line+1, arg)
+		}
+	case "args":
+		a.SetRunArgs(arg)
+	case "env":
+		a.SetRunEnv(arg)
+	case "catch":
+		a.SetCatch(arg)
+	case "watch":
+		a.AddWatch(arg)
+	case "unwatch":
+		a.RemoveWatch(arg)
+	case "attach":
+		a.AttachDebugger(arg)
 	case "cont", "continue":
 		a.handleDebugAction("continue")
 	case "next":
@@ -644,7 +668,12 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 	case "fuzz":
 		a.RunTestMode(testrunner.ModeFuzz, arg)
 	case "cover":
-		a.RunTestMode(testrunner.ModeCover, arg)
+		if arg == "off" || arg == "clear" {
+			a.Coverage = nil
+			a.StatusMsg = "The line numbers no longer say which lines ran"
+		} else {
+			a.RunTestMode(testrunner.ModeCover, arg)
+		}
 	case "flame", "pprof":
 		switch strings.ToLower(arg) {
 		case "heap", "alloc":

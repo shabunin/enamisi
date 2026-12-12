@@ -253,7 +253,10 @@ func (a *App) handleEditorBodyClick(targetRect Rect, col, row int, shiftKey bool
 	if row >= edTop && row < edBot {
 		buf := a.ActiveBuffer()
 		if buf != nil {
-			targetLine := buf.ScrollTop + (row - edTop)
+			targetLine := -1
+			if shown := buf.VisibleLines(buf.ScrollTop, row-edTop+1); len(shown) == row-edTop+1 {
+				targetLine = shown[row-edTop] // the line on that row: a closed fold takes one
+			}
 			if targetLine >= 0 && targetLine < len(buf.Lines) {
 				relX := col - edLeft
 				gutterClickW := 6
@@ -529,13 +532,15 @@ func (a *App) executeHitbox(hb Hitbox) {
 	case "dbg-frame":
 		if a.Debug != nil {
 			if idx, err := strconv.Atoi(hb.Payload); err == nil {
-				a.Debug.SelectedFrame = idx
+				a.Debug.SelectFrame(idx)
 				a.DebugVarIdx = 0
 				a.DebugVarScroll = 0
 				a.syncEditorToActiveDebugFrame()
 				a.ensureDebugVarVisible()
 			}
 		}
+	case "dbg-unwatch":
+		a.RemoveWatch(hb.Payload)
 	case "dbg-goroutine":
 		if a.Debug != nil {
 			if gid, err := strconv.Atoi(hb.Payload); err == nil && gid > 0 {

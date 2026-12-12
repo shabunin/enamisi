@@ -15,6 +15,7 @@ import (
 	"charm-ide/internal/debugger"
 	"charm-ide/internal/editor"
 	"charm-ide/internal/fuzzy"
+	"charm-ide/internal/testrunner"
 	"charm-ide/internal/ui"
 	"charm-ide/internal/vcs"
 )
@@ -173,17 +174,16 @@ func (a *App) ensureBufVisible(buf *editor.Buffer) {
 	buf.EnsureVisibleWithMargin(a.editorViewportHeight(), a.Settings.ScrollOff)
 }
 
-// composeGutterMark builds the 1-cell status mark (▶ debug line, ◉ conditional breakpoint, ● breakpoint, ◆ bookmark, ! error, ▲ warning, · suggestion)
+// composeGutterMark builds the 1-cell status mark (▶ debug line, ● breakpoint, ◉ one with a condition, ◇ one that tells and does not stop,
+// ○ one that is off, ◆ bookmark, ! error, ▲ warning, · suggestion)
 // plus the real Git diff bar (green ▎ added, cyan ▎ modified, red ▾ deleted) in the separator column.
 func (a *App) composeGutterMark(filePath string, lineNum, debugActiveLine int, diagByLine map[int]analysis.Diagnostic) string {
 	if lineNum == debugActiveLine {
 		return "\x1b[1;38;5;226m▶\x1b[0m"
 	}
-	if a.Breakpoints[filePath][lineNum] {
-		if a.BreakpointConds != nil && a.BreakpointConds[filePath] != nil && a.BreakpointConds[filePath][lineNum] != "" {
-			return "\x1b[1;38;5;214m◉\x1b[0m"
-		}
-		return "\x1b[1;38;5;196m●\x1b[0m"
+	if on, there := a.Breakpoints[filePath][lineNum]; there {
+		mark, _ := breakpointMark(on, a.BreakpointConds[filePath][lineNum], a.BreakpointLogs[filePath][lineNum])
+		return mark
 	}
 	if a.hasBookmarkAt(filePath, lineNum) {
 		return "\x1b[1;38;5;220m◆\x1b[0m"
@@ -219,6 +219,12 @@ func (a *App) gitGutterSeparator(filePath string, lineNum int) string {
 // formatGutter renders the editor gutter honoring Settings.LineNumbers ("absolute", "relative", "hybrid", "off"),
 // real Git diff signs, and the active color theme. Returns (styledGutter, visibleWidth).
 func (a *App) formatGutter(lineIdx, cursorLine int, gutterMark string, isActiveWin, isDebugMode bool) (string, int) {
+	return a.formatGutterCover(lineIdx, cursorLine, gutterMark, isActiveWin, isDebugMode, 0)
+}
+
+// formatGutterCover is formatGutter with the line number coloured by whether the line ran when
+// the coverage was measured: green if it did, red if not, yellow if a part of it did.
+func (a *App) formatGutterCover(lineIdx, cursorLine int, gutterMark string, isActiveWin, isDebugMode bool, cover testrunner.Cover) (string, int) {
 	th := currentTheme()
 	mode := a.Settings.LineNumbers
 	sep := a.gitGutterSeparator(a.ActiveFile, lineIdx+1)
@@ -259,7 +265,40 @@ func (a *App) formatGutter(lineIdx, cursorLine int, gutterMark string, isActiveW
 			lnColor = "\x1b[38;5;250m"
 		}
 	}
+	switch cover {
+	case testrunner.Ran:
+		lnColor = "\x1b[38;5;71m"
+	case testrunner.Missed:
+		lnColor = "\x1b[38;5;167m"
+	case testrunner.Ran | testrunner.Missed:
+		lnColor = "\x1b[38;5;179m"
+	}
+	if cover != 0 && lineIdx == cursorLine {
+		lnColor = "\x1b[1m" + lnColor
+	}
 	return fmt.Sprintf("%s%s%4d\x1b[0m %s ", gutterMark, lnColor, displayNum, sep), 8
+}
+
+// coverOf tells whether a line of a buffer ran when the coverage was measured.
+func (a *App) coverOf(buf *editor.Buffer, lineNum int) testrunner.Cover {
+	return a.Coverage[buf.FilePath][lineNum]
+}
+
+// keepCoverage forgets what was measured of a file once its lines are no longer what they were
+// then: the numbers would be of other lines.
+func (a *App) keepCoverage() {
+	for file := range a.Coverage {
+		buf := a.Buffers[file]
+		if buf == nil {
+			continue
+		}
+		if was, seen := a.coverLines[file]; !seen {
+			a.coverLines[file] = slices.Clone(buf.Lines)
+		} else if !slices.Equal(was, buf.Lines) {
+			delete(a.Coverage, file)
+			delete(a.coverLines, file)
+		}
+	}
 }
 
 // zenGutterWidth returns the visible width of the minimal Zen Mode line-number gutter.

@@ -280,7 +280,7 @@ func (a *App) signatureTipPlacement(sig *analysis.SignatureInfo) (x, y, w int, o
 	}
 	line := buf.Lines[buf.Cursor.Line][:minInt(buf.Cursor.Col, len(buf.Lines[buf.Cursor.Line]))]
 	line = strings.ReplaceAll(line, "\t", strings.Repeat(" ", maxInt(1, a.Settings.TabWidth)))
-	row := r.Y + 1 + buf.Cursor.Line - buf.ScrollTop
+	row := r.Y + 1 + buf.RowOf(buf.ScrollTop, buf.Cursor.Line)
 	y = row - 1
 	if y <= r.Y {
 		y = row + 1

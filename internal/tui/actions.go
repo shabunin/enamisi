@@ -9,7 +9,10 @@ import (
 	"charm-ide/internal/testrunner"
 	"context"
 	"fmt"
+	"maps"
+	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -146,7 +149,11 @@ func (a *App) RunActiveTarget(targetName string) {
 		a.RunTestMode(testrunner.ModeUnit, targetName)
 		return
 	}
-	a.withCommand("run", "Run "+path.Base(a.ActiveFile), debugger.RunCommand, a.runProgram)
+	args, env := a.RunArgs, a.RunEnv
+	a.withCommand("run", "Run "+path.Base(a.ActiveFile), func(ctx context.Context, root, file, program string) (debugger.Command, error) {
+		cmd, err := debugger.RunCommand(ctx, root, file, program)
+		return cmd.With(args, env), err
+	}, a.runProgram)
 }
 
 func (a *App) BuildActiveTarget() {
@@ -191,11 +198,16 @@ func cloneBreakpointMap(src map[string]map[int]bool) map[string]map[int]bool {
 	return out
 }
 
-func (a *App) StartDebugger(targetName string) {
+func (a *App) StartDebugger(targetName string) { a.startDebugger(targetName, 0) }
+
+// startDebugger debugs the program that the active file belongs to: a new run of it, or, if a
+// process is given, the one that runs already.
+func (a *App) startDebugger(targetName string, attach int) {
 	if a.Settings.AutoSaveOnRun && !a.autoSave() {
 		return
 	}
 	a.closeDebugger()
+	started := time.Now() // what is saved by now is what is built
 	entryFile := a.ActiveFile
 	lang := analysis.DetectLang(entryFile)
 	if cbuild.IsBuildFile(entryFile) {
@@ -240,7 +252,14 @@ func (a *App) StartDebugger(targetName string) {
 		a.OpenFile(entryFile)
 	}
 	opts := debugger.Options{Root: a.ProjectRoot, File: entryFile, Target: targetName, Breakpoints: cloneBreakpointMap(a.Breakpoints), Program: a.runProgram}
-	opts.TTY = a.openDebugTerminal()
+	opts.Args, opts.Env, opts.Watches, opts.Catch, opts.Attach = a.RunArgs, a.RunEnv, slices.Clone(a.Watches), a.CatchRaised, attach
+	opts.Logs = map[string]map[int]string{}
+	for file, lines := range a.BreakpointLogs {
+		opts.Logs[file] = maps.Clone(lines)
+	}
+	if attach == 0 {
+		opts.TTY = a.openDebugTerminal()
+	}
 	a.BottomVisible = true
 	a.BottomTab = "debugger"
 	a.Focus = "editor"
@@ -258,6 +277,18 @@ func (a *App) StartDebugger(targetName string) {
 				a.Debug.Close()
 			}
 			a.Debug = sess
+			a.debugStarted, a.debugStale = started, false
+			// What a breakpoint tells is shown as it is told, while the program runs.
+			sess.Tell = func() {
+				a.PostAsync(func() {
+					if line := sess.Told(); line != "" && a.Debug == sess {
+						if sess.Running {
+							a.StatusMsg = line
+						}
+						a.Render()
+					}
+				})
+			}
 			defer a.showDebugOutput()
 			a.BottomVisible = true
 			a.BottomTab = "debugger"
@@ -276,6 +307,17 @@ func (a *App) StartDebugger(targetName string) {
 					a.syncActiveWindowFromBuffer()
 				}
 			}
+			defer func() {
+				// Where nothing runs there is no breakpoint, in this run or in the next.
+				var gone []string
+				for _, at := range sess.Refused {
+					a.dropMark(at.File, at.Line)
+					gone = append(gone, fmt.Sprintf("%s:%d", path.Base(at.File), at.Line))
+				}
+				if len(gone) > 0 {
+					a.StatusMsg = "Refused: no breakpoint at " + strings.Join(gone, ", ") + ": nothing runs there"
+				}
+			}()
 			langTag := analysis.LangBadge(analysis.DetectLang(entryFile))
 			a.StatusMsg = fmt.Sprintf("◆ DEBUG [%s via %s] (%s) — n:Next · s:Step · o:Out · c:Cont · C:ToCursor · r:Back · b:Brk · m:SetVar · W:Watch · u/d:Stack · p:Print · x:Stop", langTag, a.Debug.BackendName, targetName)
 		}
@@ -361,7 +403,20 @@ func (a *App) debugStopped(msg string) {
 	}
 	a.ensureDebugVarVisible()
 	a.StatusMsg = msg
+	if st := a.Debug.CurrentStep(); st != nil && !a.debugStale && !a.Debug.Exited && a.newerThanBuilt(st.FilePath) {
+		a.debugStale = true // said once
+		a.StatusMsg += " — " + path.Base(st.FilePath) + " changed since the program was built: lines may not match until it is debugged anew"
+	}
 	a.showDebugOutput()
+}
+
+// newerThanBuilt tells whether a file was changed since what is debugged was built.
+func (a *App) newerThanBuilt(file string) bool {
+	if buf := a.Buffers[file]; buf != nil && buf.Dirty {
+		return true
+	}
+	info, err := os.Stat(file)
+	return err == nil && !a.debugStarted.IsZero() && info.ModTime().After(a.debugStarted)
 }
 
 func (a *App) SelectTestMode(mode testrunner.TestMode) {
@@ -461,6 +516,11 @@ func (a *App) RunTestMode(mode testrunner.TestMode, filterName string) {
 			}
 			a.setBottomScrollOffset("tests", 0)
 			a.StatusMsg = label + ": " + rep.Summary()
+			if mode == testrunner.ModeCover && len(rep.Lines) > 0 {
+				// The line numbers of what was measured say which lines ran, until the file changes.
+				a.Coverage, a.coverLines = rep.Lines, map[string][]string{}
+				a.StatusMsg += " — line numbers: green ran, red did not, yellow in part; :cover off clears them"
+			}
 		}
 	})
 }
@@ -500,24 +560,17 @@ func (a *App) toggleBreakpoint(fp string, line int) {
 	if a.Breakpoints[fp] == nil {
 		a.Breakpoints[fp] = make(map[int]bool)
 	}
-	enabled := false
-	if a.Breakpoints[fp][line] {
-		delete(a.Breakpoints[fp], line)
+	if _, there := a.Breakpoints[fp][line]; there { // on or off: with what it had
+		a.removeBreakpoint(fp, line)
 		a.StatusMsg = fmt.Sprintf("Removed breakpoint at %s:%d", path.Base(fp), line)
-	} else {
-		a.Breakpoints[fp][line] = true
-		enabled = true
-		a.StatusMsg = fmt.Sprintf("Set breakpoint ● at %s:%d", path.Base(fp), line)
+		return
 	}
-	if a.Debug != nil && a.Debug.Active && !a.Debug.Exited {
-		cond := ""
-		if a.BreakpointConds != nil && a.BreakpointConds[fp] != nil {
-			cond = a.BreakpointConds[fp][line]
-		}
-		if err := a.Debug.SyncBreakpoint(fp, line, enabled, cond); err != nil && enabled {
+	a.Breakpoints[fp][line] = true
+	a.StatusMsg = fmt.Sprintf("Set breakpoint ● at %s:%d", path.Base(fp), line)
+	if a.debugging() {
+		if err := a.Debug.SyncBreakpoint(fp, line, true, ""); err != nil {
 			// The debugger that runs cannot stop there, so the line is not marked as if it would.
-			_ = a.Debug.SyncBreakpoint(fp, line, false, "")
-			delete(a.Breakpoints[fp], line)
+			a.removeBreakpoint(fp, line)
 			a.StatusMsg = fmt.Sprintf("Refused: no breakpoint at %s:%d: %v", path.Base(fp), line, err)
 		}
 	}

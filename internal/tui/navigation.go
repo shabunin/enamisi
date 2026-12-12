@@ -514,8 +514,7 @@ func (a *App) ActivateVimperator() {
 				codeOriginCol := ed.X + a.zenGutterWidth()
 				maxCodeScreenCol := ed.X + ed.W - 3
 				winIDStr := strconv.Itoa(a.ActiveWinID)
-				for i := 0; i < visH && buf.ScrollTop+i < len(buf.Lines); i++ {
-					lineIdx := buf.ScrollTop + i
+				for i, lineIdx := range buf.VisibleLines(buf.ScrollTop, visH) {
 					screenRow := ed.Y + i
 					lineHintNum++
 					targets = append(targets, vimperator.HintTarget{
@@ -584,8 +583,7 @@ func (a *App) ActivateVimperator() {
 				codeOriginCol := win.Rect.X + 1 + gutterW
 				maxCodeScreenCol := win.Rect.X + win.Rect.W - 3
 				winIDStr := strconv.Itoa(win.ID)
-				for i := 0; i < visH && win.ScrollTop+i < len(buf.Lines); i++ {
-					lineIdx := win.ScrollTop + i
+				for i, lineIdx := range buf.VisibleLines(win.ScrollTop, visH) {
 					screenRow := win.Rect.Y + 1 + i
 					lineHintNum++
 					targets = append(targets, vimperator.HintTarget{

@@ -33,7 +33,7 @@ findings in Go, if you turn it on.
 ## Keys
 
 Modal editing as in Vim: motions, operators, text objects, visual modes, registers, `.` repeat,
-counts. No function keys or modifiers are needed. `:` opens the command menu, which lists every command.
+macros, counts. No function keys or modifiers are needed. `:` opens the command menu, which lists every command.
 
 | Key | Action |
 |---|---|
@@ -59,15 +59,43 @@ click Output.
 
 **Debugging** (`Space d`): `n` next, `s` step in, `o` step out, `c` continue or pause, `b` breakpoint,
 `p` print, `x` stop. The code is read-only meanwhile, and the program has a terminal in Output.
-`B`, or `:cond i == 5`, gives the breakpoint of the line a condition, in the language of the program:
-it stops there only when that holds. The debugger that runs checks the condition, and one that it
-cannot make sense of is refused; one set before the program ran is told of when it starts, and
-stops each time rather than never. `e` evaluates an expression, and `Ctrl+W` there keeps it among
-the watches, which are shown anew at each stop; `W`, or `:watchpoint n`, stops the program when a
-variable changes, and says what it was and what it has become. A breakpoint where the debugger that
-runs cannot stop is refused, and so is not marked. A Go program that panics stops in its own code,
-at the line that brought the panic, with what the panic said. Of a long slice, map or string the
-beginning is read, and its value says how long all of it is.
+`:args one "two words"` sets what the program is started with, when it is run and when it is
+debugged, and `:env NAME=value` adds to its environment; `:attach 1234` debugs a Go or C program
+that runs already, and lets it go on when the debugger is stopped.
+
+Breakpoints are kept with the project, for the next time it is opened, and move with their lines
+as the file is edited. `B`, or `:cond i == 5`, gives the breakpoint of the line a condition, in the
+language of the program: it stops there only when that holds. `:logpoint i is {i}` makes it tell
+that in the console each time the program comes by, with the expressions in braces filled in, and
+not stop. `:breakpoints`, or `L` while debugging, lists them all: `Space` turns one off and on
+again, `d` removes it, `D` all. In the gutter `●` stops, `◉` stops on a condition, `◇` tells,
+`○` is off. The debugger that runs checks them: a condition that it cannot make sense of is
+refused, and one set before the program ran stops each time rather than never; a breakpoint on a
+line where nothing runs is refused and not marked.
+
+Values are read as far as they are looked at: a pointer in C, an object or a long list in Python
+and what a Go pointer or interface holds open when their row is opened, down to any depth, and a
+frame far up a deep stack shows its variables when it is chosen. `e` evaluates an expression, which
+in Go may call the functions of the program; `Ctrl+W` there, `w` on a variable or `:watch total`
+keeps it among the watches, which are shown anew at each stop and kept with the project, until
+`:unwatch` or a click on its `✕`. `W`, or `:watchpoint n`, stops the program when a variable
+changes, and says what it was and what it has become. After `o` the status line says what the
+function returned. A Go program that panics or meets a fatal error stops in its own code, at the
+line that brought it, with what it said; a Python program stops where an exception leaves it, and
+with `:catch on` where its own code raises one, caught or not. The threads of a Python program are
+listed like goroutines, each where it is in the project's code. If a file is changed after the
+program was built, the next stop says that its lines may not match.
+
+**Folding**, with the keys of Vim: `za` closes the block that the cursor is on or in, and opens it
+again; `zc` closes and `zo` opens, `zM` closes every block of the file that is in no other, `zR`
+opens all. A closed block is one line, which says how many lines it holds, and `j`, `k` and the
+mouse take it as one; going into it, by a search, a jump or the debugger, opens it. Blocks are told
+by their indentation, so it is the same in every language.
+
+**Macros**, as in Vim: `qa` records what is typed into `a`, `q` ends it, `@a` types it again, `@@`
+the last one, `5@a` five times; `qA` adds to it. **Coverage** (`:cover`) colours the line numbers
+of what was measured in Go, C and Python: green ran, red did not, yellow in part, until the file
+is edited or `:cover off`.
 
 **Go** is read the way the compiler reads it. Definitions, references, implementations and the call
 hierarchy follow the declaration a name refers to, not its spelling. Completion knows the fields and

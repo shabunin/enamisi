@@ -107,6 +107,8 @@ func (a *App) composeTiledCanvas() *ui.Canvas {
 
 // RenderFrame renders the full-viewport CharmIDE TUI into an ANSI frame string.
 func (a *App) RenderFrame() string {
+	a.keepFolds()
+	a.keepBreakpoints()
 	a.Hitboxes = a.Hitboxes[:0]
 	a.hidePanes()
 	a.wmFloatHitboxStart = -1
@@ -161,6 +163,8 @@ func (a *App) RenderFrame() string {
 // so rapid async progress ticks never tear or flicker.
 // In standard tiled view without overlays, it emits only changed rows via framebuffer diffing.
 func (a *App) Render() {
+	a.keepFolds()
+	a.keepBreakpoints()
 	hasOverlay := a.Overlay != OverlayNone || a.HelixLeader != "" || (a.Vim != nil && a.Vim.PendingReg)
 	if !a.ZenMode && !hasOverlay {
 		a.Hitboxes = a.Hitboxes[:0]
@@ -444,13 +448,17 @@ func (a *App) renderZenEditor(r Rect) []string {
 	codeHintsByLine := a.collectInlineCodeHints()
 	lensHints := a.collectInlineLensHints()
 
+	var shown []int // the lines that are on the screen: those in a closed fold are not
+	if buf != nil {
+		shown = buf.VisibleLines(buf.ScrollTop, r.H)
+	}
 	for i := 0; i < r.H; i++ {
 		screenRow := r.Y + i
-		if buf == nil || buf.ScrollTop+i >= len(buf.Lines) {
+		if i >= len(shown) {
 			lines[i] = strings.Repeat(" ", r.W)
 			continue
 		}
-		lineIdx := buf.ScrollTop + i
+		lineIdx := shown[i]
 		lineNum := lineIdx + 1
 		gutter, gutterW := a.formatZenGutter(lineIdx, buf.Cursor.Line)
 		if hintLbl, ok := a.lineHintFor(a.ActiveWinID, lineIdx); ok {
@@ -490,6 +498,9 @@ func (a *App) renderZenEditor(r Rect) []string {
 		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, buf.Cursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx))
 		if scrollLeft > 0 {
 			codeStyled = ui.SliceANSI(codeStyled, scrollLeft, maxInt(1, r.W-gutterW))
+		}
+		if f, closed := buf.FoldAt(lineIdx); closed {
+			codeStyled += foldMark(f)
 		}
 
 		// Inline clickable & Vimperator-hintable code lenses in Zen Mode
@@ -569,10 +580,8 @@ func (a *App) renderZenStatusBar() string {
 		modeStr = "\x1b[1;38;5;203mZEN · DEBUG (RO)\x1b[0m"
 	}
 	pendStr := ""
-	if a.Vim != nil {
-		if pend := a.Vim.PendingSummary(); pend != "" {
-			pendStr = fmt.Sprintf("  \x1b[1;38;5;220m%s\x1b[0m", pend)
-		}
+	if pend := a.pendingKeys(); pend != "" {
+		pendStr = fmt.Sprintf("  \x1b[1;38;5;220m%s\x1b[0m", pend)
 	}
 	msgStr := ""
 	if a.StatusMsg != "" {
@@ -879,13 +888,18 @@ func (a *App) renderDebuggerBody(startRow, startCol, width, height int) ([]strin
 			out = append(out, row)
 		}
 	case "watches":
-		for _, expr := range a.Debug.Watches {
+		if len(a.Debug.Watches) == 0 {
+			out = append(out, " \x1b[38;5;245m(nothing is watched — :watch <expression>, or w on a variable)\x1b[0m")
+		}
+		for i, expr := range a.Debug.Watches {
 			val, typ := a.Debug.EvaluateWatch(expr)
 			wpBadge := ""
 			if _, ok := a.Debug.Watchpoints[expr]; ok {
 				wpBadge = " \x1b[1;38;5;214m[WATCHPOINT]\x1b[0m"
 			}
-			out = append(out, fmt.Sprintf(" \x1b[38;5;81m%-20s\x1b[0m = \x1b[38;5;114m%-22s\x1b[0m \x1b[38;5;244m(%s)\x1b[0m%s", expr, val, typ, wpBadge))
+			// The cross takes the watch away, as :unwatch does with its number.
+			a.addHitbox(startRow+2+i, startCol+1, startCol+2, "dbg-unwatch", expr, 0)
+			out = append(out, fmt.Sprintf(" \x1b[38;5;240m✕\x1b[0m \x1b[38;5;244m%d\x1b[0m \x1b[38;5;81m%-20s\x1b[0m = \x1b[38;5;114m%-22s\x1b[0m \x1b[38;5;244m(%s)\x1b[0m%s", i+1, expr, val, typ, wpBadge))
 		}
 	case "vars":
 		treeRows := a.Debug.FlattenFrameVarTree(fr)
@@ -1340,10 +1354,8 @@ func (a *App) renderStatusBar() string {
 		focusBadge += " \x1b[1;48;5;208;38;5;16m MAX \x1b[0m"
 	}
 	pendingBadge := ""
-	if a.Vim != nil {
-		if pend := a.Vim.PendingSummary(); pend != "" {
-			pendingBadge = fmt.Sprintf(" \x1b[1;48;5;220;38;5;16m %s \x1b[0m", pend)
-		}
+	if pend := a.pendingKeys(); pend != "" {
+		pendingBadge = fmt.Sprintf(" \x1b[1;48;5;220;38;5;16m %s \x1b[0m", pend)
 	}
 	posInfo := "Ln 1, Col 1"
 	undoInfo := ""
@@ -1896,6 +1908,9 @@ func (a *App) renderOverlay() string {
 
 	case OverlayDebugEval:
 		return a.renderDebugEvalOverlay()
+
+	case OverlayBreakpoints:
+		return a.renderBreakpointsOverlay()
 
 	case OverlayTodosBookmarks:
 		return a.renderTodosBookmarksOverlay()

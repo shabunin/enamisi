@@ -1111,8 +1111,7 @@ func (a *App) handleDebugEvalKey(raw string) {
 	case "\x17": // Ctrl+W adds current expression to live debugger Watches!
 		q := strings.TrimSpace(a.DebugEvalQuery)
 		if q != "" && a.Debug != nil {
-			a.Debug.Watches = append(a.Debug.Watches, q)
-			a.StatusMsg = fmt.Sprintf("Added `%s` to Debugger Watches", q)
+			a.AddWatch(q)
 		}
 	case "\x02": // Ctrl+B arms a break-on-change data watchpoint!
 		q := strings.TrimSpace(a.DebugEvalQuery)

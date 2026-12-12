@@ -240,6 +240,10 @@ func (a *App) handleOverlayKey(raw string) {
 		a.handleFindInFilesKey(raw)
 		return
 
+	case OverlayBreakpoints:
+		a.handleBreakpointsKey(raw)
+		return
+
 	case OverlayTodosBookmarks:
 		a.handleTodosBookmarksKey(raw)
 		return
@@ -433,7 +437,9 @@ func (a *App) handleEditorKey(raw string) {
 		return
 	}
 	if a.Vim.Mode != editor.VimInsert {
-		a.handleVimNormalOrVisual(buf, raw)
+		if !a.foldKey(buf, raw) {
+			a.handleVimNormalOrVisual(buf, raw)
+		}
 		a.VimMode = a.Vim.Mode
 		a.ensureBufVisible(buf)
 		a.syncActiveWindowFromBuffer()
@@ -615,6 +621,10 @@ func (a *App) handleVimNormalOrVisual(buf *editor.Buffer, raw string) {
 		return
 	}
 
+	if a.macroKey(raw) {
+		return
+	}
+
 	// JetBrains Structural AST Extend / Shrink Selection in Visual Mode (+ / = to extend, - to shrink)
 	if (a.Vim.Mode == editor.VimVisual || a.Vim.Mode == editor.VimVisualLine) && a.Vim.PendingOp == 0 && a.Vim.PendingTextObj == 0 && a.Vim.PendingChar == 0 {
 		if raw == "+" || raw == "=" {
@@ -748,10 +758,10 @@ func (a *App) PageScroll(pages int, halfPage bool) {
 		step = maxInt(1, visH/2)
 	}
 	delta := pages * step
-	buf.Cursor.Line = clampInt(buf.Cursor.Line+delta, 0, len(buf.Lines)-1)
+	buf.Cursor.Line = buf.NextVisible(buf.Cursor.Line, delta) // a closed fold counts as a line
 	buf.Cursor.Col = buf.FirstNonBlank(buf.Cursor.Line)
 	maxScroll := maxInt(0, len(buf.Lines)-visH)
-	buf.ScrollTop = clampInt(buf.ScrollTop+delta, 0, maxScroll)
+	buf.ScrollTop = clampInt(buf.NextVisible(buf.ScrollTop, delta), 0, maxScroll)
 	buf.Clamp()
 	buf.EnsureVisible(visH)
 

@@ -41,9 +41,14 @@ const sendLeaveKeyWithin = 400 * time.Millisecond
 
 // startPane runs argv on a new pseudo-terminal of the size the bottom panel has.
 func (a *App) startPane(argv []string, dir string, run bool) *termPane {
+	return a.startPaneWith(argv, dir, nil, run)
+}
+
+// startPaneWith starts a program in a pane, with env added to its environment.
+func (a *App) startPaneWith(argv []string, dir string, env []string, run bool) *termPane {
 	p := &termPane{run: run}
 	o := a.paneOptions(p)
-	o.Argv, o.Dir = argv, dir
+	o.Argv, o.Dir, o.Env = argv, dir, env
 	p.sess, p.err = term.Start(o)
 	return p
 }

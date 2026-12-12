@@ -627,7 +627,7 @@ func (a *App) scrollPanelAt(col, row, delta int) bool {
 			case "editor":
 				if win := a.findWindowByPaneID(node.Pane.ID); win != nil {
 					if buf := a.Buffers[win.FilePath]; buf != nil {
-						nextScroll := clampInt(win.ScrollTop+delta, 0, maxInt(0, len(buf.Lines)-1))
+						nextScroll := clampInt(buf.NextVisible(win.ScrollTop, delta), 0, maxInt(0, len(buf.Lines)-1))
 						win.ScrollTop = nextScroll
 						if win.ID == a.ActiveWinID {
 							buf.ScrollTop = nextScroll
@@ -641,7 +641,7 @@ func (a *App) scrollPanelAt(col, row, delta int) bool {
 
 	if a.Layout.EditorRect.Contains(col, row) {
 		if buf := a.ActiveBuffer(); buf != nil {
-			buf.ScrollTop = clampInt(buf.ScrollTop+delta, 0, maxInt(0, len(buf.Lines)-1))
+			buf.ScrollTop = clampInt(buf.NextVisible(buf.ScrollTop, delta), 0, maxInt(0, len(buf.Lines)-1))
 			a.syncActiveWindowFromBuffer()
 			return true
 		}
@@ -844,6 +844,15 @@ func (a *App) OpenDebugConsole() {
 	a.StatusMsg = fmt.Sprintf("Focused (%s)> console", a.Debug.BackendName)
 }
 
+// varExpr is what the debugger evaluates for a row of the variables: the expression that the row
+// carries, or, where none is known, its place in the tree, which names a variable itself.
+func varExpr(r debugger.VarTreeRow) string {
+	if r.Expr != "" {
+		return r.Expr
+	}
+	return r.Path
+}
+
 func (a *App) handleDebugVarListKey(raw string) bool {
 	if a.Debug == nil {
 		return false
@@ -960,30 +969,19 @@ func (a *App) handleDebugVarListKey(raw string) bool {
 		return true
 	case "m", "e": // Modify / Set selected variable value
 		if hasSel {
-			a.OpenDebugEval(false, rows[a.DebugVarIdx].Path+" = ")
+			a.OpenDebugEval(false, varExpr(rows[a.DebugVarIdx])+" = ")
 		} else {
 			a.OpenDebugEval(false, "")
 		}
 		return true
 	case "W": // Arm watchpoint on selected variable
 		if hasSel {
-			a.StatusMsg = a.Debug.AddWatchpoint(rows[a.DebugVarIdx].Path)
+			a.StatusMsg = a.Debug.AddWatchpoint(varExpr(rows[a.DebugVarIdx]))
 		}
 		return true
 	case "w": // Add selected variable to Watches
 		if hasSel {
-			expr := rows[a.DebugVarIdx].Path
-			exists := false
-			for _, w := range a.Debug.Watches {
-				if w == expr {
-					exists = true
-					break
-				}
-			}
-			if !exists {
-				a.Debug.Watches = append(a.Debug.Watches, expr)
-			}
-			a.StatusMsg = fmt.Sprintf("Added `%s` to Watches", expr)
+			a.AddWatch(varExpr(rows[a.DebugVarIdx]))
 		}
 		return true
 	case "p": // Inspect selected variable

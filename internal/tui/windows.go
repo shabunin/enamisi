@@ -659,18 +659,22 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		lensHints = a.collectInlineLensHints()
 	}
 
+	var shown []int // the lines that are on the screen: those in a closed fold are not
+	if buf != nil {
+		shown = buf.VisibleLines(winScroll, visH)
+	}
 	for i := 0; i < visH; i++ {
 		screenRow := r.Y + 1 + i
-		if buf == nil || winScroll+i >= len(buf.Lines) {
+		if i >= len(shown) {
 			lines[i+1] = BoxRow("\x1b[38;5;237m  ~\x1b[0m", r.W, border)
 			continue
 		}
-		lineIdx := winScroll + i
+		lineIdx := shown[i]
 		lineNum := lineIdx + 1
 
 		gutterMark := a.composeGutterMark(buf.FilePath, lineNum, debugActiveLine, diagByLine)
 
-		gutter, gutterW := a.formatGutter(lineIdx, winCursor.Line, gutterMark, isActiveWin, isDebugMode)
+		gutter, gutterW := a.formatGutterCover(lineIdx, winCursor.Line, gutterMark, isActiveWin, isDebugMode, a.coverOf(buf, lineNum))
 		if hintLbl, ok := a.lineHintFor(win.ID, lineIdx); ok {
 			gutter = a.formatLineHintGutter(buf.FilePath, lineNum, gutterMark, hintLbl, false)
 		}
@@ -709,6 +713,9 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, winCursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx))
 		if winScrollLeft > 0 {
 			codeStyled = ui.SliceANSI(codeStyled, winScrollLeft, maxInt(1, innerW-gutterW))
+		}
+		if f, closed := buf.FoldAt(lineIdx); closed {
+			codeStyled += foldMark(f)
 		}
 
 		// Highlight the active debugger execution line across the pane!

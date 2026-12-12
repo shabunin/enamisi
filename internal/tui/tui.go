@@ -56,6 +56,7 @@ const (
 	OverlayLocalHistory     OverlayMode = "local-history"
 	OverlayDebugEval        OverlayMode = "debug-eval"
 	OverlayTodosBookmarks   OverlayMode = "todos-bookmarks"
+	OverlayBreakpoints      OverlayMode = "breakpoints"
 	OverlayRecentLocations  OverlayMode = "recent-locations"
 	OverlayDocScanPrompt    OverlayMode = "doc-scan-prompt"
 	OverlayDocScanProgress  OverlayMode = "doc-scan-progress"
@@ -213,6 +214,25 @@ type App struct {
 	TodosShowBookmarks    bool
 	RecentLocations       []RecentLocation
 	BreakpointConds       map[string]map[int]string
+	BreakpointLogs        map[string]map[int]string           // messages of the breakpoints that tell and do not stop
+	RunArgs               []string                            // what the program is started with
+	RunEnv                []string                            // NAME=value, added to the program's environment
+	Watches               []string                            // what the user watches in the debugger
+	CatchRaised           bool                                // stop where the program's own code raises an exception
+	Coverage              map[string]map[int]testrunner.Cover // which lines ran when the coverage was last measured
+	coverLines            map[string][]string                 // the lines of those files as they were then
+	foldPending           bool                                // z waits for what to do with a fold
+	Macros                map[rune][]string                   // the keys of the recorded macros
+	macroRec              rune                                // the macro that is being recorded, if any
+	macroKeys             []string                            // what was typed for it so far
+	macroPending          byte                                // q or @ that waits for the name of a macro
+	lastMacro             rune                                // the macro that @@ plays
+	macroDepth            int                                 // how deep macros play each other now
+	macroStop             bool                                // a macro went too deep: all that play end
+	bpLines               map[string][]string                 // the lines of the files with breakpoints, as last looked at
+	savedState            string                              // what is written down of the project
+	debugStarted          time.Time                           // when what is debugged was built
+	debugStale            bool                                // the user was told that the source is newer than that
 	DebugEvalQuery        string
 	DebugEvalResult       string
 	DebugEvalType         string
@@ -379,6 +399,7 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	}
 	a.ProjectRoot = projectRoot
 	a.loadAndApplyConfig(true)
+	a.loadProjectState()
 	a.OpenTabs = nil
 	a.Buffers = make(map[string]*editor.Buffer)
 	a.Index = nil
@@ -816,20 +837,31 @@ func (a *App) HandleKey(raw string) {
 	if raw == "" || !a.InIDE {
 		return
 	}
-	if strings.HasPrefix(raw, "\x1b[200~") && strings.HasSuffix(raw, "\x1b[201~") {
-		a.HandlePaste(raw[6 : len(raw)-6])
-		return
-	}
-	if len(raw) > 1 && raw[0] == 0x1b && raw[1] != '[' && raw[1] != 'O' && !a.paneHasKeyboard() {
-		// Alt+key is for programs in the terminal; to the IDE it is Esc and then the key, typed quickly.
-		a.HandleKey("\x1b")
-		a.HandleKey(raw[1:])
-		return
-	}
-	a.Guard("key handling", func() { a.handleIDEKey(raw) })
-	if a.InIDE {
+	pasted := a.handleKey(raw)
+	if a.InIDE && !pasted { // what is pasted is drawn by what pastes it
 		a.Guard("rendering", a.Render)
 	}
+}
+
+// handleKey handles a key without drawing what came of it, and tells whether it was a paste.
+func (a *App) handleKey(raw string) (pasted bool) {
+	recording := a.macroRec != 0 && a.macroDepth == 0
+	switch {
+	case strings.HasPrefix(raw, "\x1b[200~") && strings.HasSuffix(raw, "\x1b[201~"):
+		a.HandlePaste(raw[6 : len(raw)-6])
+		pasted = true
+	case len(raw) > 1 && raw[0] == 0x1b && raw[1] != '[' && raw[1] != 'O' && !a.paneHasKeyboard():
+		// Alt+key is for programs in the terminal; to the IDE it is Esc and then the key, typed quickly.
+		a.handleKey("\x1b")
+		a.handleKey(raw[1:])
+		return false // each of the two was recorded by itself
+	default:
+		a.Guard("key handling", func() { a.handleIDEKey(raw) })
+	}
+	if recording && a.macroRec != 0 { // not the key that ended the recording
+		a.macroKeys = append(a.macroKeys, raw)
+	}
+	return pasted
 }
 
 // splitUnescaped splits s on sep, treating `\sep` as a literal separator.
