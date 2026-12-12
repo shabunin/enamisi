@@ -589,6 +589,9 @@ func (s *Snapshot) Hover(file string, line, col int) (*Object, error) {
 				o.Signature += "\n// here: " + types.TypeString(inst.Type, h.view.qualifier())
 			}
 		}
+		if note := s.layout(h); note != "" {
+			o.Signature += "\n" + note
+		}
 		return o, nil
 	}
 	return nil, nil

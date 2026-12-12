@@ -1728,7 +1728,8 @@ func (a *App) renderOverlay() string {
 		w := minInt(78, a.Cols-6)
 		innerW := maxInt(20, w-4)
 		wrappedDoc := wrapHoverText(a.HoverDoc.Doc, innerW-2, 7)
-		modalH := clampInt(len(wrappedDoc)+5, 7, minInt(14, a.Rows-6))
+		signature := hoverSignatureRows(a.HoverDoc.Signature, 10)
+		modalH := clampInt(len(signature)+len(wrappedDoc)+4, 7, minInt(22, a.Rows-6))
 		x := (a.Cols - w) / 2
 		y := 4
 		ui.RenderModal(&out, x, y, w, modalH, " Docs · "+a.HoverDoc.Name+" ", func(inW, inH int) []string {
@@ -1746,11 +1747,15 @@ func (a *App) renderOverlay() string {
 					src = fmt.Sprintf("%s:%d", path.Base(a.HoverDoc.FilePath), a.HoverDoc.Line)
 				}
 			}
-			rows := []string{
-				" \x1b[1;38;5;81m" + a.HoverDoc.Signature + "\x1b[0m",
-				" \x1b[38;5;141mPackage:\x1b[0m " + a.HoverDoc.Package + "  \x1b[38;5;244m(" + src + ")\x1b[0m",
-				"",
+			var rows []string
+			for _, ln := range signature {
+				color := "\x1b[1;38;5;81m"
+				if strings.HasPrefix(ln, "// ") {
+					color = "\x1b[38;5;244m" // a note on the declaration
+				}
+				rows = append(rows, " "+color+ln+"\x1b[0m")
 			}
+			rows = append(rows, " \x1b[38;5;141mPackage:\x1b[0m "+a.HoverDoc.Package+"  \x1b[38;5;244m("+src+")\x1b[0m", "")
 			for _, dl := range wrappedDoc {
 				rows = append(rows, " "+dl)
 			}
@@ -1955,6 +1960,21 @@ func (a *App) write(s string) {
 	if a.CB.Write != nil {
 		a.CB.Write(s)
 	}
+}
+
+// hoverSignatureRows are the lines of a declaration as the Docs popup shows them, a row each: no
+// more than most of them, of which the notes at its end are kept.
+func hoverSignatureRows(signature string, most int) []string {
+	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(signature), "\t", "    "), "\n")
+	notes := 0
+	for notes < len(lines)-1 && strings.HasPrefix(lines[len(lines)-1-notes], "// ") {
+		notes++
+	}
+	if len(lines) > most {
+		cut := append([]string{}, lines[:maxInt(1, most-notes-1)]...)
+		lines = append(append(cut, "    …"), lines[len(lines)-notes:]...)
+	}
+	return lines
 }
 
 func wrapHoverText(text string, maxW, maxLines int) []string {

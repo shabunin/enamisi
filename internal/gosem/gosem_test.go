@@ -2,6 +2,7 @@ package gosem
 
 import (
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"strings"
@@ -582,5 +583,72 @@ func main() {
 	}
 	if got := strings.Join(sources, ","); !strings.Contains(got, "printf") || !strings.Contains(got, "rangeint") {
 		t.Errorf("analyzers: %s (%+v)", got, found[main])
+	}
+}
+
+func TestHoverSaysHowAStructIsLaidOut(t *testing.T) {
+	if bits.UintSize != 64 {
+		t.Skip("the sizes are those of a 64-bit platform")
+	}
+	const src = `package main
+
+type Inner struct {
+	a bool
+	b int64
+}
+
+type Outer struct {
+	flag bool
+	in   Inner
+	name string
+	*Inner
+}
+
+type Pair[T any] struct {
+	left  T
+	right *T
+}
+
+type Named int
+
+func main() {
+	var o Outer
+	o.in.b = 1
+	o.a = true
+	_ = Outer{name: "x"}
+	_ = Pair[int32]{}
+	var n Named
+	_ = n
+}
+`
+	root := writeTree(t, map[string]string{"go.mod": "module layout\n\ngo 1.24\n", "main.go": src})
+	s := New(Options{Root: root}).Snapshot(nil)
+	for _, c := range []struct {
+		needle string
+		off    int
+		want   string // the last line of what is shown, or "" if nothing is said of sizes
+	}{
+		{"Inner struct", 0, "// 16 bytes, 7 of them padding"},
+		{"Outer struct", 0, "// 48 bytes, 7 of them padding"},
+		{"in   Inner", 0, "// at offset 8, 16 bytes"},
+		{"o.in.b", 5, "// at offset 8, 8 bytes"},
+		{"o.a = true", 2, "// at offset 0, 1 byte"}, // in the struct it is promoted from
+		{"name: \"x\"", 0, "// at offset 24, 16 bytes"},
+		{"Pair[int32]{}", 0, "// 16 bytes, 4 of them padding"}, // with its types given
+		{"Pair[T any]", 0, ""},
+		{"left  T", 0, ""},
+		{"Named int", 0, ""},
+		{"var o Outer", 4, ""},
+	} {
+		line, col := cursor(t, src, c.needle, c.off)
+		o, err := s.Hover(filepath.Join(root, "main.go"), line, col)
+		if err != nil || o == nil {
+			t.Fatalf("%s: no hover: %v", c.needle, err)
+		}
+		lines := strings.Split(o.Signature, "\n")
+		got := lines[len(lines)-1]
+		if c.want == "" && (strings.Contains(o.Signature, "bytes") || strings.Contains(o.Signature, "offset")) || c.want != "" && got != c.want {
+			t.Errorf("%s: %q, want %q", c.needle, o.Signature, c.want)
+		}
 	}
 }

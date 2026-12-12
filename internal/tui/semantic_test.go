@@ -2,6 +2,8 @@ package tui
 
 import (
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -346,5 +348,30 @@ func TestExtractCommands(t *testing.T) {
 	keys("\r", "twice", "\r")
 	if got := buf.Content(); !strings.Contains(got, "\ttwice := n * 2\n\tm := twice\n") {
 		t.Fatalf("after extracting a variable (%s):\n%s", app.StatusMsg, got)
+	}
+}
+
+func TestDocsShowADeclarationLineByLine(t *testing.T) {
+	app, _ := semApp(t)
+	cursorAt(t, app.ActiveBuffer(), "Square struct", 0)
+	app.ShowHoverDocs()
+	if app.Overlay != OverlayHover || app.HoverDoc == nil {
+		t.Fatalf("no docs: %s", app.StatusMsg)
+	}
+	// Each line of the struct has a row of its own inside the frame, and so has its size.
+	shown := ui.StripANSI(app.RenderFrame())
+	for _, row := range []string{`│ type Square struct \{ +│`, `│ +Side float64 +│`, `│ \} +│`, `│ // 8 bytes +│`, `│ Package: main `} {
+		if !regexp.MustCompile(row).MatchString(shown) {
+			t.Errorf("no row %q for %q", row, app.HoverDoc.Signature)
+		}
+	}
+	// A long declaration is cut, but not what is said of it.
+	var long []string
+	for i := range 30 {
+		long = append(long, "\tf"+strconv.Itoa(i)+" int")
+	}
+	rows := hoverSignatureRows("type T struct {\n"+strings.Join(long, "\n")+"\n}\n// here: T[int]\n// 240 bytes", 10)
+	if len(rows) != 10 || rows[0] != "type T struct {" || rows[1] != "    f0 int" || rows[7] != "    …" || rows[8] != "// here: T[int]" || rows[9] != "// 240 bytes" {
+		t.Errorf("%d rows: %q", len(rows), rows)
 	}
 }

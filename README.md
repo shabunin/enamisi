@@ -84,7 +84,8 @@ and one that finds functions, methods, types, constants and variables that nothi
 the uses in tests, in assembly and in files for other platforms. These are warnings. What could be
 written in a newer way is a suggestion: a dot in the margin, told on the line the cursor is on,
 listed last in Problems and not counted there. Matters of taste are suggested only if asked for
-(`style_inspections`): a struct whose fields waste memory in their order, a `context.Context` that
+(`style_inspections`): a struct whose fields waste memory in their order (`K` on a struct says how
+many bytes it takes and how many of them are padding, and on a field where it lies), a `context.Context` that
 is not the first parameter, an error that `fmt.Errorf` formats without `%w`. Generated files and
 lines that say `//nolint` are left alone.
 
