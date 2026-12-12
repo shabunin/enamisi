@@ -30,7 +30,7 @@ func TestClangdThatIsStuck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.cmd.Process.Kill()
+	defer func() { _ = c.cmd.Process.Kill() }()
 	defer c.Stop()
 	<-c.ready
 	if !c.Ready() {

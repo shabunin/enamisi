@@ -357,9 +357,6 @@ func (s *Session) Interrupt(force bool) {
 	}
 }
 
-// Started returns when the program was started.
-func (s *Session) Started() time.Time { return s.started }
-
 // Done is closed once the program has ended and all its output has been read.
 func (s *Session) Done() <-chan struct{} { return s.done }
 

@@ -80,17 +80,6 @@ var asmSyntaxDirectives = map[string]bool{
 	"align": true, "intel_syntax": true, "bits": true, "qword": true, "dword": true, "ptr": true,
 }
 
-// HighlightLineForFile renders syntax-highlighted code for ASM, C, Go, or Python with cursor, selection, search, and linked jump hints.
-func HighlightLineForFile(filePath, raw string, selStart, selEnd int, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
-	return HighlightLineWithContext(filePath, raw, selStart, selEnd, -1, -1, "", cursorCol, showCursor, findQuery, inlineHints)
-}
-
-// HighlightLineWithContext renders syntax-highlighted code for ASM, C, Go, or Python with active cursor-token highlight,
-// matching identifier occurrence highlight, visual selection, cursor, search, and jump hints.
-func HighlightLineWithContext(filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint) string {
-	return highlightLine(filePath, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, nil)
-}
-
 // highlightLine is HighlightLineWithContext with the semantic classification of the line's
 // identifiers, where there is one.
 func highlightLine(filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken) string {

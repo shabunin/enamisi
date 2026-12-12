@@ -632,42 +632,6 @@ func (t *WMTree) insertBeside(n, target *WMNode, before bool) {
 	}
 }
 
-// Swap swaps two nodes' positions, parents, shares, and floating/fullscreen flags in place.
-func (t *WMTree) Swap(a, b *WMNode) bool {
-	if a == nil || b == nil || a == b || a.Type != WMCon || b.Type != WMCon || t.within(a, b) || t.within(b, a) {
-		return false
-	}
-	pa, pb := a.Parent, b.Parent
-	if pa == nil || pb == nil {
-		return false
-	}
-	slot := func(p, n *WMNode) (*[]*WMNode, int) {
-		if i := slices.Index(p.Nodes, n); i >= 0 {
-			return &p.Nodes, i
-		}
-		return &p.Floating, slices.Index(p.Floating, n)
-	}
-	la, ia := slot(pa, a)
-	lb, ib := slot(pb, b)
-	if ia < 0 || ib < 0 {
-		return false
-	}
-	(*la)[ia], (*lb)[ib] = b, a
-	if fa := slices.Index(pa.Focus, a); fa >= 0 {
-		pa.Focus[fa] = b
-	}
-	if fb := slices.Index(pb.Focus, b); fb >= 0 {
-		pb.Focus[fb] = a
-	}
-	a.Parent, b.Parent = pb, pa
-	a.Percent, b.Percent = b.Percent, a.Percent
-	a.Fullscreen, b.Fullscreen = b.Fullscreen, a.Fullscreen
-	if t.focused == a || t.focused == b {
-		t.Focus(t.focused)
-	}
-	return true
-}
-
 // ResizePercent grows (delta > 0) or shrinks (delta < 0) n's share inside its nearest split ancestor.
 func (t *WMTree) ResizePercent(n *WMNode, horizontal bool, delta float64) bool {
 	if n == nil {

@@ -343,9 +343,6 @@ func (a *App) closeTab(force bool) {
 	a.StatusMsg = fmt.Sprintf("Closed buffer %s (%d open)", path.Base(closedPath), len(a.OpenTabs))
 }
 
-// CloseOtherTabs implements :tabonly, keeping tabs with unsaved changes open.
-func (a *App) CloseOtherTabs() { a.closeOtherTabs(false) }
-
 func (a *App) closeOtherTabs(force bool) {
 	if a.ActiveFile == "" || len(a.OpenTabs) <= 1 {
 		a.StatusMsg = "Already on the only open tab"

@@ -457,14 +457,6 @@ func (c *Client) close(path string) {
 	c.notify("textDocument/didClose", map[string]any{"textDocument": map[string]any{"uri": toURI(path)}})
 }
 
-// Open has the server read files ahead of questions about them.
-func (c *Client) Open(files Files) {
-	<-c.ready
-	c.out.Lock()
-	defer c.out.Unlock()
-	c.sync(files)
-}
-
 // Saved tells clangd that files on disk have changed, headers among them.
 func (c *Client) Saved() {
 	if !c.Ready() {

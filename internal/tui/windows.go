@@ -355,16 +355,6 @@ func (a *App) CycleWindow(delta int) {
 	}
 }
 
-// FocusWindowDir moves focus to the nearest pane in direction h/j/k/l (across splits AND panels!).
-func (a *App) FocusWindowDir(dir string) {
-	a.WMFocusDir(dir)
-}
-
-// SwapWindowDir moves the focused pane/panel in direction h/j/k/l inside the i3 tiling tree.
-func (a *App) SwapWindowDir(dir string) {
-	a.WMMoveDir(dir)
-}
-
 // TransposeSplit flips the parent split of the active pane between Horizontal and Vertical.
 func (a *App) TransposeSplit() {
 	a.ensureWM()

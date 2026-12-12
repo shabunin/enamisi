@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,32 +35,6 @@ type BlameEntry struct {
 	Author  string
 	Date    string
 	Summary string
-}
-
-var reUnifiedHunk = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
-
-// GitLineSigns runs real `git diff -U0 HEAD -- <filePath>` and returns a map of 1-indexed line -> GutterSign.
-func GitLineSigns(projectRoot, filePath string) map[int]GutterSign {
-	gitBin := platform.ResolveTool("git")
-	if gitBin == "" || filePath == "" {
-		return nil
-	}
-	dir := projectRoot
-	if dir == "" {
-		dir = filepath.Dir(filePath)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, gitBin, "diff", "-U0", "--no-color", "HEAD", "--", filePath)
-	cmd.Dir = dir
-	cmd.Env = os.Environ()
-	platform.ConfigureProcessGroup(cmd)
-	out, err := cmd.Output()
-	if err != nil || len(out) == 0 {
-		return nil
-	}
-	return parseUnifiedDiffSigns(string(out))
 }
 
 // GitLineSignsForBuffer compares live in-memory buffer content against real `git show HEAD:<relPath>`
@@ -229,45 +202,6 @@ func gitHeadFileContent(projectRoot, filePath string) (content string, inRepo bo
 		headCacheMu.Unlock()
 	}
 	return text, true, true
-}
-
-func parseUnifiedDiffSigns(diffText string) map[int]GutterSign {
-	signs := make(map[int]GutterSign)
-	for _, line := range strings.Split(diffText, "\n") {
-		m := reUnifiedHunk.FindStringSubmatch(line)
-		if len(m) == 0 {
-			continue
-		}
-		oldCount := 1
-		if m[2] != "" {
-			oldCount, _ = strconv.Atoi(m[2])
-		}
-		newStart, _ := strconv.Atoi(m[3])
-		newCount := 1
-		if m[4] != "" {
-			newCount, _ = strconv.Atoi(m[4])
-		}
-
-		switch {
-		case oldCount == 0 && newCount > 0:
-			for l := newStart; l < newStart+newCount; l++ {
-				signs[l] = SignAdded
-			}
-		case oldCount > 0 && newCount == 0:
-			markLine := newStart
-			if markLine < 1 {
-				markLine = 1
-			}
-			if signs[markLine] == SignNone {
-				signs[markLine] = SignDeleted
-			}
-		default:
-			for l := newStart; l < newStart+newCount; l++ {
-				signs[l] = SignModified
-			}
-		}
-	}
-	return signs
 }
 
 // GitBlameFile runs real `git blame --line-porcelain -- <filePath>` and returns 1-indexed line -> BlameEntry.

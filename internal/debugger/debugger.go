@@ -360,14 +360,6 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 	return sess
 }
 
-// checkConditions sets the breakpoints that have a condition once more, now that the debugger can
-// say what it makes of them. One that it does not take is dropped, and told of: better to stop
-// there each time than never.
-func checkConditions(backend DebugBackend, breakpoints map[string]map[int]bool) (notes []string) {
-	notes, _ = checkBreakpoints(backend, "", breakpoints)
-	return notes
-}
-
 // NoCodeError says that a breakpoint cannot be where it was asked for: nothing runs at that line.
 type NoCodeError struct {
 	Line int
@@ -1331,7 +1323,6 @@ func (s *DebugSession) Interrupt() string {
 // The following do an action and wait for it.
 
 func (s *DebugSession) StepOver() string { return settle(s.Start(StepOver, "", 0)) }
-func (s *DebugSession) StepInto() string { return settle(s.Start(StepInto, "", 0)) }
 func (s *DebugSession) StepOut() string  { return settle(s.Start(StepOut, "", 0)) }
 func (s *DebugSession) Continue() string { return settle(s.Start(Continue, "", 0)) }
 

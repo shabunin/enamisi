@@ -3,7 +3,6 @@
 package platform
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"strconv"
@@ -16,11 +15,6 @@ func ShellName() string {
 		return comspec
 	}
 	return "cmd.exe"
-}
-
-// ShellCommand builds a context-aware Windows shell command (`cmd.exe /C <script>`).
-func ShellCommand(ctx context.Context, script string) *exec.Cmd {
-	return exec.CommandContext(ctx, ShellName(), "/C", script)
 }
 
 // ConfigureProcessGroup sets up clean process-tree cancellation on Windows via taskkill /T /F.

@@ -97,7 +97,9 @@ func TestAsmCheckedByItsOwnAssembler(t *testing.T) {
 			t.Skip("no C compiler")
 		}
 		dir := t.TempDir()
-		os.WriteFile(filepath.Join(dir, "nr.h"), []byte("#define NR_EXIT 60\n"), 0o644)
+		if err := os.WriteFile(filepath.Join(dir, "nr.h"), []byte("#define NR_EXIT 60\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		got := asmProblems(t, dir, "a.S", "#include \"nr.h\"\n#define RET_OK 0\n.text\n.globl _start\n_start:\n  movq $NR_EXIT, %rax\n  movq $RET_OK, %rdi\n  syscall\n")
 		if len(got) != 0 {
 			t.Fatalf("macros and headers are expanded first, got %v", got)
@@ -114,8 +116,12 @@ func TestAsmCheckedByItsOwnAssembler(t *testing.T) {
 	t.Run("Go", func(t *testing.T) {
 		needTools(t, "go")
 		dir := t.TempDir()
-		os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module sq\n\ngo 1.22\n"), 0o644)
-		os.WriteFile(filepath.Join(dir, "sq.go"), []byte("package sq\n\nconst Scale = 3\n\ntype Pair struct {\n\tA, B int64\n\tflag bool\n}\n\nfunc Add(a, b int64) int64\nfunc Sum(p *Pair) int64\n"), 0o644)
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module sq\n\ngo 1.22\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sq.go"), []byte("package sq\n\nconst Scale = 3\n\ntype Pair struct {\n\tA, B int64\n\tflag bool\n}\n\nfunc Add(a, b int64) int64\nfunc Sum(p *Pair) int64\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		add := "#include \"textflag.h\"\n\nTEXT ·Add(SB), NOSPLIT, $0-24\n\tMOVQ a+0(FP), AX\n\tMOVQ b+8(FP), BX\n\tADDQ BX, AX\n\tMOVQ AX, ret+16(FP)\n\tRET\n"
 		if got := asmProblems(t, dir, "add_amd64.s", add); len(got) != 0 {
 			t.Fatalf("correct Go assembly has no problems, got %v", got)
@@ -143,11 +149,17 @@ func TestGoAssemblyCheckedAgainstGo(t *testing.T) {
 		t.Skip("the case is written for amd64")
 	}
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module sq\n\ngo 1.22\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "sq.go"), []byte("package sq\n\nfunc Add(a, b int64) int64\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module sq\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sq.go"), []byte("package sq\n\nfunc Add(a, b int64) int64\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	asm := filepath.Join(dir, "add_amd64.s")
 	src := "#include \"textflag.h\"\n\nTEXT ·Add(SB), NOSPLIT, $0-24\n\tMOVQ a+0(FP), AX\n\tMOVQ b+16(FP), BX\n\tADDQ BX, AX\n\tMOVQ AX, ret+16(FP)\n\tRET\n"
-	os.WriteFile(asm, []byte(src), 0o644)
+	if err := os.WriteFile(asm, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	found := AnalyzeGoVet(osFS, dir, asm, src, nil, GoChecks{})
 	got := found[asm]
 	if len(got) != 1 || got[0].Line != 5 || !strings.Contains(got[0].Message, "b+8(FP)") {

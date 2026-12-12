@@ -244,7 +244,6 @@ func Find(dir string) ([]Func, error) {
 	for name := range notRead(moduleDirs(own), read) {
 		named[name] = true
 	}
-	initial, own, pkgs = nil, nil, nil // the packages as they were read are not needed any more
 	for _, d := range decls {
 		of := ""
 		if d.node.Recv != nil && len(d.node.Recv.List) > 0 {

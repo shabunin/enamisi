@@ -870,9 +870,3 @@ func (s *Snapshot) Warm(file string) error {
 	_, _, err := s.fileView(file, true)
 	return err
 }
-
-// Ready reports whether queries about file can be answered without loading packages.
-func (s *Snapshot) Ready(file string) bool {
-	_, _, err := s.fileView(file, false)
-	return err != ErrNotReady
-}

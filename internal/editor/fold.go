@@ -107,8 +107,7 @@ func (b *Buffer) FoldAt(line int) (Fold, bool) {
 
 // CloseFold closes the block that a line begins or is in. The folds inside it are part of it now.
 func (b *Buffer) CloseFold(line int) (Fold, bool) {
-	if i, ok := b.foldOver(line); ok {
-		line = b.Folds[i].Start // of a closed one, the block around it
+	if i, ok := b.foldOver(line); ok { // of a closed one, the block around it
 		if b.Folds[i].Start > 0 {
 			if out, ok := b.FoldRange(b.Folds[i].Start - 1); ok && out.End >= b.Folds[i].End && out.Start < b.Folds[i].Start {
 				return b.close(out), true

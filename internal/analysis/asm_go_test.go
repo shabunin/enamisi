@@ -147,7 +147,9 @@ func TestGoRenameRenamesAssembly(t *testing.T) {
 	}
 
 	// A name that the assembly already has would link it to something else.
-	os.WriteFile(filepath.Join(dir, "more_amd64.s"), []byte("TEXT ·Plus(SB), 0, $0\n\tRET\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "more_amd64.s"), []byte("TEXT ·Plus(SB), 0, $0\n\tRET\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	line, col = at(t, gosrc, "func ", "Add")
 	if _, err := RenameGo(osFS, dir, nil, map[string]string{goFile: gosrc}, goFile, line, col, "Add", "Plus"); err == nil {
 		t.Error("renamed Add to Plus, which more_amd64.s defines")

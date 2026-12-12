@@ -369,24 +369,6 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 	return filePath, nil
 }
 
-// ListScratchFiles returns all existing scratch files in the user's scratches directory.
-func ListScratchFiles() []string {
-	root := scratchesRootDir()
-	var out []string
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d == nil || d.IsDir() {
-			return nil
-		}
-		if filepath.Base(p) == "go.mod" {
-			return nil
-		}
-		out = append(out, p)
-		return nil
-	})
-	sort.Strings(out)
-	return out
-}
-
 func indentLines(s, prefix string) string {
 	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 	for i, l := range lines {

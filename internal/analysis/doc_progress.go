@@ -48,16 +48,6 @@ func (s DocCacheSummary) MissingAvailable() []DocCacheItemStatus {
 	return out
 }
 
-// AnyAvailable reports whether at least one supported toolchain/docs source is installed on this machine.
-func (s DocCacheSummary) AnyAvailable() bool {
-	for _, it := range s.Items {
-		if it.Available {
-			return true
-		}
-	}
-	return false
-}
-
 func fileExistsNonEmpty(p string) bool {
 	if p == "" {
 		return false

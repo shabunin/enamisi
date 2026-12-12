@@ -96,9 +96,6 @@ func New(opts Options) *Engine {
 	}
 }
 
-// Root returns the project root the engine was created for.
-func (e *Engine) Root() string { return e.root }
-
 // Invalidate tells the engine that files on disk may have changed. Cached results are
 // revalidated against file sizes and modification times the next time they are needed.
 func (e *Engine) Invalidate() {

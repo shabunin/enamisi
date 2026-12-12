@@ -534,23 +534,6 @@ func GetCHeaderIndexWithProgress(forceRescan bool, onProgress DocProgressFunc) *
 	return idx
 }
 
-// RescanAllNativeDocs forces a fresh scan of Python stdlib + C `/usr/include` docs.
-func RescanAllNativeDocs() (pyCount, cCount int) {
-	return RescanAllNativeDocsWithProgress(nil)
-}
-
-// RescanAllNativeDocsWithProgress rescans Python stdlib + C headers while reporting live progress.
-func RescanAllNativeDocsWithProgress(onProgress DocProgressFunc) (pyCount, cCount int) {
-	ResetNativeToolCache()
-	if py := GetPythonDocIndexWithProgress(true, onProgress); py != nil {
-		pyCount = py.TotalCount
-	}
-	if ch := GetCHeaderIndexWithProgress(true, onProgress); ch != nil {
-		cCount = ch.TotalCount
-	}
-	return pyCount, cCount
-}
-
 // --- Lookup helpers hooked into ResolveDefinition, ResolveHover, and CompleteWithFS ---
 
 var reCIncludeLine = regexp.MustCompile(`#\s*include\s*[<"]([^>"]+)[>"]`)

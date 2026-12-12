@@ -3,7 +3,6 @@
 package platform
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"syscall"
@@ -19,11 +18,6 @@ func ShellName() string {
 		return sh
 	}
 	return "sh"
-}
-
-// ShellCommand builds a context-aware OS shell command (`/bin/sh -c <script>`).
-func ShellCommand(ctx context.Context, script string) *exec.Cmd {
-	return exec.CommandContext(ctx, ShellName(), "-c", script)
 }
 
 // ConfigureProcessGroup isolates the subprocess in its own POSIX process group

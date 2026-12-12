@@ -38,15 +38,15 @@ func TestProbe(t *testing.T) {
 	e.mu.Lock()
 	t.Logf("packages loaded: %d, files parsed: %d", len(e.decls), len(e.files))
 	e.mu.Unlock()
-	step("same view again", func() { e.Snapshot(nil).fileView(file, true) })
+	step("same view again", func() { _, _, _ = e.Snapshot(nil).fileView(file, true) })
 	edited := string(src) + "\n// edit\n"
-	step("view after an edit", func() { e.Snapshot(map[string]string{file: edited}).fileView(file, true) })
+	step("view after an edit", func() { _, _, _ = e.Snapshot(map[string]string{file: edited}).fileView(file, true) })
 	edited += "\nvar probeEdit2 = 1\n"
-	step("view after a declaration edit", func() { e.Snapshot(map[string]string{file: edited}).fileView(file, true) })
+	step("view after a declaration edit", func() { _, _, _ = e.Snapshot(map[string]string{file: edited}).fileView(file, true) })
 	step("cursor view", func() {
-		e.Snapshot(map[string]string{file: edited + "\n"}).view(viewReq{kind: viewCursor, file: file, offset: len(src) / 2}, true)
+		_, _ = e.Snapshot(map[string]string{file: edited + "\n"}).view(viewReq{kind: viewCursor, file: file, offset: len(src) / 2}, true)
 	})
 	step("full package views", func() { e.Snapshot(nil).packageViews(filepath.Dir(file), true) })
 	e.Invalidate()
-	step("view after Invalidate", func() { e.Snapshot(nil).fileView(file, true) })
+	step("view after Invalidate", func() { _, _, _ = e.Snapshot(nil).fileView(file, true) })
 }

@@ -38,8 +38,7 @@ func Watch(root string, skip func(dir string) bool, notify func(paths []string))
 		mu.Unlock()
 		_ = f.Close()
 	}}
-	var addTree func(dir string)
-	addTree = func(dir string) {
+	addTree := func(dir string) {
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || !d.IsDir() {
 				return nil
