@@ -317,3 +317,39 @@ func TestCanvasKeepsCombiningMarks(t *testing.T) {
 		t.Errorf("row written anew: %q", got)
 	}
 }
+
+// The keys of the settings stand in one column, whatever the width of the control of a row.
+func TestSettingRowKeysStandInOneColumn(t *testing.T) {
+	for _, width := range []int{108, 70, 56} {
+		body := ui.Rect{X: 1, Y: 1, W: width, H: 1}
+		col := -1
+		for _, spec := range []ui.SettingRowSpec{
+			{Key: "theme", Label: "Color Theme", Control: ui.SettingControlStepper, DisplayValue: "charm"},
+			{Key: "line_numbers", Label: "Line Numbers", Control: ui.SettingControlStepper, DisplayValue: "absolute"},
+			{Key: "tab_width", Label: "Tab Width", Control: ui.SettingControlStepper, DisplayValue: "4", Selected: true},
+			{Key: "show_code_lenses", Label: "Code Lenses", Control: ui.SettingControlToggle, BoolValue: true},
+			{Key: "expand_tabs", Label: "Expand Tabs", Control: ui.SettingControlToggle},
+		} {
+			row := ui.StripANSI(ui.RenderSettingRow(body, 0, spec, nil))
+			i := strings.Index(row, " "+spec.Key+" ")
+			if width < 60 {
+				// Too narrow for the keys: no row shows its own.
+				if i >= 0 {
+					t.Errorf("width %d: the row of %s shows its key, the others cannot: %q", width, spec.Key, row)
+				}
+				continue
+			}
+			if i < 0 {
+				t.Fatalf("width %d: the row of %s does not show its key: %q", width, spec.Key, row)
+			}
+			if at := len([]rune(row[:i])); col >= 0 && at != col {
+				t.Errorf("width %d: the key %s is in column %d, the ones before it in %d: %q", width, spec.Key, at, col, row)
+			} else {
+				col = at
+			}
+			if w := ui.VisibleWidth(row); w != width {
+				t.Errorf("width %d: the row of %s is %d wide: %q", width, spec.Key, w, row)
+			}
+		}
+	}
+}

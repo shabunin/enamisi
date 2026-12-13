@@ -314,6 +314,7 @@ func (a *App) renderSidebar(r Rect) []string {
 			}
 			selected := (a.Focus == "explorer" && i == a.ExplorerIdx) || fp == a.ActiveFile
 			focused := a.Focus == "explorer" && i == a.ExplorerIdx
+			rel = tailOfPath(rel, r.W-5) // the room of a row, less its mark
 			plain := rel
 			if !hinted {
 				plain = " " + ui.StripANSI(icon) + rel // a chosen row keeps its mark and its place
@@ -387,6 +388,26 @@ func (a *App) renderSidebar(r Rect) []string {
 	}
 	lines[r.H-1] = ui.BoxBottom(footer, r.W, border)
 	return lines
+}
+
+// tailOfPath shortens a path that is wider than width from its head, a directory at a time: the
+// name of the file is what tells the rows of a narrow panel apart, and the end of a path is cut
+// only if the name alone does not fit.
+func tailOfPath(rel string, width int) string {
+	if VisibleWidth(rel) <= width {
+		return rel
+	}
+	rest := rel
+	for {
+		i := strings.IndexByte(rest, '/')
+		if i < 0 {
+			return rest
+		}
+		rest = rest[i+1:]
+		if short := "…/" + rest; VisibleWidth(short) <= width {
+			return short
+		}
+	}
 }
 
 // outlineBadge is the letter that says what a symbol of the outline is.
@@ -2004,18 +2025,52 @@ func (a *App) renderOverlay() string {
 
 func (a *App) renderHelixHintWindow() string {
 	title, hints := editor.HelixHintMenu(a.HelixLeader)
+	// As many columns as it takes to show every key: a list that is cut at the bottom hides
+	// the keys below, and the menu is there to tell them.
+	maxRows := maxInt(1, a.Rows-7)
+	cols := (len(hints) + maxRows - 1) / maxRows
 	w := minInt(56, a.Cols-6)
-	h := minInt(a.Rows-5, len(hints)+2)
+	cellW := w - 2
+	if cols > 1 {
+		cellW = 0
+		for _, h := range hints {
+			cellW = maxInt(cellW, VisibleWidth(h.Label)+6)
+		}
+		room := maxInt(1, a.Cols-6-2)
+		if cols*cellW > room {
+			cellW = maxInt(14, room/cols) // labels are cut before keys are left out
+			cols = maxInt(1, minInt(cols, room/cellW))
+		}
+		w = cols*cellW + 2
+	}
+	perCol := minInt(maxRows, (len(hints)+cols-1)/cols)
+	if hidden := len(hints) - perCol*cols; hidden > 0 {
+		title = fmt.Sprintf("%s (+%d)", title, hidden)
+	}
+	h := perCol + 2
 	x := maxInt(2, a.Cols-w-3)
 	y := maxInt(2, a.Rows-h-3)
 	var out strings.Builder
 	ui.RenderModal(&out, x, y, w, h, " "+title+" ", func(innerW, innerH int) []string {
 		var rows []string
-		for _, h := range hints {
-			if len(rows) >= innerH {
-				break
+		for r := 0; r < perCol && r < innerH; r++ {
+			var row strings.Builder
+			for c := 0; c < cols; c++ {
+				i := c*perCol + r
+				if i >= len(hints) {
+					break
+				}
+				key := hints[i].Key
+				if key == " " {
+					key = "␣"
+				}
+				cell := fmt.Sprintf(" \x1b[1;38;5;220m%-3s\x1b[0m \x1b[38;5;252m%s\x1b[0m", key, hints[i].Label)
+				if cols > 1 {
+					cell = FitANSI(cell, cellW-1) + " " // a label that is cut does not run into the next key
+				}
+				row.WriteString(cell)
 			}
-			rows = append(rows, fmt.Sprintf(" \x1b[1;38;5;220m%-3s\x1b[0m \x1b[38;5;252m%s\x1b[0m", h.Key, h.Label))
+			rows = append(rows, row.String())
 		}
 		return rows
 	})

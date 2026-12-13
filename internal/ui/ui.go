@@ -996,6 +996,10 @@ type SettingRowSpec struct {
 	NextKind     string
 }
 
+// settingControlRoom is the width that the control of a settings row is given when the column of
+// the keys is placed: a control that is wider pushes the key of its own row to the left.
+const settingControlRoom = 20
+
 // RenderSettingRow renders a full-width interactive settings row with a clickable label/key selection area
 // and a right-aligned interactive ToggleSwitch or Stepper control.
 func RenderSettingRow(body Rect, rowOffset int, spec SettingRowSpec, sink HitboxSink) string {
@@ -1043,10 +1047,16 @@ func RenderSettingRow(body Rect, rowOffset int, spec SettingRowSpec, sink Hitbox
 	}
 
 	keyW := 20
-	if leftWidth < 40 {
-		keyW = 0
+	if leftWidth < 40 || innerW-1-settingControlRoom < 40 {
+		keyW = 0 // too narrow for the keys: for every row, not only for those with a wide control
 	}
 	labelW := leftWidth - 4 - keyW
+	// The keys stand in one column whatever the width of the control of a row, as long as the
+	// control is no wider than most are.
+	if even := innerW - 1 - settingControlRoom - 4 - keyW; keyW > 0 && even >= 10 && even < labelW {
+		labelW = even
+		keyW = leftWidth - 4 - labelW // a narrow control leaves the key more room
+	}
 	if labelW < 10 {
 		labelW = leftWidth - 3
 		keyW = 0
