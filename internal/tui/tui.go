@@ -978,7 +978,8 @@ func (a *App) handleKey(raw string) (pasted bool) {
 	// another do not wait for that, nor does text being typed.
 	edited := a.keyEdited
 	a.keyEdited = false
-	if a.analysisPending != "" && !edited && !(a.Focus == "editor" && a.Vim != nil && a.Vim.Mode == editor.VimInsert) {
+	if a.analysisPending != "" && !edited && !(a.Focus == "editor" && a.Vim != nil && a.Vim.Mode == editor.VimInsert) &&
+		!a.onlyMovesCursor(raw) {
 		a.Guard("analysis", a.settleAnalysis)
 	}
 	recording := a.macroRec != 0 && a.macroDepth == 0
@@ -998,6 +999,28 @@ func (a *App) handleKey(raw string) (pasted bool) {
 		a.macroKeys = append(a.macroKeys, raw)
 	}
 	return pasted
+}
+
+// onlyMovesCursor tells whether a key, as things are, does no more than move the cursor in the
+// text, start a count, or begin typing or a command line. Such a key reads nothing that the
+// analysis works out, and does not wait for it: after typing in a large file the first key is
+// most often one of these, and the analysis is done in the background when typing has paused.
+// A key that some other key waits for is not one of them, whatever it is.
+func (a *App) onlyMovesCursor(raw string) bool {
+	v := a.Vim
+	if a.Focus != "editor" || a.Overlay != OverlayNone || v == nil || v.Mode != editor.VimNormal ||
+		a.HelixLeader != "" || a.foldPending || a.macroPending != 0 || a.isWindowMode() ||
+		v.PendingOp != 0 || v.PendingTextObj != 0 || v.PendingChar != 0 || v.PendingReg {
+		return false
+	}
+	switch raw {
+	case "h", "j", "k", "l", "w", "b", "e", "W", "B", "E", "0", "$", "^",
+		"\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[H", "\x1b[F",
+		"1", "2", "3", "4", "5", "6", "7", "8", "9",
+		"i", "a", "I", "A", "o", "O", ":", "\x1b":
+		return true
+	}
+	return false
 }
 
 // splitUnescaped splits s on sep, treating `\sep` as a literal separator.

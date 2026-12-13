@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"charm-ide/internal/analysis"
+	"charm-ide/internal/editor"
 	"charm-ide/internal/fs"
 )
 
@@ -88,7 +90,7 @@ func TestHeavyFileIsAnalyzedWhenTypingPauses(t *testing.T) {
 	if app.analysisPending != fp {
 		t.Fatal("nothing waits after more typing")
 	}
-	app.HandleKey("k")
+	app.HandleKey("G") // a key that only moves the cursor a step would not wait
 	if app.analysisPending != "" {
 		t.Fatal("a command found the analysis still waiting")
 	}
@@ -106,7 +108,7 @@ func TestHeavyFileIsAnalyzedWhenTypingPauses(t *testing.T) {
 	app.HandleKey("o")
 	typeAll("y")
 	app.HandleKey("\x1b")
-	app.HandleKey("k")
+	app.HandleKey("G")
 	if app.heavyFiles[fp] {
 		t.Fatal("a file that became quick is still held for a heavy one")
 	}
@@ -280,7 +282,7 @@ func TestPausedOutlineIsOfTheTextAsItIs(t *testing.T) {
 	typeAll("\rfunc last() {}")
 	app.settleWhenPaused(fp, app.analysisSeq)
 	app.HandleKey("\x1b")
-	app.HandleKey("k")
+	app.HandleKey("G")
 	if got := outline(); app.analysisPending != "" || got != "main added more last" {
 		t.Fatalf("after a command: pending %q, outline %q", app.analysisPending, got)
 	}
@@ -343,5 +345,120 @@ func TestSlowGoPackageComesBack(t *testing.T) {
 	app.HandleKey("y")
 	if n := errorsOf(app, fp); n == 0 {
 		t.Fatal("no error at once after another name was typed")
+	}
+}
+
+// After typing in a heavy file, a key that only moves the cursor does not wait for the analysis
+// that was put off: it is done in the background when typing has paused. A command does wait,
+// and so does a key that another key waits for, whatever it is by itself.
+func TestCursorKeyDoesNotWaitForAnalysis(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	if err := os.WriteFile(fp, []byte("package main\n\nfunc main() {\n}\n\nfunc other() {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+	heavy(t)
+	outline := func() int { return len(app.Index.ByFile[fp]) }
+	n := 0
+	typeFunc := func() { // a new function at the end of the file, and back to NORMAL
+		n++
+		app.HandleKey("G")
+		app.HandleKey("o")
+		for _, r := range fmt.Sprintf("func more%d() {}", n) {
+			app.HandleKey(string(r))
+		}
+		app.HandleKey("\x1b")
+		if app.analysisPending != fp {
+			t.Fatalf("nothing waits after typing function %d", n)
+		}
+	}
+	app.HandleKey("G")
+	app.HandleKey("O")
+	app.HandleKey("x") // the first change is analyzed, and found slow
+	app.HandleKey("\x7f")
+	app.HandleKey("\x1b")
+	before := outline()
+
+	typeFunc()
+	before = outline()
+	for _, k := range []string{"k", "j", "h", "l", "w", "b", "0", "$", "\x1b[A", "3", "k", "\x1b", "i", "\x1b", ":"} {
+		app.HandleKey(k)
+		if app.analysisPending != fp || outline() != before {
+			t.Fatalf("the key %q waited for the analysis: pending %q, outline %d, was %d", k, app.analysisPending, outline(), before)
+		}
+	}
+	// A key typed in the command line is not a key of the text, and waits.
+	app.HandleKey("\x1b")
+	if app.analysisPending != "" || outline() != before+1 {
+		t.Fatalf("leaving the command line: pending %q, outline %d, want %d", app.analysisPending, outline(), before+1)
+	}
+	// Typing has paused: the analysis is done by itself, without a key that waits for it.
+	typeFunc()
+	before = outline()
+	app.HandleKey("k")
+	if !pumpUntil(app, func() bool { return app.analysisPending == "" }) {
+		t.Fatal("the analysis was never done")
+	}
+	if got := outline(); got != before+1 {
+		t.Fatalf("the outline has %d names after the pause, want %d", got, before+1)
+	}
+
+	// A command waits, and a key that begins one.
+	for _, k := range []string{"G", "n", "K", "g", "z", "d", "q", "\"", "m", "f", " ", "]", "v"} {
+		typeFunc()
+		before = outline()
+		app.HandleKey(k)
+		if app.analysisPending != "" {
+			t.Fatalf("the key %q did not wait for the analysis", k)
+		}
+		if got := outline(); got != before+1 {
+			t.Fatalf("after the key %q the outline has %d names, want %d", k, got, before+1)
+		}
+		app.HandleKey("\x1b")
+		app.HandleKey("\x1b")
+		app.Overlay, app.HelixLeader, app.foldPending, app.macroPending, app.macroRec = OverlayNone, "", false, 0, 0
+		app.Vim.ClearPending()
+		app.Vim.Mode, app.VimMode = editor.VimNormal, editor.VimNormal
+		app.Focus = "editor"
+	}
+
+	// A key that another key waits for is a part of a command: j after g scrolls a page, after
+	// d it deletes lines, after z it is for a fold. None of them is reached with the analysis
+	// still waiting, as the key before it waited.
+	for _, first := range []string{"g", "z", "d", "q", "\"", "m"} {
+		typeFunc()
+		app.HandleKey(first)
+		if app.analysisPending != "" {
+			t.Fatalf("after %q the analysis still waits", first)
+		}
+		if app.onlyMovesCursor("j") {
+			t.Fatalf("j after %q is held for a key that only moves the cursor", first)
+		}
+		app.HandleKey("\x1b")
+		app.HandleKey("\x1b")
+		app.Overlay, app.HelixLeader, app.foldPending, app.macroPending, app.macroRec = OverlayNone, "", false, 0, 0
+		app.Vim.ClearPending()
+		app.Vim.Mode, app.VimMode = editor.VimNormal, editor.VimNormal
+	}
+	// A key that changes the text, or that may, is not one that only moves the cursor.
+	for _, k := range []string{"x", "u", "p", "P", ".", "J", "D", "C", "s", "r", "~", "\x12", "G", "%", "\r", "\t"} {
+		if app.onlyMovesCursor(k) {
+			t.Fatalf("%q is held for a key that only moves the cursor", k)
+		}
+	}
+	// In another panel, or with a list open, j is not a key of the text.
+	app.Focus = "outline"
+	if app.onlyMovesCursor("j") {
+		t.Fatal("j in the outline is held for a key that only moves the cursor in the text")
+	}
+	app.Focus = "editor"
+	app.Vim.Mode = editor.VimVisual
+	if app.onlyMovesCursor("j") {
+		t.Fatal("j in VISUAL mode is held for a key that only moves the cursor")
 	}
 }

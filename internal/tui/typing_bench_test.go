@@ -125,8 +125,9 @@ func BenchmarkKeyCheckedAtOnce(b *testing.B) {
 // real session, and reports what a key costs: the median, the 99th percentile and the worst;
 // the worst of the first keys, which find out how heavy the file is; how long the editor is
 // busy at once when typing pauses, which a key typed just then waits for, at the first pause in
-// the file and at the ones after it; and how long a command
-// waits that needs the analysis that was put off. What a key costs must not grow with the file.
+// the file and at the ones after it; and what the first key in NORMAL mode costs right after
+// typing, one that moves the cursor and a command, which waits for the analysis that was put
+// off. What a key costs must not grow with the file.
 //
 //	go test ./internal/tui/ -run '^$' -bench TypingBySize -benchtime 400x
 func BenchmarkTypingBySize(b *testing.B) {
@@ -173,6 +174,15 @@ func BenchmarkTypingBySize(b *testing.B) {
 					}
 					key(0)
 				}
+				// Back in NORMAL mode right after the last key: a key that moves the cursor does
+				// not wait for the analysis, a command does.
+				var move time.Duration
+				if app.analysisPending != "" {
+					app.HandleKey("\x1b")
+					start := time.Now()
+					app.HandleKey("k")
+					move = time.Since(start)
+				}
 				if app.analysisPending != "" {
 					start := time.Now()
 					app.settleAnalysis()
@@ -186,6 +196,7 @@ func BenchmarkTypingBySize(b *testing.B) {
 				b.ReportMetric(us(first), "first-µs")
 				b.ReportMetric(us(firstPause), "pause1-µs")
 				b.ReportMetric(us(pause), "pause-µs")
+				b.ReportMetric(us(move), "move-µs")
 				b.ReportMetric(us(command), "command-µs")
 				b.ReportMetric(0, "ns/op")
 				app.StopStatusTicker()
