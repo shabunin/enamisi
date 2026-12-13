@@ -13,9 +13,31 @@ const maxWalkFiles = 20000
 
 // skippedWalkDirs lists dependency, cache, and build-output directories that are never indexed.
 var skippedWalkDirs = map[string]bool{
-	".git": true, ".hg": true, ".svn": true, "node_modules": true, "dist": true, "bin": true,
+	".git": true, ".hg": true, ".svn": true, "node_modules": true,
 	".venv": true, "venv": true, "__pycache__": true, ".tox": true, ".mypy_cache": true,
-	".pytest_cache": true, ".ruff_cache": true, "target": true, ".idea": true, ".vscode": true, ".cache": true,
+	".pytest_cache": true, ".ruff_cache": true, ".idea": true, ".vscode": true, ".cache": true,
+}
+
+// outputDirNames are what build output is usually put in, and now and then a package or a
+// folder of scripts is called: such a directory is left out only if it holds no source file.
+var outputDirNames = map[string]bool{"bin": true, "dist": true, "target": true}
+
+// holdsSources reports whether a file of dir itself, not of a directory below it, is source code.
+func holdsSources(dir string) bool {
+	items, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, it := range items {
+		if it.IsDir() {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(it.Name())) {
+		case ".go", ".c", ".h", ".py", ".s", ".asm", ".inc", ".sh":
+			return true
+		}
+	}
+	return false
 }
 
 // Entry represents a real file or directory entry on disk.
@@ -181,7 +203,8 @@ func (o *OSFS) ReadDir(p string) ([]Entry, error) {
 // SkippedDir reports whether dir is one that WalkFiles does not enter: dependencies, caches
 // and build output.
 func SkippedDir(dir string) bool {
-	return skippedWalkDirs[filepath.Base(dir)] || isGenerated(dir)
+	name := filepath.Base(dir)
+	return skippedWalkDirs[name] || (outputDirNames[name] && !holdsSources(dir)) || isGenerated(dir)
 }
 
 func isGenerated(dir string) bool {
@@ -200,8 +223,7 @@ func (o *OSFS) WalkFiles(root string) ([]string, error) {
 			return nil
 		}
 		if d.IsDir() {
-			name := d.Name()
-			if p != root && (skippedWalkDirs[name] || isGenerated(p)) {
+			if p != root && SkippedDir(p) {
 				return filepath.SkipDir
 			}
 			return nil

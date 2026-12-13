@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -83,5 +84,28 @@ func TestWalkFilesSkipsGenerated(t *testing.T) {
 	files, err := NewOSFS().WalkFiles(root)
 	if err != nil || len(files) != 2 || files[1] != filepath.Join(root, "src/a.c") {
 		t.Errorf("%v %v", err, files)
+	}
+}
+
+// A directory named like build output is one only if no source is in it.
+func TestWalkFilesEntersAPackageNamedLikeOutput(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"main.go", "bin/tool", "internal/target/target.go", "dist/app.js", "scripts/bin/run.sh", "target/debug/x.go"} {
+		file := filepath.Join(root, f)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := NewOSFS().WalkFiles(root)
+	var got []string
+	for _, f := range files {
+		rel, _ := filepath.Rel(root, f)
+		got = append(got, filepath.ToSlash(rel))
+	}
+	if want := "internal/target/target.go main.go scripts/bin/run.sh"; err != nil || strings.Join(got, " ") != want {
+		t.Errorf("got %v (%v), want %s", got, err, want)
 	}
 }
