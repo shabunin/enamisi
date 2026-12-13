@@ -161,9 +161,20 @@ func recoveryPath(fp string) string {
 	return filepath.Join(cacheDir("recovery"), hex.EncodeToString(sum[:12])+".json")
 }
 
+// bigRecovery is the size from which a recovery copy is written in the background: to encode
+// and write megabytes takes longer than a key should wait.
+const bigRecovery = 1 << 20
+
 // WriteRecovery stores every unsaved buffer outside the project so that a crash or a closed
-// terminal cannot lose it. It is cheap to call repeatedly: unchanged buffers are skipped.
-func (a *App) WriteRecovery() {
+// terminal cannot lose it, and returns when they are stored. It is cheap to call repeatedly:
+// unchanged buffers are skipped.
+func (a *App) WriteRecovery() { a.writeRecovery(false) }
+
+// WriteRecoverySoon is WriteRecovery for while the editor is in use: the copy of a large buffer
+// is written in the background.
+func (a *App) WriteRecoverySoon() { a.writeRecovery(true) }
+
+func (a *App) writeRecovery(soon bool) {
 	if a.FS == nil || !a.FS.IsOS() {
 		return
 	}
@@ -185,25 +196,85 @@ func (a *App) WriteRecovery() {
 		if stored && content == last {
 			continue
 		}
-		data, err := json.Marshal(recoveryFile{Path: fp, PID: os.Getpid(), Time: time.Now(), Content: content})
-		if err != nil {
+		a.recSeq++
+		seq := a.recSeq
+		if !soon || len(content) < bigRecovery {
+			if a.storeRecovery(fp, content, seq) {
+				a.recovered[fp] = content
+			}
 			continue
 		}
-		p := recoveryPath(fp)
-		if os.MkdirAll(filepath.Dir(p), 0o700) != nil {
-			return
+		if a.recBusy[fp] {
+			continue // the one before is still being written; the next tick has this one
 		}
-		tmp := fmt.Sprintf("%s.%d.tmp", p, os.Getpid())
-		if os.WriteFile(tmp, data, 0o600) == nil && os.Rename(tmp, p) == nil {
-			a.recovered[fp] = content
+		if a.recBusy == nil {
+			a.recBusy = make(map[string]bool)
 		}
+		a.recBusy[fp] = true
+		a.background("recovery copy", func() {
+			ok := a.storeRecovery(fp, content, seq)
+			a.PostAsync(func() {
+				delete(a.recBusy, fp)
+				if !ok {
+					return
+				}
+				a.recMu.Lock()
+				stale := a.recDropped[fp] > seq || a.recWritten[fp] > seq
+				a.recMu.Unlock()
+				if stale {
+					return
+				}
+				a.recovered[fp] = content
+				if b := a.Buffers[fp]; b == nil || !b.Dirty {
+					a.dropRecovery(fp) // saved or closed meanwhile
+				}
+			})
+		})
 	}
 }
 
-// dropRecovery forgets this session's recovery copy of fp.
+// storeRecovery writes one recovery copy, unless a newer one of the file was written or the
+// file was saved since the copy was taken. It is safe to call from any goroutine.
+func (a *App) storeRecovery(fp, content string, seq uint64) bool {
+	data, err := json.Marshal(recoveryFile{Path: fp, PID: os.Getpid(), Time: time.Now(), Content: content})
+	if err != nil {
+		return false
+	}
+	a.recMu.Lock()
+	defer a.recMu.Unlock()
+	if a.recWritten[fp] > seq || a.recDropped[fp] > seq {
+		return false
+	}
+	p := recoveryPath(fp)
+	if os.MkdirAll(filepath.Dir(p), 0o700) != nil {
+		return false
+	}
+	tmp := fmt.Sprintf("%s.%d.tmp", p, os.Getpid())
+	if os.WriteFile(tmp, data, 0o600) != nil || os.Rename(tmp, p) != nil {
+		return false
+	}
+	if a.recWritten == nil {
+		a.recWritten = make(map[string]uint64)
+	}
+	a.recWritten[fp] = seq
+	return true
+}
+
+// dropRecovery forgets this session's recovery copy of fp. A copy that is being written in the
+// background is older than this, and is not kept.
 func (a *App) dropRecovery(fp string) {
-	if _, ok := a.recovered[fp]; ok {
+	a.recMu.Lock()
+	defer a.recMu.Unlock()
+	a.recSeq++
+	if a.recDropped == nil {
+		a.recDropped = make(map[string]uint64)
+	}
+	a.recDropped[fp] = a.recSeq
+	// Only a copy of this session: the file of another one that runs is its own.
+	_, written := a.recWritten[fp]
+	if _, ok := a.recovered[fp]; ok || written {
 		delete(a.recovered, fp)
+		delete(a.recWritten, fp)
 		_ = os.Remove(recoveryPath(fp))
 	}
 }

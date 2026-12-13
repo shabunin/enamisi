@@ -261,6 +261,45 @@ func TestPasteGoesWhereTypingGoes(t *testing.T) {
 	}
 }
 
+func TestAsyncBigRecoveryDoesNotMaskDroppedFile(t *testing.T) {
+	big := strings.Repeat("abcdefghij\n", 110_000) // > 1 MiB (bigRecovery)
+	app, root := project(t, map[string]string{"big.txt": "initial\n"})
+	fp := filepath.Join(root, "big.txt")
+	app.OpenFile(fp)
+	buf := app.ActiveBuffer()
+	buf.ReplaceAll(big)
+
+	// Start async background recovery write (V1 = big).
+	app.WriteRecoverySoon()
+	var postFn func()
+	select {
+	case postFn = <-app.Events:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background recovery write")
+	}
+
+	// Before PostAsync runs on the UI loop: user saves (:w drops disk recovery file),
+	// then makes V1 dirty again (e.g. reverts disk or edits back to V1).
+	ex(app, "w")
+	if err := os.WriteFile(fp, []byte("older\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ex(app, "e!")
+	buf.ReplaceAll(big) // dirty again with exact V1 content!
+
+	// Now the stale PostAsync from before :w runs. It must NOT claim V1 is still on disk.
+	postFn()
+
+	// Next recovery pass must re-store V1 on disk so a crash can recover it.
+	app.WriteRecovery()
+	again := tui.NewApp(fs.NewOSFS(), 120, 36, tui.OutputCallbacks{Write: func(string) {}}, root)
+	again.OpenFile(fp)
+	ex(again, "recover")
+	if got := again.ActiveBuffer().Content(); got != big {
+		t.Fatalf("recovered len=%d (%s), want len=%d", len(got), again.StatusMsg, len(big))
+	}
+}
+
 func TestUnicodeInDialogs(t *testing.T) {
 	app, root := project(t, map[string]string{"a.txt": "one\nпривіт світ\n"})
 	app.OpenFile(filepath.Join(root, "a.txt"))

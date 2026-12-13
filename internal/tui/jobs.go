@@ -218,7 +218,7 @@ func (a *App) StartStatusTicker() {
 					}
 					a.sysStats = platform.ReadSysStats(a.StartedAt)
 					a.sysStatsAt = time.Now()
-					a.WriteRecovery()
+					a.WriteRecoverySoon()
 					if a.pollDiskChanges() {
 						a.Render()
 						return

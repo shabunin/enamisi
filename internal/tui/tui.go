@@ -258,6 +258,11 @@ type App struct {
 	// File safety, crash containment & background analysis
 	diskStamps      map[string]diskStamp
 	recovered       map[string]string // recovery copies written by this session
+	recBusy         map[string]bool   // files whose copy is being written in the background
+	recSeq          uint64            // counts the copies taken and dropped
+	recMu           sync.Mutex        // guards recWritten, recDropped and the files themselves
+	recWritten      map[string]uint64 // the count of the copy of each file that is on disk
+	recDropped      map[string]uint64 // the count at which the copy of a file was last dropped
 	pendingRecovery map[string]recoveryFile
 	eventsMu        sync.Mutex
 	eventsOverflow  []func()

@@ -1,0 +1,215 @@
+package tui
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"charm-ide/internal/analysis"
+	"charm-ide/internal/fs"
+)
+
+// The tests look at what a key did as soon as it is handled, on machines of any speed and under
+// the race detector: no file is too slow for them, unless a test says so.
+func init() {
+	slowAnalysis, slowGoCheck = time.Hour, time.Hour
+}
+
+// heavy makes every file too slow to analyze at each key, until the test ends.
+func heavy(t *testing.T) {
+	t.Helper()
+	was, pause := slowAnalysis, analysisPause
+	slowAnalysis, analysisPause = 0, 20*time.Millisecond
+	t.Cleanup(func() { slowAnalysis, analysisPause = was, pause })
+}
+
+func errorsOf(app *App, fp string) (n int) {
+	for _, d := range app.Diagnostics[fp] {
+		if d.Severity == analysis.SevError {
+			n++
+		}
+	}
+	return n
+}
+
+// A file that takes long to analyze is not analyzed at each key that is typed in it: once when
+// typing pauses, and before the next command that is not a change.
+func TestHeavyFileIsAnalyzedWhenTypingPauses(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	src := "package main\n\nfunc main() {\n}\n"
+	if err := os.WriteFile(fp, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+	heavy(t)
+	typeAll := func(s string) {
+		for _, r := range s {
+			app.HandleKey(string(r))
+		}
+	}
+	app.HandleKey("G")
+	app.HandleKey("O")
+	typeAll("x") // the first change is analyzed, and found slow
+	if !app.heavyFiles[fp] {
+		t.Fatal("the file is not held for a heavy one")
+	}
+	outline := len(app.Index.ByFile[fp])
+	typeAll(" := (")
+	if app.analysisPending != fp {
+		t.Fatal("no analysis is waiting for typing to pause")
+	}
+	if n := errorsOf(app, fp); n != 0 {
+		t.Fatalf("%d errors are shown of text that is being typed: it was analyzed at a key", n)
+	}
+	// Typing pauses: the analysis is done by itself.
+	if !pumpUntil(app, func() bool { return app.analysisPending == "" }) {
+		t.Fatal("the analysis was never done")
+	}
+	if n := errorsOf(app, fp); n == 0 {
+		t.Fatal("after the pause the unfinished line is not reported")
+	}
+	// A command that is not a change has the analysis done before it.
+	app.HandleKey("\x1b")
+	app.HandleKey("d")
+	app.HandleKey("d")
+	app.HandleKey("G")
+	app.HandleKey("o")
+	typeAll("func more() {}")
+	app.HandleKey("\x1b")
+	if app.analysisPending != fp {
+		t.Fatal("nothing waits after more typing")
+	}
+	app.HandleKey("k")
+	if app.analysisPending != "" {
+		t.Fatal("a command found the analysis still waiting")
+	}
+	if n := errorsOf(app, fp); n != 0 {
+		t.Fatalf("%d errors of a file that has none: %+v", n, app.Diagnostics[fp])
+	}
+	if got := len(app.Index.ByFile[fp]); got != outline+1 {
+		t.Fatalf("the outline has %d names, want %d", got, outline+1)
+	}
+	if !strings.Contains(app.readCurrentContent(fp), "func more() {}") {
+		t.Fatal("the text typed is not in the buffer")
+	}
+	// With nothing slow about it any more, the file is analyzed at each key again.
+	slowAnalysis = time.Hour
+	app.HandleKey("o")
+	typeAll("y")
+	app.HandleKey("\x1b")
+	app.HandleKey("k")
+	if app.heavyFiles[fp] {
+		t.Fatal("a file that became quick is still held for a heavy one")
+	}
+}
+
+// Ctrl+V selects a rectangle: the editor draws it, says so, and puts what is typed after I on
+// every line of it, as one change.
+func TestBlockModeInTheEditor(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "notes.txt")
+	if err := os.WriteFile(fp, []byte("alpha\nbeta\ngamma\ndelta\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var screen strings.Builder
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(s string) { screen.WriteString(s) }}, root)
+	app.OpenFile(fp)
+	for _, k := range []string{"l", "\x16", "j", "j", "l"} {
+		app.HandleKey(k)
+	}
+	if app.VimMode != "V-BLOCK" {
+		t.Fatalf("mode %q after Ctrl+V", app.VimMode)
+	}
+	if !strings.Contains(screen.String(), "V-BLOCK") {
+		t.Error("the screen does not say V-BLOCK")
+	}
+	block, ok := app.Vim.Block(app.ActiveBuffer())
+	if !ok || block.Top != 0 || block.Bottom != 2 || block.Left != 1 || block.Right != 3 {
+		t.Fatalf("block %+v %v", block, ok)
+	}
+	for i, want := range [][2]int{{1, 3}, {1, 3}, {1, 3}, {-1, -1}} {
+		if s, e := blockSelection(block, app.ActiveBuffer().Lines[i], i); s != want[0] || e != want[1] {
+			t.Errorf("line %d is drawn selected from %d to %d, want %v", i, s, e, want)
+		}
+	}
+	for _, k := range []string{"I", "-", ">", "\x1b"} {
+		app.HandleKey(k)
+	}
+	if got, want := app.ActiveBuffer().Content(), "a->lpha\nb->eta\ng->amma\ndelta\n"; got != want {
+		t.Fatalf("after I:\n got %q\nwant %q", got, want)
+	}
+	app.HandleKey("u")
+	if got, want := app.ActiveBuffer().Content(), "alpha\nbeta\ngamma\ndelta\n"; got != want {
+		t.Fatalf("after one undo:\n got %q\nwant %q", got, want)
+	}
+}
+
+// The recovery copy of a large buffer is written in the background while the editor is in use.
+// It is the same copy as one written at once, a save takes it away for good even while it is
+// being written, and an older copy never takes the place of a newer one.
+func TestRecoveryCopyOfALargeBuffer(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "big.txt")
+	if err := os.WriteFile(fp, []byte(strings.Repeat("0123456789abcdef\n", bigRecovery/16)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+	stored := func() string {
+		data, err := os.ReadFile(recoveryPath(fp))
+		if err != nil {
+			return ""
+		}
+		var rec recoveryFile
+		if json.Unmarshal(data, &rec) != nil {
+			t.Fatal("the recovery copy is not whole")
+		}
+		return rec.Content
+	}
+	typeKeys := func(ks ...string) {
+		for _, k := range ks {
+			app.HandleKey(k)
+		}
+	}
+	typeKeys("i", "o", "n", "e", "\x1b")
+	app.WriteRecoverySoon()
+	if !app.recBusy[fp] {
+		t.Fatal("the copy of a large buffer was not left to the background")
+	}
+	if !pumpUntil(app, func() bool { return !app.recBusy[fp] }) {
+		t.Fatal("the copy was never written")
+	}
+	if got := stored(); got != app.ActiveBuffer().Content() {
+		t.Fatalf("the copy holds %d bytes, the buffer %d", len(got), len(app.ActiveBuffer().Content()))
+	}
+	// Saved while a copy is being written: no copy is left behind.
+	typeKeys("i", "t", "w", "o", "\x1b")
+	app.WriteRecoverySoon()
+	typeKeys(":", "w", "\r")
+	if app.ActiveBuffer().Dirty {
+		t.Fatalf("not saved: %s", app.StatusMsg)
+	}
+	pumpUntil(app, func() bool { return !app.recBusy[fp] })
+	if got := stored(); got != "" {
+		t.Fatalf("a recovery copy of %d bytes is left of a file that was saved", len(got))
+	}
+	// A copy written at once, as when the terminal is gone, is not replaced by an older one
+	// that the background was still writing.
+	typeKeys("i", "3", "\x1b")
+	app.WriteRecoverySoon()
+	typeKeys("i", "4", "\x1b")
+	app.WriteRecovery()
+	newest := app.ActiveBuffer().Content()
+	pumpUntil(app, func() bool { return !app.recBusy[fp] })
+	if got := stored(); got != newest {
+		t.Fatal("the newest copy was replaced by an older one")
+	}
+}
