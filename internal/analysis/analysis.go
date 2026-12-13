@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -203,6 +204,31 @@ func IndexFiles(fsys fs.FileSystem, projectRoot string, files []string) *Project
 	return idx
 }
 
+// lastGoText is the syntax tree of the Go text that was parsed last. The outline of a file and
+// what can be run in it are asked one after the other of the same text, at each key that changes
+// it: the text is parsed once for both.
+var lastGoText struct {
+	sync.Mutex
+	path, src string
+	fset      *token.FileSet
+	file      *ast.File
+}
+
+// parseGoText parses a Go file for what is read off it and never changed. The tree may be nil.
+// AllErrors: a line that is being typed must not cost the file its outline (the parser gives a
+// file up after ten errors otherwise).
+func parseGoText(filePath, src string) (*token.FileSet, *ast.File) {
+	last := &lastGoText
+	last.Lock()
+	defer last.Unlock()
+	if last.fset == nil || last.path != filePath || last.src != src {
+		fset := token.NewFileSet()
+		file, _ := parser.ParseFile(fset, filePath, src, parser.ParseComments|parser.AllErrors)
+		last.path, last.src, last.fset, last.file = filePath, src, fset, file
+	}
+	return last.fset, last.file
+}
+
 // ExtractFileSymbols parses a Go, C, Python, or Assembly source file into Symbols.
 func ExtractFileSymbols(filePath, src string) []Symbol {
 	switch DetectLang(filePath) {
@@ -216,10 +242,7 @@ func ExtractFileSymbols(filePath, src string) []Symbol {
 	default:
 		return nil
 	}
-	// AllErrors: a line that is being typed must not cost the file its outline (the parser gives
-	// a file up after ten errors otherwise).
-	fset := token.NewFileSet()
-	file, _ := parser.ParseFile(fset, filePath, src, parser.ParseComments|parser.AllErrors)
+	fset, file := parseGoText(filePath, src)
 	if file == nil {
 		return nil
 	}
@@ -360,8 +383,7 @@ func FindRunTargets(filePath, src string) []RunTarget {
 	default:
 		return nil
 	}
-	fset := token.NewFileSet()
-	file, _ := parser.ParseFile(fset, filePath, src, parser.ParseComments|parser.AllErrors)
+	fset, file := parseGoText(filePath, src)
 	if file == nil {
 		return nil
 	}

@@ -816,9 +816,53 @@ func (a *App) putOffAnalysis(fp string) {
 	time.AfterFunc(analysisPause, func() {
 		a.PostAsync(func() {
 			if seq == a.analysisSeq && a.analysisPending == fp {
-				a.settleAnalysis()
-				a.Render()
+				a.settleWhenPaused(fp, seq)
 			}
+		})
+	})
+}
+
+// readOff is what is read off the text of a file alone, and can be worked out on any goroutine:
+// its outline, and what can be run in it.
+type readOff struct {
+	targets []analysis.RunTarget
+	syms    []analysis.Symbol
+}
+
+func readOffText(fp, src string) *readOff {
+	return &readOff{targets: analysis.FindRunTargets(fp, src), syms: analysis.ExtractFileSymbols(fp, src)}
+}
+
+// settleWhenPaused does the analysis that was put off, now that typing pauses. The outline of a
+// large Go file and what can be run in it take as long to work out as several keys, and a key
+// typed just then would wait for them: they are worked out in the background, and taken if
+// the text is still the same when they are there. A command that comes first does it all at
+// once, as it needs the answers.
+func (a *App) settleWhenPaused(fp string, seq uint64) {
+	buf := a.Buffers[fp]
+	switch lang := analysis.DetectLang(fp); {
+	case buf == nil, lang == analysis.LangC, lang == analysis.LangPython, lang == analysis.LangASM:
+		a.settleAnalysis() // other programs answer for these, in the background already
+		a.Render()
+		return
+	}
+	src := buf.Content()
+	a.background("outline", func() {
+		start := time.Now()
+		done := readOffText(fp, src)
+		took := time.Since(start)
+		a.PostAsync(func() {
+			cur := a.Buffers[fp]
+			if seq != a.analysisSeq || a.analysisPending != fp || cur == nil || cur.Content() != src {
+				return // typed on, or done already for a command
+			}
+			a.analysisPending = ""
+			start := time.Now()
+			a.reanalyzeWith(cur, done)
+			if took+time.Since(start) < slowAnalysis/2 {
+				delete(a.heavyFiles, fp)
+			}
+			a.Render()
 		})
 	})
 }
@@ -839,7 +883,11 @@ func (a *App) settleAnalysis() {
 	}
 }
 
-func (a *App) reanalyze(buf *editor.Buffer) {
+func (a *App) reanalyze(buf *editor.Buffer) { a.reanalyzeWith(buf, nil) }
+
+// reanalyzeWith is reanalyze with what was read off the text of a Go file already, if done is
+// given: it must be of the buffer as it is.
+func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
 	src := buf.Content()
 	fp := buf.FilePath
 	if a.CompilerDiagnostics != nil {
@@ -891,9 +939,12 @@ func (a *App) reanalyze(buf *editor.Buffer) {
 	} else {
 		delete(a.Diagnostics, fp)
 	}
-	a.RunTargets[fp] = analysis.FindRunTargets(fp, src)
+	if done == nil {
+		done = readOffText(fp, src)
+	}
+	a.RunTargets[fp] = done.targets
 	if a.Index != nil {
-		a.Index.ByFile[fp] = analysis.ExtractFileSymbols(fp, src)
+		a.Index.ByFile[fp] = done.syms
 	}
 	a.refreshGitSigns(fp)
 }

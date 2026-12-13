@@ -40,8 +40,9 @@ func typingSource(kind string, lines int) string {
 
 // BenchmarkTypingBySize types in the middle of files of growing size with the thresholds of a
 // real session, and reports what a key costs: the median, the 99th percentile and the worst;
-// the worst of the first keys, which find out how heavy the file is; and how long the analysis
-// that was put off takes when typing pauses. What a key costs must not grow with the file.
+// the worst of the first keys, which find out how heavy the file is; how long the editor is
+// busy at once when typing pauses, which a key typed just then waits for; and how long a command
+// waits that needs the analysis that was put off. What a key costs must not grow with the file.
 //
 //	go test ./internal/tui/ -run '^$' -bench TypingBySize -benchtime 400x
 func BenchmarkTypingBySize(b *testing.B) {
@@ -101,10 +102,27 @@ func BenchmarkTypingBySize(b *testing.B) {
 					took = append(took, key(i))
 				}
 				b.StopTimer()
-				// When typing pauses, what was put off is done at once, and a key typed then waits.
-				start := time.Now()
-				app.settleAnalysis()
-				pause := time.Since(start)
+				// When typing pauses, what was put off is done: how long a key typed just then
+				// would wait, and how long a command that needs the answers at once.
+				var pause, command time.Duration
+				if fp := app.analysisPending; fp != "" {
+					start := time.Now()
+					app.settleWhenPaused(fp, app.analysisSeq)
+					pause = time.Since(start)
+					for end := time.Now().Add(5 * time.Second); app.analysisPending != "" && time.Now().Before(end); {
+						select {
+						case fn := <-app.Events:
+							start = time.Now()
+							fn()
+							pause = max(pause, time.Since(start))
+						case <-time.After(time.Millisecond):
+						}
+					}
+					key(0)
+					start = time.Now()
+					app.settleAnalysis()
+					command = time.Since(start)
+				}
 				slices.Sort(took)
 				us := func(d time.Duration) float64 { return float64(d.Microseconds()) }
 				b.ReportMetric(us(took[len(took)/2]), "p50-µs")
@@ -112,6 +130,7 @@ func BenchmarkTypingBySize(b *testing.B) {
 				b.ReportMetric(us(took[len(took)-1]), "max-µs")
 				b.ReportMetric(us(first), "first-µs")
 				b.ReportMetric(us(pause), "pause-µs")
+				b.ReportMetric(us(command), "command-µs")
 				b.ReportMetric(0, "ns/op")
 				app.StopStatusTicker()
 				app.CloseTerminals()

@@ -213,3 +213,78 @@ func TestRecoveryCopyOfALargeBuffer(t *testing.T) {
 		t.Fatal("the newest copy was replaced by an older one")
 	}
 }
+
+// When typing pauses, the outline of a heavy Go file is worked out in the background, and taken
+// only if the text is still the same: what was worked out of older text is dropped.
+func TestPausedOutlineIsOfTheTextAsItIs(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	if err := os.WriteFile(fp, []byte("package main\n\nfunc main() {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+	heavy(t)
+	analysisPause = time.Hour // the pause is made by the test
+	typeAll := func(s string) {
+		for _, r := range s {
+			app.HandleKey(string(r))
+		}
+	}
+	outline := func() string {
+		var names []string
+		for _, s := range app.Index.ByFile[fp] {
+			names = append(names, s.Name)
+		}
+		return strings.Join(names, " ")
+	}
+	pump := func() { // what the background has sent by now, and a little later
+		for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); {
+			select {
+			case fn := <-app.Events:
+				fn()
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}
+	app.HandleKey("G")
+	app.HandleKey("o")
+	typeAll("func added() {}")
+	if app.analysisPending != fp || strings.Contains(outline(), "added") {
+		t.Fatalf("the analysis was not put off: pending %q, outline %q", app.analysisPending, outline())
+	}
+
+	// Typing goes on before the answer is there: it is of older text, and is not taken.
+	app.settleWhenPaused(fp, app.analysisSeq)
+	typeAll("\rfunc more() {}")
+	pump()
+	if app.analysisPending != fp || strings.Contains(outline(), "added") {
+		t.Fatalf("an outline of older text was taken: pending %q, outline %q", app.analysisPending, outline())
+	}
+
+	// Typing pauses for good: the answer is taken, without a key or a command.
+	app.settleWhenPaused(fp, app.analysisSeq)
+	if !pumpUntil(app, func() bool { return app.analysisPending == "" }) {
+		t.Fatal("the outline was never taken")
+	}
+	if got := outline(); got != "main added more" {
+		t.Fatalf("outline %q, want main added more", got)
+	}
+
+	// A command that comes before the answer does the analysis at once, and the answer that
+	// comes after it changes nothing.
+	typeAll("\rfunc last() {}")
+	app.settleWhenPaused(fp, app.analysisSeq)
+	app.HandleKey("\x1b")
+	app.HandleKey("k")
+	if got := outline(); app.analysisPending != "" || got != "main added more last" {
+		t.Fatalf("after a command: pending %q, outline %q", app.analysisPending, got)
+	}
+	pump()
+	if got := outline(); got != "main added more last" {
+		t.Fatalf("after the late answer: outline %q", got)
+	}
+}
