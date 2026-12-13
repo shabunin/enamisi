@@ -1,0 +1,121 @@
+package tui
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"charm-ide/internal/editor"
+	"charm-ide/internal/fs"
+)
+
+// typingSource makes a file of about so many lines, of code as it is written.
+func typingSource(kind string, lines int) string {
+	var b strings.Builder
+	switch kind {
+	case "go":
+		b.WriteString("package main\n\n")
+		for i := 0; i*7 < lines; i++ {
+			fmt.Fprintf(&b, "func f%d(a, b int) int {\n\tif a > b {\n\t\treturn a - b\n\t}\n\treturn a + b + %d\n}\n\n", i, i)
+		}
+	case "c":
+		for i := 0; i*7 < lines; i++ {
+			fmt.Fprintf(&b, "int f%d(int a, int b) {\n\tif (a > b) {\n\t\treturn a - b;\n\t}\n\treturn a + b + %d;\n}\n\n", i, i)
+		}
+	case "py":
+		for i := 0; i*6 < lines; i++ {
+			fmt.Fprintf(&b, "def f%d(a, b):\n    if a > b:\n        return a - b\n    return a + b + %d\n\n\n", i, i)
+		}
+	default:
+		for i := 0; i < lines; i++ {
+			fmt.Fprintf(&b, "line %d of a text that nothing analyzes, as long as a line of code is\n", i)
+		}
+	}
+	return b.String()
+}
+
+// BenchmarkTypingBySize types in the middle of files of growing size with the thresholds of a
+// real session, and reports what a key costs: the median, the 99th percentile and the worst;
+// the worst of the first keys, which find out how heavy the file is; and how long the analysis
+// that was put off takes when typing pauses. What a key costs must not grow with the file.
+//
+//	go test ./internal/tui/ -run '^$' -bench TypingBySize -benchtime 400x
+func BenchmarkTypingBySize(b *testing.B) {
+	wasA, wasG, wasP := slowAnalysis, slowGoCheck, analysisPause
+	slowAnalysis, slowGoCheck, analysisPause = 8*time.Millisecond, 5*time.Millisecond, 150*time.Millisecond
+	defer func() { slowAnalysis, slowGoCheck, analysisPause = wasA, wasG, wasP }()
+	for _, kind := range []string{"txt", "go", "c", "py"} {
+		for _, lines := range []int{1000, 10000, 100000} {
+			b.Run(fmt.Sprintf("%s/%d", kind, lines), func(b *testing.B) {
+				root := b.TempDir()
+				fp := filepath.Join(root, "main."+kind)
+				if err := os.WriteFile(fp, []byte(typingSource(kind, lines)), 0o644); err != nil {
+					b.Fatal(err)
+				}
+				if kind == "go" {
+					if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+						b.Fatal(err)
+					}
+				}
+				app := NewApp(fs.NewOSFS(), 160, 48, OutputCallbacks{Write: func(string) {}}, root)
+				app.OpenFile(fp)
+				buf := app.ActiveBuffer()
+				if buf == nil || len(buf.Lines) < lines/2 {
+					b.Fatal("the file is not open")
+				}
+				buf.Cursor = editor.Pos{Line: len(buf.Lines) / 2}
+				app.HandleKey("o")
+				drain := func() {
+					for {
+						select {
+						case fn := <-app.Events:
+							fn()
+						default:
+							return
+						}
+					}
+				}
+				key := func(i int) time.Duration {
+					k := "x"
+					if i%8 == 7 {
+						k = " "
+					}
+					start := time.Now()
+					app.HandleKey(k)
+					d := time.Since(start)
+					drain() // what the background sends back is not part of the key
+					return d
+				}
+				// The first keys find out how heavy the file is, as in a session.
+				var first time.Duration
+				for i := 0; i < 16; i++ {
+					first = max(first, key(i))
+				}
+				took := make([]time.Duration, 0, b.N)
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					took = append(took, key(i))
+				}
+				b.StopTimer()
+				// When typing pauses, what was put off is done at once, and a key typed then waits.
+				start := time.Now()
+				app.settleAnalysis()
+				pause := time.Since(start)
+				slices.Sort(took)
+				us := func(d time.Duration) float64 { return float64(d.Microseconds()) }
+				b.ReportMetric(us(took[len(took)/2]), "p50-µs")
+				b.ReportMetric(us(took[len(took)*99/100]), "p99-µs")
+				b.ReportMetric(us(took[len(took)-1]), "max-µs")
+				b.ReportMetric(us(first), "first-µs")
+				b.ReportMetric(us(pause), "pause-µs")
+				b.ReportMetric(0, "ns/op")
+				app.StopStatusTicker()
+				app.CloseTerminals()
+			})
+		}
+	}
+}
