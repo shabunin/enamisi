@@ -174,6 +174,52 @@ func TestCRLFSurvivesSave(t *testing.T) {
 	}
 }
 
+func TestSaveTrimsOnlyChangedLines(t *testing.T) {
+	app, root := project(t, map[string]string{
+		"a.txt": "as it was  \nedited\n",
+		"b.md":  "break here  \nnext\n",
+	})
+	fp := filepath.Join(root, "a.txt")
+	app.OpenFile(fp)
+	keys(app, "j", "A", " ", "!", " ", " ", "\x1b")
+	ex(app, "w")
+	if got := disk(t, fp); got != "as it was  \nedited !\n" {
+		t.Errorf("a line nobody touched must keep its spaces, a typed one must lose them: %q", got)
+	}
+	md := filepath.Join(root, "b.md")
+	app.OpenFile(md)
+	keys(app, "j", "A", " ", " ", "\x1b")
+	ex(app, "w")
+	if got := disk(t, md); got != "break here  \nnext  \n" {
+		t.Errorf("two spaces break a line in Markdown: %q", got)
+	}
+}
+
+func TestBuildSavesEveryChangedFile(t *testing.T) {
+	app, root := project(t, map[string]string{"a.txt": "one\n", "b.txt": "two\n"})
+	a, b := filepath.Join(root, "a.txt"), filepath.Join(root, "b.txt")
+	app.OpenFile(a)
+	keys(app, "A", "!", "\x1b")
+	app.OpenFile(b)
+	ex(app, "make") // there is nothing to build, but what a build would read is stored first
+	if got := disk(t, a); got != "one!\n" {
+		t.Errorf("the file that is not in front was not saved before the build: %q", got)
+	}
+	// A file that another program changed meanwhile is not overwritten for a build.
+	keys(app, "A", "!", "\x1b")
+	app.OpenFile(a)
+	if err := os.WriteFile(b, []byte("theirs\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ex(app, "make")
+	if got := disk(t, b); got != "theirs\n" {
+		t.Errorf("a build overwrote an external change: %q", got)
+	}
+	if !strings.Contains(app.StatusMsg, "NOT SAVED") {
+		t.Errorf("the build went on without saying that b.txt is not saved: %q", app.StatusMsg)
+	}
+}
+
 func TestRecoveryAfterCrash(t *testing.T) {
 	app, root := project(t, map[string]string{"a.txt": "old\n"})
 	fp := filepath.Join(root, "a.txt")

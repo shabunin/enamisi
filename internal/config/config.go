@@ -344,7 +344,7 @@ func Specs() []SettingSpec {
 		{Key: "tab_width", Label: "Tab Width", Category: "Editor", Type: "enum", Options: []string{"2", "4", "8"}, Description: "Tab and indent width"},
 		{Key: "expand_tabs", Label: "Expand Tabs", Category: "Editor", Type: "bool", Description: "Insert spaces on Tab"},
 		{Key: "format_on_save", Label: "Format on Save", Category: "Editor", Type: "bool", Description: "Format file on :w (gofmt / ruff / clang-format)"},
-		{Key: "trim_trailing_whitespace", Label: "Trim Trailing Spaces", Category: "Editor", Type: "bool", Description: "Strip trailing spaces on save"},
+		{Key: "trim_trailing_whitespace", Label: "Trim Trailing Spaces", Category: "Editor", Type: "bool", Description: "Strip trailing spaces from changed lines on save (not in Markdown)"},
 		{Key: "ensure_final_newline", Label: "Final Newline", Category: "Editor", Type: "bool", Description: "Ensure saved files end with newline"},
 		{Key: "scroll_off", Label: "Scroll Margin", Category: "Editor", Type: "int", Min: 0, Max: 10, Step: 1, Description: "Context lines kept around cursor"},
 		{Key: "auto_complete", Label: "Completion After a Dot", Category: "Editor", Type: "bool", Description: "Open the list of fields and methods as soon as a dot is typed in Go code"},

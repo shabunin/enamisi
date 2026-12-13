@@ -120,15 +120,12 @@ func (a *App) checkDiskConflict(buf *editor.Buffer) error {
 	return fmt.Errorf("%s changed on disk — :w! overwrites it, :e! reloads it", path.Base(buf.FilePath))
 }
 
-// applySaveTransforms returns the text to write: trailing whitespace, final newline, formatter.
+// applySaveTransforms returns the text to write: trailing whitespace of the lines that were
+// changed, final newline, formatter.
 func (a *App) applySaveTransforms(buf *editor.Buffer) (content, note string) {
 	content = buf.Content()
-	if a.Settings.TrimTrailingWhitespace {
-		lines := strings.Split(content, "\n")
-		for i, ln := range lines {
-			lines[i] = strings.TrimRight(ln, " \t")
-		}
-		content = strings.Join(lines, "\n")
+	if a.Settings.TrimTrailingWhitespace && !keepsTrailingSpaces(buf.FilePath) {
+		content = trimChangedLines(content, buf.SavedContent())
 	}
 	if a.Settings.EnsureFinalNewline && content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
@@ -140,6 +137,46 @@ func (a *App) applySaveTransforms(buf *editor.Buffer) (content, note string) {
 		}
 	}
 	return content, note
+}
+
+// keepsTrailingSpaces tells the files in which spaces at the end of a line mean something: in
+// Markdown two of them break the line.
+func keepsTrailingSpaces(fp string) bool {
+	switch strings.ToLower(path.Ext(fp)) {
+	case ".md", ".markdown", ".mdx":
+		return true
+	}
+	return false
+}
+
+// trimChangedLines takes the spaces and tabs off the end of the lines that were typed or changed
+// since the file was read or saved. A line that is as it was on disk is left as it is: a test
+// fixture, a patch or a string over several lines may need what it ends with, and a save should
+// not change lines that nobody touched.
+func trimChangedLines(content, saved string) string {
+	if !strings.Contains(content, " \n") && !strings.Contains(content, "\t\n") &&
+		!strings.HasSuffix(content, " ") && !strings.HasSuffix(content, "\t") {
+		return content
+	}
+	was := make(map[string]int)
+	for ln := range strings.SplitSeq(saved, "\n") {
+		if ln != strings.TrimRight(ln, " \t") {
+			was[ln]++
+		}
+	}
+	lines := strings.Split(content, "\n")
+	for i, ln := range lines {
+		trimmed := strings.TrimRight(ln, " \t")
+		if trimmed == ln {
+			continue
+		}
+		if was[ln] > 0 {
+			was[ln]--
+			continue
+		}
+		lines[i] = trimmed
+	}
+	return strings.Join(lines, "\n")
 }
 
 // SaveActiveFile writes the active buffer to disk and reports whether it is safely stored.
@@ -173,13 +210,28 @@ func (a *App) saveActive(force bool) bool {
 	return true
 }
 
-// autoSave stores the active buffer before an action that reads it from disk (run, build, test, debug).
+// autoSave stores what is not saved before an action that reads the files from disk (run, build,
+// test, debug): the active buffer, and every other one that was changed, since the compiler reads
+// them all. It reports whether everything is stored.
 func (a *App) autoSave() bool {
-	buf := a.ActiveBuffer()
-	if buf == nil || buf.LoadErr != "" || (!buf.Dirty && a.FS.Exists(buf.FilePath)) {
+	if buf := a.ActiveBuffer(); buf != nil && buf.LoadErr == "" && (buf.Dirty || !a.FS.Exists(buf.FilePath)) {
+		if !a.SaveActiveFile() {
+			return false
+		}
+	}
+	others := a.dirtyFiles()
+	if len(others) == 0 {
 		return true
 	}
-	return a.SaveActiveFile()
+	if err := a.saveAll(false); err != nil {
+		a.StatusMsg = "NOT SAVED: " + err.Error()
+		return false
+	}
+	for _, fp := range others {
+		a.refreshGitSigns(fp)
+	}
+	a.RefreshWorkspace()
+	return true
 }
 
 // saveAll writes every modified buffer. It stops reporting success at the first failure.
