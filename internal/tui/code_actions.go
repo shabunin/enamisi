@@ -519,6 +519,9 @@ func (a *App) handleRenameKey(raw string) {
 			a.RenameQuery = dropLastRune(a.RenameQuery)
 		}
 		return
+	case "\x15", "\x17": // Ctrl+U, Ctrl+W: the field starts with the old name, which is one word
+		a.RenameQuery = ""
+		return
 	default:
 		if !strings.HasPrefix(raw, "\x1b") {
 			if r, _ := utf8.DecodeRuneInString(raw); r >= 32 && r != 127 && r != ' ' && r != utf8.RuneError {
