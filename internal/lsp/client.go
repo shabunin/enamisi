@@ -66,15 +66,17 @@ type Client struct {
 	sent  map[string]string // the compile commands it knows
 	seen  map[string]string // the stamps of the files of the project, as far as it was told of them
 
-	mu      sync.Mutex
-	err     error // why it does not run any more
-	nextID  int
-	waiting map[int]chan reply
-	texts   map[string]text // what files are like that it has in memory
-	found   map[string]findings
-	applied map[string][]TextEdit // what it wanted to be changed last
-	legend  struct{ types, mods []string }
-	applyMu sync.Mutex // held while a command runs that changes files
+	mu        sync.Mutex
+	err       error // why it does not run any more
+	killTimer *time.Timer
+	done      chan struct{} // closed once cmd.Wait() has reaped the server
+	nextID    int
+	waiting   map[int]chan reply
+	texts     map[string]text // what files are like that it has in memory
+	found     map[string]findings
+	applied   *WorkspaceEdit // what it wanted to be changed last, in wire columns
+	legend    struct{ types, mods []string }
+	applyMu   sync.Mutex // held while a command runs that changes files
 }
 
 // doc is a file as the server was told it is.
@@ -121,7 +123,7 @@ func Start(server Server, root string, onDiagnostics func(path string)) (*Client
 	}
 	c := &Client{
 		onDiagnostics: onDiagnostics, server: server, root: root, cmd: cmd, queue: newQueue(),
-		ready: make(chan struct{}), docs: map[string]*doc{}, sent: map[string]string{}, seen: map[string]string{},
+		ready: make(chan struct{}), done: make(chan struct{}), docs: map[string]*doc{}, sent: map[string]string{}, seen: map[string]string{},
 		waiting: map[int]chan reply{}, texts: map[string]text{}, found: map[string]findings{},
 	}
 	go func() {
@@ -138,7 +140,6 @@ func Start(server Server, root string, onDiagnostics func(path string)) (*Client
 // Stop ends the server.
 func (c *Client) Stop() {
 	c.fail(ErrNotRunning)
-	time.AfterFunc(5*time.Second, func() { _ = c.cmd.Process.Kill() })
 }
 
 // Running reports whether the server can still be asked.
@@ -263,12 +264,25 @@ func (c *Client) begin(before func(), method string, params any) (chan reply, in
 	return ch, id
 }
 
-// call asks the server something about the given files.
-func (c *Client) call(ctx context.Context, files Files, method string, params, result any) error {
+func (c *Client) isUTF16() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.utf16
+}
+
+func (c *Client) waitReady(ctx context.Context) error {
 	select {
 	case <-c.ready:
+		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// call asks the server something about the given files.
+func (c *Client) call(ctx context.Context, files Files, method string, params, result any) error {
+	if err := c.waitReady(ctx); err != nil {
+		return err
 	}
 	ch, id := c.begin(func() { c.sync(files) }, method, params)
 	select {
@@ -288,11 +302,11 @@ func (c *Client) call(ctx context.Context, files Files, method string, params, r
 	}
 }
 
-// fail notes that the server is gone.
+// fail notes that the server is gone, and makes sure a hung child process cannot leak.
 func (c *Client) fail(err error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.err == nil {
+	first := c.err == nil
+	if first {
 		c.err = err
 	}
 	c.queue.close()
@@ -300,27 +314,57 @@ func (c *Client) fail(err error) {
 		ch <- reply{err: c.err}
 		delete(c.waiting, id)
 	}
+	if first {
+		if errors.Is(err, errStuck) {
+			_ = c.cmd.Process.Kill()
+		} else {
+			c.killTimer = time.AfterFunc(2*time.Second, func() { _ = c.cmd.Process.Kill() })
+		}
+	}
+	c.mu.Unlock()
 }
+
+func (c *Client) reap() {
+	_ = c.cmd.Wait()
+	c.mu.Lock()
+	if c.killTimer != nil {
+		c.killTimer.Stop()
+	}
+	c.mu.Unlock()
+	close(c.done)
+}
+
+// maxMessageSize bounds a single JSON-RPC frame from a language server.
+const maxMessageSize = 64 << 20
 
 // read takes what the server says.
 func (c *Client) read(r io.Reader) {
 	in := bufio.NewReaderSize(r, 1<<16)
 	for {
-		size := 0
+		size, haveSize := 0, false
 		for {
 			line, err := in.ReadString('\n')
 			if err != nil {
 				c.fail(fmt.Errorf("%w any more", ErrNotRunning))
-				_ = c.cmd.Wait()
+				c.reap()
 				return
 			}
 			line = strings.TrimSpace(line)
 			if line == "" {
 				break
 			}
-			if name, value, _ := strings.Cut(line, ":"); strings.EqualFold(name, "Content-Length") {
-				size, _ = strconv.Atoi(strings.TrimSpace(value))
+			if name, value, ok := strings.Cut(line, ":"); ok && strings.EqualFold(name, "Content-Length") {
+				n, err := strconv.Atoi(strings.TrimSpace(value))
+				if err != nil || n < 0 || n > maxMessageSize {
+					c.fail(fmt.Errorf("%w: invalid LSP Content-Length", errStuck))
+					c.reap()
+					return
+				}
+				size, haveSize = n, true
 			}
+		}
+		if !haveSize {
+			continue
 		}
 		body := make([]byte, size)
 		if _, err := io.ReadFull(in, body); err != nil {
@@ -370,8 +414,9 @@ func (c *Client) handle(m message) {
 		if m.Method == "workspace/applyEdit" {
 			var p struct{ Edit WorkspaceEdit }
 			_ = json.Unmarshal(m.Params, &p)
+			edit := p.Edit
 			c.mu.Lock()
-			c.applied = p.Edit.byPath()
+			c.applied = &edit
 			c.mu.Unlock()
 			result = map[string]any{"applied": true}
 		}
@@ -544,5 +589,8 @@ func fromURI(uri string) string {
 	if runtime.GOOS == "windows" {
 		path = strings.TrimPrefix(path, "/")
 	}
-	return filepath.FromSlash(path)
+	if path == "" {
+		return ""
+	}
+	return filepath.Clean(filepath.FromSlash(path))
 }

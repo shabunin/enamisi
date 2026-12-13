@@ -623,37 +623,37 @@ func CDiagnostics(root, file string) (diags []Diagnostic, content string, ok boo
 		return nil, "", false
 	}
 	for _, d := range list {
-		out := Diagnostic{
-			Code: "CLANG", Severity: SevWarning, FilePath: file, Line: d.Range.Start.Line + 1, Col: d.Range.Start.Col + 1,
-			EndCol: endColOf(d.Range),
-		}
-		out.Message, _, _ = strings.Cut(d.Message, "\n")
-		out.Message = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(out.Message, "(fix available)"), "(fixes available)"))
-		if code := strings.Trim(string(d.Code), `"`); code != "" {
-			out.Code = "CLANG-" + strings.ToUpper(strings.TrimPrefix(code, "-W"))
-		}
-		switch d.Severity {
-		case 1:
-			out.Severity = SevError
-		case 3, 4:
-			out.Severity = SevInfo
-		}
-		for _, a := range d.Actions {
-			if a.Edit == nil {
-				continue
-			}
-			for uri, edits := range a.Edit.Changes {
-				if len(a.Edit.Changes) == 1 && strings.HasSuffix(uri, filepath.Base(file)) {
-					out.Fix = linesFix(a.Title, content, lsp.Apply(content, edits))
-				}
-			}
-			if out.Fix != nil {
-				break
-			}
-		}
-		diags = append(diags, out)
+		diags = append(diags, cDiagnosticFromLSP(file, content, d))
 	}
 	return diags, content, true
+}
+
+func cDiagnosticFromLSP(file, content string, d lsp.Diagnostic) Diagnostic {
+	out := Diagnostic{
+		Code: "CLANG", Severity: SevWarning, FilePath: file, Line: d.Range.Start.Line + 1, Col: d.Range.Start.Col + 1,
+		EndCol: endColOf(d.Range),
+	}
+	out.Message, _, _ = strings.Cut(d.Message, "\n")
+	out.Message = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(out.Message, "(fix available)"), "(fixes available)"))
+	if code := strings.Trim(string(d.Code), `"`); code != "" {
+		out.Code = "CLANG-" + strings.ToUpper(strings.TrimPrefix(code, "-W"))
+	}
+	switch d.Severity {
+	case 1:
+		out.Severity = SevError
+	case 3, 4:
+		out.Severity = SevInfo
+	}
+	for _, a := range d.Actions {
+		if a.Edit == nil {
+			continue
+		}
+		if edits, ok := a.Edit.Only(file); ok {
+			out.Fix = linesFix(a.Title, content, lsp.Apply(content, edits))
+			break
+		}
+	}
+	return out
 }
 
 // MergeCDiagnostics adds what clangd has found to what the compiler has. Where both have

@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"charm-ide/internal/fs"
+	"charm-ide/internal/lsp"
 	"charm-ide/internal/platform"
 )
 
@@ -301,5 +303,56 @@ func TestClangdChanges(t *testing.T) {
 		if !slices.Contains(got, want) {
 			t.Errorf("no token %q in %q", want, got)
 		}
+	}
+}
+
+func TestCDiagnosticFixRejectsOtherFileURIs(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "util.h")
+	otherDirSameBase := filepath.Join(dir, "other", "util.h")
+	suffixCollision := filepath.Join(dir, "my_util.h")
+	spacedFile := filepath.Join(dir, "my file.h")
+
+	uriOf := func(p string) string {
+		s := filepath.ToSlash(p)
+		if !strings.HasPrefix(s, "/") {
+			s = "/" + s
+		}
+		return (&url.URL{Scheme: "file", Path: s}).String()
+	}
+
+	const content = "int x = 1\n"
+	addSemicolon := []lsp.TextEdit{{
+		Range:   lsp.Range{Start: lsp.Position{Line: 0, Col: 9}, End: lsp.Position{Line: 0, Col: 9}},
+		NewText: ";",
+	}}
+
+	for _, badTarget := range []string{otherDirSameBase, suffixCollision} {
+		d := cDiagnosticFromLSP(file, content, lsp.Diagnostic{
+			Message: "expected ';'",
+			Actions: []lsp.Action{{
+				Title: "Add ';'",
+				Edit:  &lsp.WorkspaceEdit{Changes: map[string][]lsp.TextEdit{uriOf(badTarget): addSemicolon}},
+			}},
+		})
+		if d.Fix != nil {
+			t.Fatalf("must not attach edit for %s onto %s: %+v", badTarget, file, d.Fix)
+		}
+	}
+
+	// Exact target with percent-encoded spaces in filename must attach cleanly.
+	good := cDiagnosticFromLSP(spacedFile, content, lsp.Diagnostic{
+		Message: "expected ';'",
+		Actions: []lsp.Action{{
+			Title: "Add ';'",
+			Edit:  &lsp.WorkspaceEdit{Changes: map[string][]lsp.TextEdit{uriOf(spacedFile): addSemicolon}},
+		}},
+	})
+	if good.Fix == nil {
+		t.Fatalf("expected quickfix for percent-encoded exact target %s", spacedFile)
+	}
+	fixed, ok := good.Fix.Apply(strings.Split(content, "\n"))
+	if !ok || strings.Join(fixed, "\n") != "int x = 1;\n" {
+		t.Fatalf("unexpected fixed text (ok=%v): %q", ok, strings.Join(fixed, "\n"))
 	}
 }

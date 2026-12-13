@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -37,29 +38,41 @@ type WorkspaceEdit struct {
 	} `json:"documentChanges"`
 }
 
-func (w WorkspaceEdit) byPath() map[string][]TextEdit {
+// ByPath returns the text edits of w grouped by clean filesystem path.
+func (w WorkspaceEdit) ByPath() map[string][]TextEdit {
 	out := make(map[string][]TextEdit, len(w.Changes))
 	for uri, edits := range w.Changes {
-		out[fromURI(uri)] = edits
+		if path := fromURI(uri); path != "" {
+			out[path] = append(out[path], edits...)
+		}
 	}
 	for _, change := range w.DocumentChanges {
 		if change.Kind == "" {
-			path := fromURI(change.TextDocument.URI)
-			out[path] = append(out[path], change.Edits...)
+			if path := fromURI(change.TextDocument.URI); path != "" {
+				out[path] = append(out[path], change.Edits...)
+			}
 		}
 	}
 	return out
 }
 
-// only returns the edits of w if all that it changes is the text of the file at path.
-func (w WorkspaceEdit) only(path string) ([]TextEdit, bool) {
+// Only returns the edits of w if all that it changes is the text of the file at path.
+func (w WorkspaceEdit) Only(path string) ([]TextEdit, bool) {
+	if path == "" {
+		return nil, false
+	}
 	for _, change := range w.DocumentChanges {
-		if change.Kind != "" {
+		if change.Kind != "" || fromURI(change.TextDocument.URI) == "" {
 			return nil, false
 		}
 	}
-	by := w.byPath()
-	edits, ok := by[path]
+	for uri := range w.Changes {
+		if fromURI(uri) == "" {
+			return nil, false
+		}
+	}
+	by := w.ByPath()
+	edits, ok := by[filepath.Clean(path)]
 	return edits, ok && len(by) == 1
 }
 
@@ -110,16 +123,26 @@ type wireLocation struct {
 	ContainerName string `json:"containerName"`
 }
 
-func at(path string, p Position) map[string]any {
-	return map[string]any{"textDocument": map[string]any{"uri": toURI(path)}, "position": p}
+func (c *Client) at(files Files, path string, p Position) map[string]any {
+	lines := c.linesFor(files)(path)
+	return map[string]any{"textDocument": map[string]any{"uri": toURI(path)}, "position": c.posToWire(lines, p)}
 }
 
-func (c *Client) locations(ctx context.Context, files Files, method string, params any) ([]Location, error) {
+func (c *Client) locations(ctx context.Context, files Files, method, path string, p Position, extra map[string]any) ([]Location, error) {
+	if err := c.waitReady(ctx); err != nil {
+		return nil, err
+	}
+	params := c.at(files, path, p)
+	for k, v := range extra {
+		params[k] = v
+	}
 	var list []wireLocation
 	err := c.call(ctx, files, method, params, &list)
+	linesOf := c.linesFor(files)
 	var out []Location
 	for _, l := range list {
-		out = append(out, Location{Path: fromURI(l.URI), Range: l.Range, In: l.ContainerName})
+		lp := fromURI(l.URI)
+		out = append(out, Location{Path: lp, Range: c.inBytes(linesOf(lp), l.Range), In: l.ContainerName})
 	}
 	return out, err
 }
@@ -127,25 +150,28 @@ func (c *Client) locations(ctx context.Context, files Files, method string, para
 // Definition returns where what is at a position is defined, or on the definition where it is
 // declared.
 func (c *Client) Definition(ctx context.Context, files Files, path string, p Position) ([]Location, error) {
-	return c.locations(ctx, files, "textDocument/definition", at(path, p))
+	return c.locations(ctx, files, "textDocument/definition", path, p, nil)
 }
 
 // TypeDefinition returns where the type of what is at a position is defined.
 func (c *Client) TypeDefinition(ctx context.Context, files Files, path string, p Position) ([]Location, error) {
-	return c.locations(ctx, files, "textDocument/typeDefinition", at(path, p))
+	return c.locations(ctx, files, "textDocument/typeDefinition", path, p, nil)
 }
 
 // References returns where what is at a position is used, with or without where it is declared.
 func (c *Client) References(ctx context.Context, files Files, path string, p Position, declarations bool) ([]Location, error) {
-	params := at(path, p)
-	params["context"] = map[string]any{"includeDeclaration": declarations}
-	return c.locations(ctx, files, "textDocument/references", params)
+	return c.locations(ctx, files, "textDocument/references", path, p, map[string]any{
+		"context": map[string]any{"includeDeclaration": declarations},
+	})
 }
 
 // Hover returns a description, in Markdown, of what is at a position.
 func (c *Client) Hover(ctx context.Context, files Files, path string, p Position) (string, error) {
+	if err := c.waitReady(ctx); err != nil {
+		return "", err
+	}
 	var h struct{ Contents struct{ Value string } }
-	err := c.call(ctx, files, "textDocument/hover", at(path, p), &h)
+	err := c.call(ctx, files, "textDocument/hover", c.at(files, path, p), &h)
 	return h.Contents.Value, err
 }
 
@@ -181,8 +207,24 @@ const (
 
 // Complete returns what can be written at a position, the likeliest first.
 func (c *Client) Complete(ctx context.Context, files Files, path string, p Position) ([]Completion, error) {
+	if err := c.waitReady(ctx); err != nil {
+		return nil, err
+	}
 	var list struct{ Items []Completion }
-	err := c.call(ctx, files, "textDocument/completion", at(path, p), &list)
+	err := c.call(ctx, files, "textDocument/completion", c.at(files, path, p), &list)
+	if c.isUTF16() {
+		lines := c.linesFor(files)(path)
+		for i := range list.Items {
+			if list.Items[i].Edit != nil {
+				e := *list.Items[i].Edit
+				e.Range = c.inBytes(lines, e.Range)
+				list.Items[i].Edit = &e
+			}
+			if len(list.Items[i].Edits) > 0 {
+				list.Items[i].Edits = c.editsInBytes(lines, list.Items[i].Edits)
+			}
+		}
+	}
 	sort.SliceStable(list.Items, func(i, j int) bool { return list.Items[i].Sort < list.Items[j].Sort })
 	return list.Items, err
 }
@@ -197,6 +239,9 @@ type Signature struct {
 
 // Signature returns the call around a position, or nil.
 func (c *Client) Signature(ctx context.Context, files Files, path string, p Position) (*Signature, error) {
+	if err := c.waitReady(ctx); err != nil {
+		return nil, err
+	}
 	var h struct {
 		Signatures []struct {
 			Label         string
@@ -205,7 +250,7 @@ func (c *Client) Signature(ctx context.Context, files Files, path string, p Posi
 		}
 		ActiveSignature, ActiveParameter int
 	}
-	if err := c.call(ctx, files, "textDocument/signatureHelp", at(path, p), &h); err != nil || len(h.Signatures) == 0 {
+	if err := c.call(ctx, files, "textDocument/signatureHelp", c.at(files, path, p), &h); err != nil || len(h.Signatures) == 0 {
 		return nil, err
 	}
 	s := h.Signatures[min(max(h.ActiveSignature, 0), len(h.Signatures)-1)]
@@ -234,8 +279,12 @@ func (c *Client) Tokens(ctx context.Context, files Files, path string) ([]Token,
 		return nil, err
 	}
 	c.mu.Lock()
-	types, mods := c.legend.types, c.legend.mods
+	types, mods, u16 := c.legend.types, c.legend.mods, c.utf16
 	c.mu.Unlock()
+	var lines []string
+	if u16 {
+		lines = c.linesFor(files)(path)
+	}
 	var out []Token
 	line, col := 0, 0
 	for d := res.Data; len(d) >= 5; d = d[5:] {
@@ -243,7 +292,12 @@ func (c *Client) Tokens(ctx context.Context, files Files, path string) ([]Token,
 			line, col = line+d[0], 0
 		}
 		col += d[1]
-		t := Token{Line: line, Col: col, Len: d[2]}
+		byteCol, byteLen := col, d[2]
+		if u16 && line >= 0 && line < len(lines) {
+			byteCol = utf16ToByteCol(lines[line], col)
+			byteLen = utf16ToByteCol(lines[line], col+d[2]) - byteCol
+		}
+		t := Token{Line: line, Col: byteCol, Len: byteLen}
 		if d[3] < len(types) {
 			t.Type = types[d[3]]
 		}
@@ -280,12 +334,18 @@ func (w *wireItem) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (w wireItem) location() Location { return Location{Path: fromURI(w.URI), Range: w.SelectionRange} }
+func (c *Client) itemLocation(linesOf func(string) []string, w wireItem) Location {
+	p := fromURI(w.URI)
+	return Location{Path: p, Range: c.inBytes(linesOf(p), w.SelectionRange)}
+}
 
 // Calls returns what calls the function at a position, or around it, and what that calls.
 func (c *Client) Calls(ctx context.Context, files Files, path string, p Position) (target Call, callers, callees []Call, err error) {
+	if err = c.waitReady(ctx); err != nil {
+		return
+	}
 	var items []wireItem
-	if err = c.call(ctx, files, "textDocument/prepareCallHierarchy", at(path, p), &items); err != nil {
+	if err = c.call(ctx, files, "textDocument/prepareCallHierarchy", c.at(files, path, p), &items); err != nil {
 		return
 	}
 	if len(items) == 0 {
@@ -293,14 +353,16 @@ func (c *Client) Calls(ctx context.Context, files Files, path string, p Position
 		if p, err = c.around(ctx, files, path, p); err != nil {
 			return
 		}
-		if err = c.call(ctx, files, "textDocument/prepareCallHierarchy", at(path, p), &items); err != nil {
+		if err = c.call(ctx, files, "textDocument/prepareCallHierarchy", c.at(files, path, p), &items); err != nil {
 			return
 		}
 		if len(items) == 0 {
 			return target, nil, nil, errors.New("there is no function here")
 		}
 	}
-	target = Call{Name: items[0].Name, At: items[0].location()}
+	linesOf := c.linesFor(files)
+	targetLoc := c.itemLocation(linesOf, items[0])
+	target = Call{Name: items[0].Name, At: targetLoc}
 	var in []struct {
 		From       wireItem
 		FromRanges []Range
@@ -309,7 +371,13 @@ func (c *Client) Calls(ctx context.Context, files Files, path string, p Position
 		return
 	}
 	for _, x := range in {
-		callers = append(callers, Call{x.From.Name, x.From.location(), x.FromRanges})
+		loc := c.itemLocation(linesOf, x.From)
+		sites := make([]Range, len(x.FromRanges))
+		fromLines := linesOf(loc.Path)
+		for i, r := range x.FromRanges {
+			sites[i] = c.inBytes(fromLines, r)
+		}
+		callers = append(callers, Call{x.From.Name, loc, sites})
 	}
 	var out []struct {
 		To         wireItem
@@ -318,8 +386,14 @@ func (c *Client) Calls(ctx context.Context, files Files, path string, p Position
 	if err = c.call(ctx, files, "callHierarchy/outgoingCalls", map[string]any{"item": items[0].raw}, &out); err != nil {
 		return
 	}
+	callerLines := linesOf(targetLoc.Path)
 	for _, x := range out {
-		callees = append(callees, Call{x.To.Name, x.To.location(), x.FromRanges})
+		loc := c.itemLocation(linesOf, x.To)
+		sites := make([]Range, len(x.FromRanges))
+		for i, r := range x.FromRanges {
+			sites[i] = c.inBytes(callerLines, r)
+		}
+		callees = append(callees, Call{x.To.Name, loc, sites})
 	}
 	return
 }
@@ -334,9 +408,10 @@ func (c *Client) around(ctx context.Context, files Files, path string, p Positio
 	if err != nil {
 		return p, err
 	}
+	lines := c.linesFor(files)(path)
 	for _, s := range list {
 		if s.Kind == 12 && s.Range.Start.Line <= p.Line && p.Line <= s.Range.End.Line {
-			return s.SelectionRange.Start, nil
+			return c.inBytes(lines, s.SelectionRange).Start, nil
 		}
 	}
 	return p, errors.New("there is no function here")
@@ -367,13 +442,33 @@ func (d *Diagnostic) UnmarshalJSON(b []byte) error {
 // is not known.
 func (c *Client) Diagnostics(path string) (list []Diagnostic, content string, ok bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	f, have := c.found[path]
 	t, open := c.texts[path]
+	u16 := c.utf16
 	if !have || !open || f.version != t.version {
+		c.mu.Unlock()
 		return nil, "", false
 	}
-	return f.list, t.content, true
+	raw := append([]Diagnostic(nil), f.list...)
+	content = t.content
+	c.mu.Unlock()
+	if !u16 {
+		return raw, content, true
+	}
+	files := Files{path: content}
+	lines := strings.Split(content, "\n")
+	for i := range raw {
+		raw[i].Range = c.inBytes(lines, raw[i].Range)
+		if len(raw[i].Actions) > 0 {
+			actions := make([]Action, len(raw[i].Actions))
+			for j, a := range raw[i].Actions {
+				actions[j] = a
+				actions[j].Edit = c.workspaceEditInBytes(files, a.Edit)
+			}
+			raw[i].Actions = actions
+		}
+	}
+	return raw, content, true
 }
 
 // Action is a change that the server can make.
@@ -395,17 +490,26 @@ func (a Action) Tweak() string {
 
 // Actions returns the refactorings that a part of a file can undergo.
 func (c *Client) Actions(ctx context.Context, files Files, path string, r Range) ([]Action, error) {
+	if err := c.waitReady(ctx); err != nil {
+		return nil, err
+	}
+	lines := c.linesFor(files)(path)
 	var list []Action
 	err := c.call(ctx, files, "textDocument/codeAction", map[string]any{
-		"textDocument": map[string]any{"uri": toURI(path)}, "range": r,
+		"textDocument": map[string]any{"uri": toURI(path)}, "range": c.rangeToWire(lines, r),
 		"context": map[string]any{"diagnostics": []any{}}}, &list)
+	if c.isUTF16() {
+		for i := range list {
+			list[i].Edit = c.workspaceEditInBytes(files, list[i].Edit)
+		}
+	}
 	return list, err
 }
 
 // Run returns the edits that an action makes, by path.
 func (c *Client) Run(ctx context.Context, files Files, a Action) (map[string][]TextEdit, error) {
 	if a.Edit != nil {
-		return a.Edit.byPath(), nil
+		return a.Edit.ByPath(), nil
 	}
 	c.applyMu.Lock()
 	defer c.applyMu.Unlock()
@@ -417,9 +521,14 @@ func (c *Client) Run(ctx context.Context, files Files, a Action) (map[string][]T
 		return nil, err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.applied) == 0 {
+	raw := c.applied
+	c.mu.Unlock()
+	if raw == nil {
 		return nil, errors.New("there is nothing to change")
 	}
-	return c.applied, nil
+	out := c.workspaceEditInBytes(files, raw).ByPath()
+	if len(out) == 0 {
+		return nil, errors.New("there is nothing to change")
+	}
+	return out, nil
 }
