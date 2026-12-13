@@ -3,7 +3,7 @@
 A modal terminal IDE for **Go**, **C**, **Python**, and **assembly** (GNU, Go's and NASM), written in pure
 Go. It builds to one static binary. Go code is understood by a type checker that runs inside the
 editor, C by `clangd` and Python by Jedi if they are installed. The only modules it depends on are
-`golang.org/x/tools` and `golang.org/x/mod`.
+`golang.org/x/tools`, `golang.org/x/mod` and `github.com/kisielk/errcheck`.
 
 ## Install
 
