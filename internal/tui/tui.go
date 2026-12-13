@@ -399,6 +399,9 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	a.InIDE = true
 	if projectRoot != a.ProjectRoot {
 		a.CloseTerminals()
+		if a.ProjectRoot != "" {
+			analysis.CloseProject(a.ProjectRoot)
+		}
 	}
 	a.ProjectRoot = projectRoot
 	a.loadAndApplyConfig(true)

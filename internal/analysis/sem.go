@@ -33,9 +33,12 @@ type Sem struct {
 // osFS is the real filesystem, which is the only one the Go engine reads.
 var osFS fs.FileSystem = fs.NewOSFS()
 
+const maxGoEngines = 8
+
 var (
-	goEngineMu sync.Mutex
-	goEngines  = map[string]*gosem.Engine{}
+	goEngineMu    sync.Mutex
+	goEngines     = map[string]*gosem.Engine{}
+	goEngineOrder []string
 )
 
 // GoEngine returns the semantic engine of the project at root, creating it on first use.
@@ -44,16 +47,60 @@ func GoEngine(root string) *gosem.Engine {
 		root = abs
 	}
 	goEngineMu.Lock()
-	defer goEngineMu.Unlock()
+	var evicted []*gosem.Engine
 	e := goEngines[root]
 	if e == nil {
+		for len(goEngines) >= maxGoEngines && len(goEngineOrder) > 0 {
+			oldRoot := goEngineOrder[0]
+			goEngineOrder = goEngineOrder[1:]
+			if old := goEngines[oldRoot]; old != nil {
+				evicted = append(evicted, old)
+			}
+			delete(goEngines, oldRoot)
+		}
 		ws := WorkspaceFor(root)
 		e = gosem.New(gosem.Options{Root: root, HasWord: func(p, word string) (bool, bool) {
 			return ws.HasWord(osFS, p, word)
 		}})
 		goEngines[root] = e
+		goEngineOrder = append(goEngineOrder, root)
+	} else {
+		for i, r := range goEngineOrder {
+			if r == root {
+				goEngineOrder = append(append(goEngineOrder[:i], goEngineOrder[i+1:]...), root)
+				break
+			}
+		}
+	}
+	goEngineMu.Unlock()
+	for _, old := range evicted {
+		old.Close()
 	}
 	return e
+}
+
+// CloseProject releases cached semantic state for a project root that is no longer open.
+func CloseProject(root string) {
+	if root == "" {
+		return
+	}
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	goEngineMu.Lock()
+	old := goEngines[root]
+	delete(goEngines, root)
+	for i, r := range goEngineOrder {
+		if r == root {
+			goEngineOrder = append(goEngineOrder[:i], goEngineOrder[i+1:]...)
+			break
+		}
+	}
+	goEngineMu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	dropWorkspace(root)
 }
 
 // InvalidateGo tells the engine of root that files on disk may have changed.

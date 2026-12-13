@@ -39,9 +39,12 @@ type fileFacts struct {
 	lintKey string       // what else it depends on, see LintJob
 }
 
+const maxWorkspaces = 8
+
 var (
-	workspaceMu sync.Mutex
-	workspaces  = map[string]*Workspace{}
+	workspaceMu    sync.Mutex
+	workspaces     = map[string]*Workspace{}
+	workspaceOrder []string
 )
 
 // WorkspaceFor returns the fact store of the project at root.
@@ -53,10 +56,38 @@ func WorkspaceFor(root string) *Workspace {
 	defer workspaceMu.Unlock()
 	w := workspaces[root]
 	if w == nil {
+		for len(workspaces) >= maxWorkspaces && len(workspaceOrder) > 0 {
+			evict := workspaceOrder[0]
+			workspaceOrder = workspaceOrder[1:]
+			delete(workspaces, evict)
+		}
 		w = &Workspace{root: root, facts: make(map[string]*fileFacts)}
 		workspaces[root] = w
+		workspaceOrder = append(workspaceOrder, root)
+	} else {
+		for i, r := range workspaceOrder {
+			if r == root {
+				workspaceOrder = append(append(workspaceOrder[:i], workspaceOrder[i+1:]...), root)
+				break
+			}
+		}
 	}
 	return w
+}
+
+func dropWorkspace(root string) {
+	if abs, err := filepath.Abs(root); err == nil && root != "" {
+		root = abs
+	}
+	workspaceMu.Lock()
+	delete(workspaces, root)
+	for i, r := range workspaceOrder {
+		if r == root {
+			workspaceOrder = append(workspaceOrder[:i], workspaceOrder[i+1:]...)
+			break
+		}
+	}
+	workspaceMu.Unlock()
 }
 
 // ScanResult is the outcome of Workspace.Scan.
