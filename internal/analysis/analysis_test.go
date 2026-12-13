@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"charm-ide/internal/fs"
 )
@@ -115,6 +116,35 @@ func TestOutlineOfAFileThatIsBeingTyped(t *testing.T) {
 	}
 }
 
+// What Python documents says nothing about a name in a Go file, and the other way round.
+func TestDocumentationOfAnotherLanguageIsNotTold(t *testing.T) {
+	nativeDocsMu.Lock()
+	old := pyDocsGlobal
+	pyDocsGlobal = &NativeDocIndex{ByName: map[string]NativeDocEntry{
+		"sum": {Name: "sum", Module: "builtins", Kind: "func", Signature: "sum(iterable, /, start=0)"},
+	}}
+	nativeDocsMu.Unlock()
+	defer func() {
+		nativeDocsMu.Lock()
+		pyDocsGlobal = old
+		nativeDocsMu.Unlock()
+	}()
+	idx := EmptyIndex(fs.NewOSFS(), t.TempDir())
+	goSrc := "package main\n\nfunc main() {\n\tsum := 1\n\t_ = sum\n}\n"
+	if sym := ResolveHover(idx.FS, "/tmp/nowhere/main.go", goSrc, 3, 2, idx); sym != nil && strings.Contains(sym.Signature, "iterable") {
+		t.Errorf("a variable of a Go file is told as the sum of Python: %+v", sym)
+	}
+	if sym := hoverSymbolIn(LangPython, "sum", idx); sym == nil || !strings.Contains(sym.Signature, "iterable") {
+		t.Errorf("sum in a Python file: %+v", sym)
+	}
+	if sym := hoverSymbolIn(LangPython, "len", idx); sym != nil && strings.Contains(sym.Signature, "func len") {
+		t.Errorf("len of a Python file is told as the len of Go: %+v", sym)
+	}
+	if sym := HoverSymbol("sum", idx); sym == nil {
+		t.Error("asked without a language, every documentation is looked in")
+	}
+}
+
 func TestScratchFileRejectsPathTraversal(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	victim := filepath.Join(t.TempDir(), "victim.txt")
@@ -133,4 +163,67 @@ func TestScratchFileRejectsPathTraversal(t *testing.T) {
 	if err != nil || filepath.Base(p) != "scratch.sql" {
 		t.Fatalf("valid custom scratch kind failed: %q (%v)", p, err)
 	}
+}
+
+func TestUTF8WordScanningEmptyOverlayAndBlankLineQuickFix(t *testing.T) {
+	// 1. Multi-byte UTF-8 identifiers and surrounding emoji/CJK must never slice mid-rune.
+	const line = "/* 😀 */ привіт_світ.поле + café_2"
+	for col := range len(line) + 1 {
+		w := WordAt(line, 0, col)
+		if !utf8.ValidString(w) {
+			t.Fatalf("WordAt at byte %d returned invalid UTF-8 %q", col, w)
+		}
+		tok, s, e := TokenBoundsAt(line, 0, col)
+		if !utf8.ValidString(tok) || (s >= 0 && line[s:e] != tok) {
+			t.Fatalf("TokenBoundsAt at byte %d returned %q [%d,%d)", col, tok, s, e)
+		}
+	}
+	idx := strings.Index(line, "привіт_світ")
+	if got := WordAt(line, 0, idx+1); got != "привіт_світ.поле" { // mid-rune byte offset!
+		t.Fatalf("WordAt mid-rune = %q, want привіт_світ.поле", got)
+	}
+	if tok, _, _ := TokenBoundsAt(line, 0, idx+1); tok != "привіт_світ" {
+		t.Fatalf("TokenBoundsAt mid-rune = %q, want привіт_світ", tok)
+	}
+	if got := extractTrailingIdent("x + café_2"); got != "café_2" {
+		t.Fatalf("extractTrailingIdent = %q, want café_2", got)
+	}
+
+	// 2. Empty buffer src == "" must override stale disk file in goSnapshot rather than falling back to disk.
+	root := t.TempDir()
+	goFile := filepath.Join(root, "main.go")
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module m\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goFile, []byte("package main\n\nfunc DiskOnly() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap := goSnapshot(fs.NewOSFS(), root, goFile, "", nil)
+	if snap == nil || snap.Source(goFile) != "" {
+		t.Fatalf("empty buffer fell back to disk content: %q", snap.Source(goFile))
+	}
+
+	// 3. linesFix over a blank anchor line must refuse Apply if that line changed to non-blank code.
+	fix := linesFix("insert import", "package main\n\nfunc main() {}\n", "package main\nimport \"fmt\"\nfunc main() {}\n")
+	if fix == nil {
+		t.Fatal("expected linesFix")
+	}
+	if _, ok := fix.Apply([]string{"package main", "var changed = 1", "func main() {}", ""}); ok {
+		t.Fatal("blank-line QuickFix overwrote a line that changed since the fix was computed")
+	}
+	if applied, ok := fix.Apply([]string{"package main", "", "func main() {}", ""}); !ok || applied[1] != `import "fmt"` {
+		t.Fatalf("QuickFix failed on matching blank line: ok=%v %v", ok, applied)
+	}
+
+	// 4. LRU cap and CloseProject keep goEngines & workspaces bounded.
+	for range maxGoEngines + 4 {
+		_ = GoEngine(t.TempDir())
+	}
+	goEngineMu.Lock()
+	nEng := len(goEngines)
+	goEngineMu.Unlock()
+	if nEng > maxGoEngines {
+		t.Fatalf("goEngines grew past cap %d: %d", maxGoEngines, nEng)
+	}
+	CloseProject(root)
 }

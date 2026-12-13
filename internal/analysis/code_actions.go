@@ -89,30 +89,11 @@ func TokenBoundsAt(src string, line, col int) (tok string, start, end int) {
 	if len(ln) == 0 {
 		return "", -1, -1
 	}
-	if col >= len(ln) {
-		col = len(ln) - 1
-	}
-	if col < 0 {
-		col = 0
-	}
-	isIdent := func(b byte) bool {
-		return unicode.IsLetter(rune(b)) || unicode.IsDigit(rune(b)) || b == '_'
-	}
-	if !isIdent(ln[col]) && col > 0 && isIdent(ln[col-1]) {
-		col--
-	}
-	if !isIdent(ln[col]) {
+	word, start, end, ok := runeSpanAt(ln, col, false)
+	if !ok {
 		return "", -1, -1
 	}
-	start = col
-	for start > 0 && isIdent(ln[start-1]) {
-		start--
-	}
-	end = col + 1
-	for end < len(ln) && isIdent(ln[end]) {
-		end++
-	}
-	return ln[start:end], start, end
+	return word, start, end
 }
 
 // AnalyzeCodeActions inspects the active token OR selected code fragment using real AST analysis
@@ -395,8 +376,10 @@ func analyzeGoCodeActions(
 	// =========================================================================
 	tok := ctx.Token
 	impPath := ImportPathAt(src, cursorLine, cursorCol)
-	def := ResolveDefinition(fsys, filePath, src, cursorLine, cursorCol, idx)
-	hover := ResolveHover(fsys, filePath, src, cursorLine, cursorCol, idx)
+	// What the name is, as the type checker knows it: a local variable is in no index of names.
+	sem := Sem{FS: fsys, Root: projectRootOf(idx, filePath), Index: idx}
+	def := sem.Definition(filePath, src, cursorLine, cursorCol)
+	hover := sem.Hover(filePath, src, cursorLine, cursorCol)
 
 	switch {
 	case impPath != "":
@@ -488,22 +471,30 @@ func analyzeGoCodeActions(
 				Kind:     ActionKindFindRefs,
 				Payload:  tok,
 			})
-			ctx.Actions = append(ctx.Actions, CodeAction{
-				ID:       "call-hierarchy",
-				Title:    fmt.Sprintf("Call Hierarchy for `%s` (gh / :calls)", tok),
-				Category: "Nav",
-				Detail:   "Inspect incoming callers & outgoing callees across project",
-				Kind:     ActionKindCallHierarchy,
-				Payload:  tok,
-			})
-			ctx.Actions = append(ctx.Actions, CodeAction{
-				ID:       "find-impls",
-				Title:    fmt.Sprintf("Go to Implementations / Interfaces of `%s` (gI / :impl)", tok),
-				Category: "Nav",
-				Detail:   "Resolve interface <-> struct method-set implementations",
-				Kind:     ActionKindImplementations,
-				Payload:  tok,
-			})
+			// What is known to be a variable, a constant, a field or a package is not called and
+			// implements nothing; what a name is may not be known, and then both are offered.
+			called := def == nil || def.Kind == SymFunc || def.Kind == SymMethod
+			implemented := called || def.Kind == SymStruct || def.Kind == SymInterface || def.Kind == SymType || def.Kind == SymClass
+			if called {
+				ctx.Actions = append(ctx.Actions, CodeAction{
+					ID:       "call-hierarchy",
+					Title:    fmt.Sprintf("Call Hierarchy for `%s` (gh / :calls)", tok),
+					Category: "Nav",
+					Detail:   "Inspect incoming callers & outgoing callees across project",
+					Kind:     ActionKindCallHierarchy,
+					Payload:  tok,
+				})
+			}
+			if implemented {
+				ctx.Actions = append(ctx.Actions, CodeAction{
+					ID:       "find-impls",
+					Title:    fmt.Sprintf("Go to Implementations / Interfaces of `%s` (gI / :impl)", tok),
+					Category: "Nav",
+					Detail:   "Resolve interface <-> struct method-set implementations",
+					Kind:     ActionKindImplementations,
+					Payload:  tok,
+				})
+			}
 			// Only offer Rename on workspace identifiers (not Go stdlib symbols or keywords)
 			if def == nil || !def.Stdlib {
 				ctx.Actions = append(ctx.Actions, CodeAction{
@@ -1341,4 +1332,12 @@ func maxIntLocal(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// projectRootOf is the root the index was made for, or the directory of the file without one.
+func projectRootOf(idx *ProjectIndex, filePath string) string {
+	if idx != nil && idx.ProjectRoot != "" {
+		return idx.ProjectRoot
+	}
+	return path.Dir(filePath)
 }

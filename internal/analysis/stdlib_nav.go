@@ -248,30 +248,11 @@ func identAt(lineStr string, col int) (ident string, start, end int) {
 	if len(lineStr) == 0 {
 		return "", 0, 0
 	}
-	if col >= len(lineStr) {
-		col = len(lineStr) - 1
+	word, start, end, ok := runeSpanAt(lineStr, col, false)
+	if !ok {
+		return "", start, start
 	}
-	if col < 0 {
-		col = 0
-	}
-	isIdent := func(b byte) bool {
-		return unicode.IsLetter(rune(b)) || unicode.IsDigit(rune(b)) || b == '_'
-	}
-	if !isIdent(lineStr[col]) && col > 0 && isIdent(lineStr[col-1]) {
-		col--
-	}
-	if !isIdent(lineStr[col]) {
-		return "", col, col
-	}
-	start = col
-	for start > 0 && isIdent(lineStr[start-1]) {
-		start--
-	}
-	end = col + 1
-	for end < len(lineStr) && isIdent(lineStr[end]) {
-		end++
-	}
-	return lineStr[start:end], start, end
+	return word, start, end
 }
 
 func resolveImportPath(pkgIdent string, imports map[string]string, fsys fs.FileSystem) string {
@@ -490,6 +471,9 @@ func ResolveHover(fsys fs.FileSystem, curFilePath, curSrc string, line, col int,
 		if sym := ResolveNativeHover(curFilePath, curSrc, line, col); sym != nil {
 			return sym
 		}
+	}
+	if lang := DetectLang(curFilePath); lang != LangOther {
+		return hoverSymbolIn(lang, word, idx)
 	}
 	return HoverSymbol(word, idx)
 }

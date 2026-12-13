@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"charm-ide/internal/fs"
 	"charm-ide/internal/fuzzy"
@@ -726,12 +727,26 @@ func (idx *ProjectIndex) activeStdlibDocs() *StdlibDocIndex {
 // HoverSymbol returns documentation for the identifier under the cursor from project AST
 // or real parsed Go stdlib sources (cached in stdlib-docs.gob or parsed on demand from GOROOT/src).
 func HoverSymbol(word string, idx *ProjectIndex) *Symbol {
+	return hoverSymbolIn("", word, idx)
+}
+
+// hoverSymbolIn is HoverSymbol for a name in a file of one language: the documentation of
+// another language says nothing about it. A variable sum in Go is not the sum of Python, nor is
+// len in Python the len of Go. Without a language, every one is asked.
+func hoverSymbolIn(lang Lang, word string, idx *ProjectIndex) *Symbol {
 	if word == "" || idx == nil {
 		return nil
 	}
-	// Check exact project symbol first
+	in := func(l Lang) bool { return lang == "" || lang == l }
+	// Check exact project symbol first: one of the same language, if there is one
 	if syms := idx.ByName[word]; len(syms) > 0 {
 		s := syms[0]
+		for _, c := range syms {
+			if lang != "" && DetectLang(c.FilePath) == lang {
+				s = c
+				break
+			}
+		}
 		return &s
 	}
 	// Check project receiver method (e.g. Calculator.Add)
@@ -747,33 +762,41 @@ func HoverSymbol(word string, idx *ProjectIndex) *Symbol {
 		}
 	}
 	// Check real parsed Go stdlib index (from disk cache or background scan)
-	if stdDocs := idx.activeStdlibDocs(); stdDocs != nil {
-		if sym := stdDocs.LookupSymbol(word); sym != nil {
-			return sym
+	if in(LangGo) {
+		if stdDocs := idx.activeStdlibDocs(); stdDocs != nil {
+			if sym := stdDocs.LookupSymbol(word); sym != nil {
+				return sym
+			}
 		}
-	}
-	// On-demand single-package parse from GOROOT/src if full background scan hasn't finished yet
-	if idx.FS != nil {
-		if sym := lookupStdlibOnDemand(idx.FS, word); sym != nil {
-			return sym
-		}
-	}
-	// Live native lookups: Python inspect stdlib, C /usr/include headers, and AArch64 ISA
-	if py := GetPythonDocIndex(false); py != nil {
-		if e, ok := py.ByName[word]; ok {
-			return pyDocEntryToSymbol(e)
-		}
-	}
-	if ch := GetCHeaderIndex(false); ch != nil {
-		if e, ok := ch.ByName[word]; ok {
-			return &Symbol{
-				Name: e.Name, Kind: SymFunc, Package: e.Module, Signature: e.Signature,
-				Doc: e.Doc, FilePath: e.FilePath, Line: max(1, e.Line), Col: 1, Stdlib: true,
+		// On-demand single-package parse from GOROOT/src if full background scan hasn't finished yet
+		if idx.FS != nil {
+			if sym := lookupStdlibOnDemand(idx.FS, word); sym != nil {
+				return sym
 			}
 		}
 	}
-	if sig, doc, ok := LookupAsmDoc(word); ok {
-		return &Symbol{Name: word, Kind: SymFunc, Package: "aarch64/asm", Signature: sig, Doc: doc, Stdlib: true}
+	// Live native lookups: Python inspect stdlib, C /usr/include headers, and AArch64 ISA
+	if in(LangPython) {
+		if py := GetPythonDocIndex(false); py != nil {
+			if e, ok := py.ByName[word]; ok {
+				return pyDocEntryToSymbol(e)
+			}
+		}
+	}
+	if in(LangC) {
+		if ch := GetCHeaderIndex(false); ch != nil {
+			if e, ok := ch.ByName[word]; ok {
+				return &Symbol{
+					Name: e.Name, Kind: SymFunc, Package: e.Module, Signature: e.Signature,
+					Doc: e.Doc, FilePath: e.FilePath, Line: max(1, e.Line), Col: 1, Stdlib: true,
+				}
+			}
+		}
+	}
+	if in(LangASM) {
+		if sig, doc, ok := LookupAsmDoc(word); ok {
+			return &Symbol{Name: word, Kind: SymFunc, Package: "aarch64/asm", Signature: sig, Doc: doc, Stdlib: true}
+		}
 	}
 	return nil
 }
@@ -878,9 +901,18 @@ func WordAt(src string, line, col int) string {
 	if line < 0 || line >= len(lines) {
 		return ""
 	}
-	s := lines[line]
-	if len(s) == 0 {
+	word, _, _, ok := runeSpanAt(lines[line], col, true)
+	if !ok {
 		return ""
+	}
+	return strings.Trim(word, ".")
+}
+
+// runeSpanAt decodes full UTF-8 runes around byte offset col so multi-byte identifiers are never
+// sliced mid-codepoint.
+func runeSpanAt(s string, col int, allowDot bool) (word string, start, end int, ok bool) {
+	if len(s) == 0 {
+		return "", 0, 0, false
 	}
 	if col >= len(s) {
 		col = len(s) - 1
@@ -888,24 +920,40 @@ func WordAt(src string, line, col int) string {
 	if col < 0 {
 		col = 0
 	}
-	isWordChar := func(b byte) bool {
-		return unicode.IsLetter(rune(b)) || unicode.IsDigit(rune(b)) || b == '_' || b == '.'
-	}
-	if !isWordChar(s[col]) && col > 0 && isWordChar(s[col-1]) {
+	for col > 0 && !utf8.RuneStart(s[col]) {
 		col--
 	}
-	if !isWordChar(s[col]) {
-		return ""
+	isChar := func(r rune) bool {
+		return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || (allowDot && r == '.'))
 	}
-	start := col
-	for start > 0 && isWordChar(s[start-1]) {
-		start--
+	r, w := utf8.DecodeRuneInString(s[col:])
+	if !isChar(r) && col > 0 {
+		pr, pw := utf8.DecodeLastRuneInString(s[:col])
+		if isChar(pr) {
+			col -= pw
+			r, w = pr, pw
+		}
 	}
-	end := col
-	for end+1 < len(s) && isWordChar(s[end+1]) {
-		end++
+	if !isChar(r) {
+		return "", col, col, false
 	}
-	return strings.Trim(s[start:end+1], ".")
+	start = col
+	for start > 0 {
+		pr, pw := utf8.DecodeLastRuneInString(s[:start])
+		if !isChar(pr) {
+			break
+		}
+		start -= pw
+	}
+	end = col + w
+	for end < len(s) {
+		nr, nw := utf8.DecodeRuneInString(s[end:])
+		if !isChar(nr) {
+			break
+		}
+		end += nw
+	}
+	return s[start:end], start, end, true
 }
 
 func inferLocalType(src, varName string, idx *ProjectIndex) string {
@@ -1023,9 +1071,9 @@ func isIdentPrefix(s string) bool {
 func extractTrailingIdent(s string) string {
 	i := len(s)
 	for i > 0 {
-		r := rune(s[i-1])
-		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
-			i--
+		r, w := utf8.DecodeLastRuneInString(s[:i])
+		if r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_') {
+			i -= w
 		} else {
 			break
 		}

@@ -84,3 +84,43 @@ func compute(a int, b int) int {
 		t.Fatalf("expected snake_case json tags on User fields, got %+v", jsonAct)
 	}
 }
+
+// A variable is not called and implements nothing: the list offers what the name can have.
+func TestQuickActionsFitWhatTheNameIs(t *testing.T) {
+	root := t.TempDir()
+	osfs := fs.NewOSFS()
+	src := "package demo\n\ntype User struct{ ID int }\n\nfunc compute(a int, b int) int {\n\tsum := a + b\n\treturn sum\n}\n"
+	fp := filepath.Join(root, "demo.go")
+	if err := osfs.WriteFile(filepath.Join(root, "go.mod"), "module demo\n\ngo 1.24\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := osfs.WriteFile(fp, src); err != nil {
+		t.Fatal(err)
+	}
+	idx := analysis.IndexProject(osfs, root)
+	analysis.WarmGo(osfs, root, []string{fp}, nil)
+	offered := func(line, col int) string {
+		var ids []string
+		for _, a := range analysis.AnalyzeCodeActions(osfs, fp, src, line, col, 0, 0, 0, 0, false, idx, nil, nil).Actions {
+			if a.ID == "call-hierarchy" || a.ID == "find-impls" || a.ID == "find-refs" {
+				ids = append(ids, a.ID)
+			}
+		}
+		return strings.Join(ids, " ")
+	}
+	for _, tc := range []struct {
+		what      string
+		line, col int
+		want      string
+	}{
+		{"the local variable sum", 5, 2, "find-refs"},
+		{"the parameter a", 4, 13, "find-refs"},
+		{"the function compute", 4, 6, "find-refs call-hierarchy find-impls"},
+		{"the struct User", 2, 6, "find-refs find-impls"},
+		{"the field ID", 2, 18, "find-refs"},
+	} {
+		if got := offered(tc.line, tc.col); got != tc.want {
+			t.Errorf("on %s: %q, want %q", tc.what, got, tc.want)
+		}
+	}
+}
