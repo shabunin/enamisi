@@ -4,7 +4,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"charm-ide/internal/vcs"
 )
@@ -44,6 +46,43 @@ func TestLocalHistorySnapshotsAndLineDiff(t *testing.T) {
 	signs := vcs.ComputeLineSigns(v1, v2)
 	if signs[5] != vcs.SignAdded {
 		t.Fatalf("expected line 5 to be SignAdded, got %v", signs)
+	}
+}
+
+// The history of a file is of use while the file is there, and for a while after it is gone.
+func TestLocalHistoryOfGoneFilesIsPruned(t *testing.T) {
+	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
+	work := t.TempDir() // stands for a project: not below the directory for temporary files
+	t.Setenv("TMPDIR", filepath.Join(work, "tmp"))
+	here := filepath.Join(work, "here.go")
+	gone := filepath.Join(work, "gone.go")
+	scratch := filepath.Join(work, "tmp", "scratch.go")
+	if err := os.WriteFile(here, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, fp := range []string{here, gone, scratch} {
+		if _, err := vcs.RecordSnapshot(fp, "save", "package p // "+fp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	left := func() string {
+		var out []string
+		for _, fp := range []string{here, gone, scratch} {
+			if len(vcs.ListSnapshots(fp)) > 0 {
+				out = append(out, filepath.Base(fp))
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	if n := vcs.PruneLocalHistory(now.Add(time.Hour)); n != 0 || left() != "here.go gone.go scratch.go" {
+		t.Errorf("an hour later %d went, left: %s", n, left())
+	}
+	if n := vcs.PruneLocalHistory(now.Add(48 * time.Hour)); n != 1 || left() != "here.go gone.go" {
+		t.Errorf("two days later %d went, left: %s; want the temporary file's alone to go", n, left())
+	}
+	if n := vcs.PruneLocalHistory(now.Add(40 * 24 * time.Hour)); n != 1 || left() != "here.go" {
+		t.Errorf("forty days later %d went, left: %s; want that of the file that is there to stay", n, left())
 	}
 }
 

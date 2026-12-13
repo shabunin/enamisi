@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -424,6 +425,56 @@ func LoadSnapshotContent(filePath, snapID string) (string, error) {
 		return "", err
 	}
 	return string(raw), nil
+}
+
+// How long the history of a file that is gone is kept: a month, and a day if it was a temporary
+// file, which nobody comes back for.
+const (
+	keepGoneHistory     = 30 * 24 * time.Hour
+	keepGoneTempHistory = 24 * time.Hour
+)
+
+// PruneLocalHistory removes the history of files that no longer exist and were last saved long
+// ago, and reports how many files' histories went. The history of a file that is still there is
+// never touched, however old; nor is one that cannot be read, unless it is as old.
+func PruneLocalHistory(now time.Time) int {
+	root := localHistoryRootDir()
+	buckets, err := os.ReadDir(root)
+	if err != nil {
+		return 0
+	}
+	temp := filepath.Clean(os.TempDir()) + string(filepath.Separator)
+	removed := 0
+	for _, b := range buckets {
+		if !b.IsDir() || !isHexHash(b.Name()) {
+			continue
+		}
+		dir := filepath.Join(root, b.Name())
+		info, err := b.Info()
+		if err != nil {
+			continue
+		}
+		last, keep := info.ModTime(), keepGoneHistory
+		var list []HistorySnapshot
+		if data, err := os.ReadFile(filepath.Join(dir, "index.json")); err == nil && json.Unmarshal(data, &list) == nil && len(list) > 0 {
+			file := list[0].FilePath
+			if _, err := os.Lstat(file); err == nil || !errors.Is(err, os.ErrNotExist) {
+				continue // the file is there, or it cannot be told
+			}
+			if strings.HasPrefix(filepath.Clean(file), temp) {
+				keep = keepGoneTempHistory
+			}
+			for _, snap := range list {
+				if snap.Timestamp.After(last) {
+					last = snap.Timestamp
+				}
+			}
+		}
+		if now.Sub(last) > keep && os.RemoveAll(dir) == nil {
+			removed++
+		}
+	}
+	return removed
 }
 
 func sanitizeAction(a string) string {

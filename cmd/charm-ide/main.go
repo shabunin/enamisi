@@ -17,6 +17,7 @@ import (
 	"charm-ide/internal/fs"
 	"charm-ide/internal/platform"
 	"charm-ide/internal/tui"
+	"charm-ide/internal/vcs"
 )
 
 func main() {
@@ -135,6 +136,7 @@ func main() {
 		}
 	}()
 	app.IndexDocsAtFirstStart()
+	go vcs.PruneLocalHistory(time.Now()) // the history of files that are long gone
 	app.Render()
 
 	// Listen for terminal resize events and graceful shutdown signals across Unix & Windows
