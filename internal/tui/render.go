@@ -418,6 +418,18 @@ func (a *App) renderZenHeader() string {
 	return FitANSI(leftPad+left+strings.Repeat(" ", gap)+exitBtn, a.Cols)
 }
 
+// blockSelection returns the bytes of a line that a block of Visual Block mode selects, as the
+// selection of the line to draw: -1 and -1 for a line that has nothing in it.
+func blockSelection(b editor.Block, line string, lineIdx int) (start, end int) {
+	if lineIdx < b.Top || lineIdx > b.Bottom {
+		return -1, -1
+	}
+	if start, end = b.Span(line); end <= start {
+		return -1, -1
+	}
+	return start, end
+}
+
 func (a *App) renderZenEditor(r Rect) []string {
 	buf := a.ActiveBuffer()
 	lines := make([]string, r.H)
@@ -426,8 +438,13 @@ func (a *App) renderZenEditor(r Rect) []string {
 	targetByLine := make(map[int]analysis.RunTarget)
 	zenDiags := make(map[int][]analysis.Diagnostic)
 	scrollLeft := 0
+	var block editor.Block
+	hasBlock := false
 	if buf != nil {
 		selStartPos, selEndPos, hasSel = buf.SelectionBounds()
+		if block, hasBlock = a.Vim.Block(buf); hasBlock {
+			hasSel = true
+		}
 		for _, rt := range a.RunTargets[buf.FilePath] {
 			targetByLine[rt.Line] = rt
 		}
@@ -481,6 +498,9 @@ func (a *App) renderZenEditor(r Rect) []string {
 			} else {
 				eCol = len(buf.Lines[lineIdx])
 			}
+		}
+		if hasBlock {
+			sCol, eCol = blockSelection(block, buf.Lines[lineIdx], lineIdx)
 		}
 
 		showCur := a.Focus == "editor" && a.Overlay == OverlayNone && lineIdx == buf.Cursor.Line
@@ -581,6 +601,8 @@ func (a *App) renderZenStatusBar() string {
 		modeStr = "\x1b[38;5;214mZEN · VISUAL\x1b[0m"
 	case editor.VimVisualLine:
 		modeStr = "\x1b[38;5;214mZEN · V-LINE\x1b[0m"
+	case editor.VimVisualBlock:
+		modeStr = "\x1b[38;5;214mZEN · V-BLOCK\x1b[0m"
 	case editor.VimDebug:
 		modeStr = "\x1b[1;38;5;203mZEN · DEBUG (RO)\x1b[0m"
 	}
@@ -1327,6 +1349,8 @@ func (a *App) renderStatusBar() string {
 		modeBadge = "\x1b[1;48;5;166;38;5;231m VISUAL \x1b[0m"
 	case editor.VimVisualLine:
 		modeBadge = "\x1b[1;48;5;172;38;5;231m V-LINE \x1b[0m"
+	case editor.VimVisualBlock:
+		modeBadge = "\x1b[1;48;5;172;38;5;231m V-BLOCK \x1b[0m"
 	case editor.VimDebug:
 		modeBadge = "\x1b[1;48;5;196;38;5;231m DEBUG \x1b[0m"
 	case editor.VimWindow:

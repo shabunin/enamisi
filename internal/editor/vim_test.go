@@ -17,6 +17,7 @@ func press(b *Buffer, v *VimState, keys ...string) {
 			continue
 		}
 		if k == "\x1b" {
+			v.FinishBlockInsert(b)
 			b.BreakUndoGroup()
 			v.FinishInsert()
 			v.ClearPending()

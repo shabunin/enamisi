@@ -131,7 +131,7 @@ func (a *App) paste(text string) {
 	}
 	normalized = strings.ReplaceAll(normalized, "\x00", "")
 	buf.BreakUndoGroup()
-	buf.InsertText(normalized)
+	a.Vim.PasteTerminal(buf, normalized)
 	buf.BreakUndoGroup()
 	buf.EnsureVisible(maxInt(1, a.Layout.EditorRect.H-2))
 	a.syncActiveWindowFromBuffer()

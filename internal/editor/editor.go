@@ -90,12 +90,13 @@ func popSnapshot(stack []Snapshot) ([]Snapshot, Snapshot) {
 type VimMode string
 
 const (
-	VimNormal     VimMode = "NORMAL"
-	VimInsert     VimMode = "INSERT"
-	VimVisual     VimMode = "VISUAL"
-	VimVisualLine VimMode = "V-LINE"
-	VimDebug      VimMode = "DEBUG"
-	VimWindow     VimMode = "WINDOW"
+	VimNormal      VimMode = "NORMAL"
+	VimInsert      VimMode = "INSERT"
+	VimVisual      VimMode = "VISUAL"
+	VimVisualLine  VimMode = "V-LINE"
+	VimVisualBlock VimMode = "V-BLOCK"
+	VimDebug       VimMode = "DEBUG"
+	VimWindow      VimMode = "WINDOW"
 )
 
 // FindMatch marks an in-file search match.
@@ -447,6 +448,13 @@ func (b *Buffer) InsertText(text string) {
 	}
 	b.PushUndo()
 	b.DeleteSelection()
+	b.insertAtCursor(text)
+}
+
+func (b *Buffer) insertAtCursor(text string) {
+	if text == "" {
+		return
+	}
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, "\r", "\n")
 

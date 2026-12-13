@@ -33,8 +33,8 @@ findings in Go, and `govulncheck` for the vulnerabilities that Go code reaches.
 
 ## Keys
 
-Modal editing as in Vim: motions, operators, text objects, visual modes, registers, `.` repeat,
-macros, counts. No function keys or modifiers are needed. `:` opens the command menu, which lists every command.
+Modal editing as in Vim: motions, operators, text objects, visual modes (`v`, `V`, and `Ctrl+V`
+for a block), registers, `.` repeat, macros, counts. No function keys or modifiers are needed. `:` opens the command menu, which lists every command.
 
 | Key | Action |
 |---|---|

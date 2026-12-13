@@ -444,6 +444,10 @@ func (a *App) handleEditorKey(raw string) {
 
 	// Escape leaves INSERT back to NORMAL
 	if raw == "\x1b" {
+		// What was typed for a block goes to its other lines, as part of the same change.
+		if a.Vim.FinishBlockInsert(buf) {
+			a.reanalyzeActive()
+		}
 		buf.BreakUndoGroup()
 		a.Vim.FinishInsert()
 		a.Vim.ClearPending()

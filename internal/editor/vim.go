@@ -13,6 +13,7 @@ import (
 type RegisterEntry struct {
 	Text     string
 	Linewise bool
+	Block    bool // a block of Visual Block mode: its lines are put back one under the other
 }
 
 // VimAction reports side-effects or IDE-level triggers produced by a Vim keystroke.
@@ -44,9 +45,14 @@ type VimState struct {
 	insertRec     []string // keys typed since entering INSERT, kept for '.' repeat
 	recording     bool     // true while insertRec belongs to LastEditSeq
 	LastInsertSeq []string // INSERT keys that completed LastEditSeq
-	wantCol       int      // rune column j/k try to keep
+	wantCol       int      // rune column j/k try to keep: the screen column, in Visual Block mode
 	wantPos       Pos      // cursor position wantCol was computed for
 	wantValid     bool
+	wantCells     bool // wantCol is a screen column
+
+	blockToEOL   bool         // Visual Block mode after $: every line to its end
+	blockIns     *blockInsert // text being typed for every line of a block
+	writingBlock bool         // what is written to a register is a block
 }
 
 // NewVimState constructs an initialized VimState starting in NORMAL mode.
@@ -128,7 +134,7 @@ func (v *VimState) WriteRegister(reg rune, text string, linewise bool, isYank bo
 	if reg == '_' {
 		return ""
 	}
-	entry := RegisterEntry{Text: text, Linewise: linewise}
+	entry := RegisterEntry{Text: text, Linewise: linewise, Block: v.writingBlock}
 
 	// Named uppercase register A-Z appends to lowercase a-z
 	if reg >= 'A' && reg <= 'Z' {
@@ -317,11 +323,22 @@ func (v *VimState) replayInsert(buf *Buffer) {
 
 // verticalTarget returns the position `delta` lines away, keeping the remembered column.
 func (v *VimState) verticalTarget(buf *Buffer, delta int) Pos {
-	if !v.wantValid || v.wantPos != buf.Cursor {
-		v.wantCol = utf8.RuneCountInString(buf.Lines[buf.Cursor.Line][:buf.Cursor.Col])
+	// A block is a rectangle of the screen: its cursor goes down the screen, where a tab is
+	// wider than a letter.
+	cells := v.Mode == VimVisualBlock
+	if !v.wantValid || v.wantPos != buf.Cursor || v.wantCells != cells {
+		if v.wantCells = cells; cells {
+			v.wantCol = cellOf(buf.Lines[buf.Cursor.Line], buf.Cursor.Col)
+		} else {
+			v.wantCol = utf8.RuneCountInString(buf.Lines[buf.Cursor.Line][:buf.Cursor.Col])
+		}
 	}
 	line := clampInt(buf.Cursor.Line+delta, 0, len(buf.Lines)-1)
-	v.wantPos = Pos{Line: line, Col: StepColRight(buf.Lines[line], 0, v.wantCol)}
+	if cells {
+		v.wantPos = Pos{Line: line, Col: v.blockCol(buf, line, v.wantCol)}
+	} else {
+		v.wantPos = Pos{Line: line, Col: StepColRight(buf.Lines[line], 0, v.wantCol)}
+	}
 	v.wantValid = true
 	return v.wantPos
 }
@@ -330,11 +347,16 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 	buf.BreakUndoGroup()
 	buf.Clamp()
 	buf.clampAnchor()
+	v.blockIns = nil // INSERT mode ended some other way than with Esc
+	if v.Mode != VimVisualBlock {
+		v.blockToEOL = false
+	}
 
 	// Escape always cancels pending prefixes and returns to NORMAL mode
 	if raw == "\x1b" {
 		v.ClearPending()
 		v.Mode = VimNormal
+		v.blockToEOL = false
 		buf.Anchor = nil
 		return VimAction{Status: "NORMAL"}
 	}
@@ -366,6 +388,9 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 			if strings.HasPrefix(raw, "\x1b") || r < 32 || r == 127 || r == utf8.RuneError {
 				v.ClearPending()
 				return VimAction{}
+			}
+			if b, ok := v.Block(buf); ok {
+				return v.blockMap(buf, b, func(rune) rune { return r }, "Replaced the block")
 			}
 			if v.Mode == VimVisual || v.Mode == VimVisualLine {
 				return v.applyVisualMap(buf, func(rune) rune { return r }, "Replaced selection")
@@ -498,6 +523,13 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		if raw == "g" {
 			// Support dgg / ygg / cgg via helix-g or direct check
 			return VimAction{Special: "helix-g"}
+		}
+	}
+
+	// 7a. Visual Block mode: its operators work on a rectangle, and the motions move its corner
+	if v.Mode == VimVisualBlock {
+		if act, done := v.blockKey(buf, raw); done {
+			return act
 		}
 	}
 
@@ -799,7 +831,18 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		v.Mode = VimInsert
 		return VimAction{Modified: true, Status: "-- INSERT --"}
 
-	// Visual & Visual-Line modes
+	// Visual, Visual-Line & Visual-Block modes
+	case "\x16": // Ctrl+V: a rectangle, from here or from where the selection began
+		v.ClearPending()
+		if buf.Anchor == nil || (v.Mode != VimVisual && v.Mode != VimVisualLine) {
+			c := buf.Cursor
+			buf.Anchor = &c
+		}
+		if line := buf.Lines[buf.Cursor.Line]; buf.Cursor.Col >= len(line) {
+			buf.Cursor.Col = StepColLeft(line, len(line), 1) // in Visual Line mode it is past the end
+		}
+		v.Mode, v.blockToEOL, v.wantValid = VimVisualBlock, false, false
+		return VimAction{Status: "-- VISUAL BLOCK --"}
 	case "v":
 		v.ClearPending()
 		if v.Mode == VimVisual {
@@ -1155,7 +1198,7 @@ func (v *VimState) applyMotionTarget(buf *Buffer, target Pos, inclusive bool) Vi
 		}
 		return v.applyOperatorRange(buf, v.PendingOp, start, end, false)
 	}
-	if v.Mode == VimVisual {
+	if v.Mode == VimVisual || v.Mode == VimVisualBlock {
 		if buf.Anchor == nil {
 			c := buf.Cursor
 			buf.Anchor = &c
@@ -1519,7 +1562,9 @@ func (v *VimState) pasteFromRegister(buf *Buffer, after bool, count int) VimActi
 	}
 
 	buf.PushUndo()
-	if entry.Linewise {
+	if entry.Block {
+		v.pasteBlock(buf, entry.Text, after, count)
+	} else if entry.Linewise {
 		rawLines := strings.Split(strings.TrimSuffix(entry.Text, "\n"), "\n")
 		var insertLines []string
 		for c := 0; c < count; c++ {

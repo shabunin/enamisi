@@ -641,8 +641,13 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 
 	var selStartPos, selEndPos editor.Pos
 	hasSel := false
+	var block editor.Block
+	hasBlock := false
 	if isActiveWin && buf != nil {
 		selStartPos, selEndPos, hasSel = buf.SelectionBounds()
+		if block, hasBlock = a.Vim.Block(buf); hasBlock {
+			hasSel = true
+		}
 	}
 
 	codeHintsByLine := a.collectInlineCodeHintsForWindow(win.ID)
@@ -683,6 +688,9 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 			} else {
 				eCol = len(buf.Lines[lineIdx])
 			}
+		}
+		if hasBlock {
+			sCol, eCol = blockSelection(block, buf.Lines[lineIdx], lineIdx)
 		}
 
 		// Highlight current token under cursor (and keep it highlighted while Quick Actions / Rename popup is open!)
