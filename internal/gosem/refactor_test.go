@@ -3,6 +3,7 @@ package gosem
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -403,5 +404,89 @@ func shout(s string) {
 		return s.MoveDeclaration(f, l, c, "sub/util.go")
 	}); err == nil {
 		t.Error("moved to another directory")
+	}
+}
+
+// Inlining is offered for a local name only where it would be done: not for one that is not
+// used, that is changed, or that is a parameter.
+func TestInlineIsOfferedWhereItWorks(t *testing.T) {
+	src := `package main
+
+func main() {
+	used := 1 + 2
+	println(used)
+	changed := 1
+	changed++
+	println(changed)
+	const twice = 2
+	println(twice)
+}
+
+func g(param int) int { return param }
+`
+	root := writeTree(t, map[string]string{"go.mod": "module sample\n\ngo 1.24\n", "main.go": src})
+	file := filepath.Join(root, "main.go")
+	offered := func(src, needle string) bool {
+		t.Helper()
+		line, col := cursor(t, src, needle, 0)
+		return slices.Contains(New(Options{Root: root}).Snapshot(map[string]string{file: src}).Applicable(file, line, col), "inline")
+	}
+	for needle, want := range map[string]bool{"used :=": true, "twice =": true, "changed :=": false, "param int": false} {
+		if got := offered(src, needle); got != want {
+			t.Errorf("%q: inline offered %v, want %v", needle, got, want)
+		}
+	}
+	// One that nothing uses: the file does not compile, and is looked at all the same.
+	unused := strings.Replace(src, "\tprintln(used)\n", "", 1)
+	if offered(unused, "used :=") {
+		t.Error("inline is offered for a variable that is not used")
+	}
+}
+
+func TestInlineVariableRefusesSharedMutationsLoopsAndClosures(t *testing.T) {
+	inline := func(s *Snapshot, f string, l, c int) (*Change, error) { return s.InlineVariable(f, l, c) }
+	cases := []struct {
+		name, src, needle string
+	}{
+		{
+			"slice element mutated",
+			"package main\n\nfunc main() {\n\tbuf := []byte(\"abc\")\n\tfirst := buf[0]\n\tbuf[0] = 'X'\n\tprintln(first)\n}\n",
+			"first :=",
+		},
+		{
+			"map element deleted",
+			"package main\n\nfunc main() {\n\tm := map[string]int{\"k\": 1}\n\tv := m[\"k\"]\n\tdelete(m, \"k\")\n\tprintln(v)\n}\n",
+			"v :=",
+		},
+		{
+			"pointer field mutated",
+			"package main\n\ntype S struct{ n int }\n\nfunc f(p *S) {\n\tv := p.n\n\tp.n = 9\n\tprintln(v)\n}\n",
+			"v :=",
+		},
+		{
+			"package global mutated",
+			"package main\n\nvar g = 1\n\nfunc main() {\n\tv := g\n\tg = 2\n\tprintln(v)\n}\n",
+			"v :=",
+		},
+		{
+			"defer closure captures variable mutated after defer",
+			"package main\n\nfunc main() {\n\ta := 1\n\tx := a\n\tdefer func() { println(x) }()\n\ta = 2\n}\n",
+			"x :=",
+		},
+		{
+			"loop body mutates after use",
+			"package main\n\nfunc main() {\n\ta := 1\n\tx := a\n\tfor i := 0; i < 2; i++ {\n\t\tprintln(x, i)\n\t\ta++\n\t}\n}\n",
+			"x :=",
+		},
+		{
+			"aliased via pointer taken earlier",
+			"package main\n\nfunc main() {\n\ta := 1\n\tp := &a\n\tx := a\n\t*p = 5\n\tprintln(x)\n}\n",
+			"x :=",
+		},
+	}
+	for _, tc := range cases {
+		if _, err := refactorIn(t, map[string]string{"main.go": tc.src}, tc.needle, 0, inline); err == nil {
+			t.Errorf("%s: unexpectedly inlined and altered semantics", tc.name)
+		}
 	}
 }

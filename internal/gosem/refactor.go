@@ -777,6 +777,100 @@ func (r *refactoring) written(id *ast.Ident, parent map[ast.Node]ast.Node) bool 
 	}
 }
 
+// mutates reports whether id is written to — directly or through any field or indexed element
+// (including slice, map, and pointer targets) — or has its address taken, or is passed to a
+// mutating builtin (delete, clear, or copy's destination).
+func (r *refactoring) mutates(id *ast.Ident, parent map[ast.Node]ast.Node) bool {
+	var n ast.Node = id
+	for {
+		switch p := parent[n].(type) {
+		case *ast.ParenExpr:
+			n = p
+			continue
+		case *ast.SelectorExpr:
+			if p.X != n {
+				return false
+			}
+			if sel := r.view.Info.Selections[p]; sel != nil && sel.Kind() == types.MethodVal {
+				if sig, _ := sel.Obj().Type().(*types.Signature); sig != nil && sig.Recv() != nil {
+					_, ptrRecv := sig.Recv().Type().(*types.Pointer)
+					return ptrRecv
+				}
+				return false
+			}
+			n = p
+			continue
+		case *ast.IndexExpr:
+			if p.X != n {
+				return false
+			}
+			n = p
+			continue
+		case *ast.StarExpr:
+			n = p
+			continue
+		case *ast.AssignStmt:
+			for _, l := range p.Lhs {
+				if l == n {
+					return true
+				}
+			}
+		case *ast.IncDecStmt:
+			return true
+		case *ast.UnaryExpr:
+			return p.Op == token.AND
+		case *ast.RangeStmt:
+			return p.Key == n || p.Value == n
+		case *ast.CallExpr:
+			if len(p.Args) > 0 && p.Args[0] == n {
+				if fn, isID := ast.Unparen(p.Fun).(*ast.Ident); isID {
+					if b, isB := r.view.Info.Uses[fn].(*types.Builtin); isB {
+						switch b.Name() {
+						case "delete", "clear", "copy":
+							return true
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+}
+
+// readsSharedState reports whether e reads memory that a function call or pointer write can alter:
+// a package-level variable, a pointer dereference, or an element of a slice or map.
+func (r *refactoring) readsSharedState(e ast.Expr, selNames map[*ast.Ident]bool) bool {
+	shared := false
+	info := r.view.Info
+	ast.Inspect(e, func(n ast.Node) bool {
+		if shared || n == nil {
+			return false
+		}
+		switch n := n.(type) {
+		case *ast.StarExpr:
+			if tv, ok := info.Types[n]; !ok || !tv.IsType() {
+				shared = true
+			}
+		case *ast.SelectorExpr:
+			if sel := info.Selections[n]; sel != nil && sel.Indirect() {
+				shared = true
+			}
+		case *ast.IndexExpr:
+			if sharesStorage(info.TypeOf(n.X)) {
+				shared = true
+			}
+		case *ast.Ident:
+			if !selNames[n] {
+				if v, ok := info.Uses[n].(*types.Var); ok && !v.IsField() && v.Pkg() != nil && v.Parent() == v.Pkg().Scope() {
+					shared = true
+				}
+			}
+		}
+		return !shared
+	})
+	return shared
+}
+
 // sharesStorage reports whether a copy of a value of type t refers to the same elements.
 func sharesStorage(t types.Type) bool {
 	if t == nil {
@@ -914,6 +1008,81 @@ func (s *Snapshot) InlineVariable(file string, line, col int) (*Change, error) {
 		}
 	}
 
+	// Determine how far execution can reach before all uses of obj have been evaluated.
+	enclosing := parent[stmt]
+	for n := enclosing; n != nil; n = parent[n] {
+		if _, isFn := n.(*ast.FuncDecl); isFn {
+			enclosing = n
+			break
+		}
+		if _, isLit := n.(*ast.FuncLit); isLit {
+			enclosing = n
+		}
+	}
+	inClosure := false
+	checkEnd := uses[len(uses)-1].Pos()
+	ast.Inspect(enclosing, func(n ast.Node) bool {
+		if br, ok := n.(*ast.BranchStmt); ok && br.Tok == token.GOTO {
+			checkEnd = max(checkEnd, enclosing.End())
+		}
+		return true
+	})
+	for _, u := range uses {
+		for n := parent[u]; n != nil && n != parent[stmt]; n = parent[n] {
+			switch n.(type) {
+			case *ast.FuncLit:
+				inClosure = true
+				checkEnd = max(checkEnd, enclosing.End())
+			case *ast.ForStmt, *ast.RangeStmt:
+				checkEnd = max(checkEnd, n.End())
+			}
+		}
+	}
+
+	// Check whether any non-pure call, channel op, or indirect pointer store runs in (stmt.End(), checkEnd).
+	hasCallBetween, hasPtrStoreBetween := false, false
+	checkFrom := stmt.End()
+	if inClosure {
+		checkFrom = enclosing.Pos()
+	}
+	ast.Inspect(enclosing, func(n ast.Node) bool {
+		if n == nil || n.End() <= checkFrom || n.Pos() >= checkEnd {
+			return false
+		}
+		if n == stmt {
+			return false
+		}
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if n.Pos() > checkFrom && n.Pos() < checkEnd && !r.pure(n) {
+				hasCallBetween = true
+			}
+		case *ast.UnaryExpr:
+			if n.Op == token.ARROW && n.Pos() > checkFrom && n.Pos() < checkEnd {
+				hasCallBetween = true
+			}
+		case *ast.SendStmt:
+			if n.Pos() > checkFrom && n.Pos() < checkEnd {
+				hasCallBetween = true
+			}
+		case *ast.AssignStmt:
+			if n.Pos() > checkFrom && n.Pos() < checkEnd {
+				for _, l := range n.Lhs {
+					if _, star := ast.Unparen(l).(*ast.StarExpr); star {
+						hasPtrStoreBetween = true
+					}
+				}
+			}
+		case *ast.IncDecStmt:
+			if n.Pos() > checkFrom && n.Pos() < checkEnd {
+				if _, star := ast.Unparen(n.X).(*ast.StarExpr); star {
+					hasPtrStoreBetween = true
+				}
+			}
+		}
+		return true
+	})
+
 	// What the expression names must mean the same, and hold the same, where it is put.
 	selNames := map[*ast.Ident]bool{}
 	ast.Inspect(value, func(n ast.Node) bool {
@@ -922,6 +1091,9 @@ func (s *Snapshot) InlineVariable(file string, line, col int) (*Change, error) {
 		}
 		return true
 	})
+	if r.readsSharedState(value, selNames) && (hasCallBetween || hasPtrStoreBetween) {
+		return nil, fmt.Errorf("what %s reads may change before it is used", obj.Name())
+	}
 	var problem error
 	ast.Inspect(value, func(n ast.Node) bool {
 		id, ok := n.(*ast.Ident)
@@ -943,9 +1115,16 @@ func (s *Snapshot) InlineVariable(file string, line, col int) (*Change, error) {
 				}
 			}
 		}
-		if v, isVar := dep.(*types.Var); isVar && v.Pkg() != nil && v.Parent() != v.Pkg().Scope() {
+		if v, isVar := dep.(*types.Var); isVar && v.Pkg() != nil {
 			for other, o := range info.Uses {
-				if o == dep && other.Pos() > stmt.End() && other.Pos() < uses[len(uses)-1].Pos() && r.written(other, parent) {
+				if o != dep {
+					continue
+				}
+				if u, isUnary := parent[other].(*ast.UnaryExpr); isUnary && u.Op == token.AND && other.Pos() < checkEnd && (hasCallBetween || hasPtrStoreBetween || inClosure) {
+					problem = fmt.Errorf("%s may change through a pointer before %s is used", id.Name, obj.Name())
+					return false
+				}
+				if other.Pos() > checkFrom && other.Pos() < checkEnd && r.mutates(other, parent) {
 					problem = fmt.Errorf("%s changes between the declaration of %s and its use", id.Name, obj.Name())
 					return false
 				}
@@ -1416,18 +1595,26 @@ func (s *Snapshot) Applicable(file string, line, col int) []string {
 	}
 	pkgLevel := obj.Parent() == v.Pkg.Scope()
 	onDecl := h.ident != nil && h.ident.Pos() == obj.Pos()
+	// A local name is inlined only if it is used, never changed, and its value means the same
+	// where it is used: what would be refused is not offered.
+	inlines := func() bool {
+		_, err := s.InlineVariable(file, line, col)
+		return err == nil
+	}
 	switch o := obj.(type) {
 	case *types.Var:
 		switch {
 		case o.Kind() == types.LocalVar:
-			out = append(out, "inline")
+			if inlines() {
+				out = append(out, "inline")
+			}
 		case pkgLevel:
 			out = append(out, "safe-delete")
 		}
 	case *types.Const:
 		if pkgLevel {
 			out = append(out, "safe-delete")
-		} else {
+		} else if inlines() {
 			out = append(out, "inline")
 		}
 	case *types.Func:
