@@ -139,3 +139,26 @@ func TestGoImports(t *testing.T) {
 		check(t)
 	})
 }
+
+func TestGoImportsSameLineSpecsAndSingleLineBlock(t *testing.T) {
+	need(t, "go")
+	noGoimports = true
+	defer func() { noGoimports = false }()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "main.go")
+
+	// Two unused imports on the same line near EOF previously produced overlapping deletions and panicked.
+	nearEOF := "package main\n\nimport (\n\t_ \"embed\"\n\t\"fmt\"; \"os\"\n)\n"
+	res := GoImports(file, nearEOF)
+	if res.Err != nil || !strings.Contains(res.Code, `_ "embed"`) || strings.Contains(res.Code, `"fmt"`) || strings.Contains(res.Code, `"os"`) {
+		t.Fatalf("same-line unused imports failed: err=%v\n%s", res.Err, res.Code)
+	}
+
+	// Single-line parenthesized block dropping one spec and adding a missing import must keep ')'.
+	singleLine := "package main\n\nimport (\"fmt\"; \"os\")\n\nfunc main() { fmt.Println(strings.TrimSpace(\"x\")) }\n"
+	res = GoImports(file, singleLine)
+	if res.Err != nil || !strings.Contains(res.Code, `"fmt"`) || !strings.Contains(res.Code, `"strings"`) || strings.Contains(res.Code, `"os"`) {
+		t.Fatalf("single-line import block failed: err=%v\n%s", res.Err, res.Code)
+	}
+}

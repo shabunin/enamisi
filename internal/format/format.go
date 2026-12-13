@@ -203,6 +203,36 @@ func fixImports(fset *token.FileSet, file *ast.File, filePath, src string) Resul
 		text       string
 	}
 	var changes []change
+	lineStart := func(off int) (int, bool) {
+		i := strings.LastIndexByte(src[:off], '\n') + 1
+		for j := i; j < off; j++ {
+			if src[j] != ' ' && src[j] != '\t' {
+				return off, false
+			}
+		}
+		return i, true
+	}
+	specSpan := func(start, end, limit int) (int, int) {
+		for end < limit && (src[end] == ' ' || src[end] == '\t') {
+			end++
+		}
+		if end < limit && src[end] == ';' {
+			end++
+			for end < limit && (src[end] == ' ' || src[end] == '\t') {
+				end++
+			}
+		}
+		if ls, wholeStart := lineStart(start); wholeStart {
+			e := end
+			if e < len(src) && src[e] == '\r' {
+				e++
+			}
+			if e < len(src) && src[e] == '\n' {
+				return ls, e + 1
+			}
+		}
+		return start, end
+	}
 	lineEnd := func(off int) int {
 		if i := strings.IndexByte(src[off:], '\n'); i >= 0 {
 			return off + i + 1
@@ -231,11 +261,25 @@ func fixImports(fset *token.FileSet, file *ast.File, filePath, src string) Resul
 			drop = append(drop, spec)
 		}
 		if len(drop) == len(gen.Specs) && len(drop) > 0 {
-			changes = append(changes, change{offset(gen.Pos()), lineEnd(offset(gen.End())), ""})
+			s, e := specSpan(offset(gen.Pos()), offset(gen.End()), len(src))
+			changes = append(changes, change{s, e, ""})
 			continue
 		}
+		limit := len(src)
+		if gen.Rparen.IsValid() {
+			limit = offset(gen.Rparen)
+		}
 		for _, spec := range drop {
-			changes = append(changes, change{offset(spec.Pos()), lineEnd(offset(spec.End())), ""})
+			s := offset(spec.Pos())
+			if spec.Doc != nil {
+				s = offset(spec.Doc.Pos())
+			}
+			e := offset(spec.End())
+			if spec.Comment != nil && offset(spec.Comment.End()) <= limit {
+				e = max(e, offset(spec.Comment.End()))
+			}
+			s, e = specSpan(s, e, limit)
+			changes = append(changes, change{s, e, ""})
 		}
 		if block == nil && gen.Lparen.IsValid() {
 			block = gen
@@ -272,27 +316,51 @@ func fixImports(fset *token.FileSet, file *ast.File, filePath, src string) Resul
 			}
 		}
 		sort.Strings(missing)
-		var text strings.Builder
-		for _, p := range missing {
-			if block != nil {
-				fmt.Fprintf(&text, "\t%q\n", p)
-			} else {
-				fmt.Fprintf(&text, "import %q\n", p)
+		if len(missing) > 0 {
+			var text strings.Builder
+			for _, p := range missing {
+				if block != nil {
+					fmt.Fprintf(&text, "\t%q\n", p)
+				} else {
+					fmt.Fprintf(&text, "import %q\n", p)
+				}
 			}
+			at := lineEnd(offset(file.Name.End()))
+			ins := text.String()
+			if block != nil {
+				at = offset(block.Lparen) + 1
+				if at < len(src) && (src[at] == '\n' || src[at] == '\r') {
+					ins = "\n" + strings.TrimSuffix(ins, "\n")
+				} else {
+					ins = "\n" + ins
+				}
+			} else {
+				ins += "\n"
+			}
+			changes = append(changes, change{at, at, ins})
 		}
-		at := lineEnd(offset(file.Name.End()))
-		if block != nil {
-			at = lineEnd(offset(block.Lparen))
-		} else if text.Len() > 0 {
-			text.WriteString("\n")
-		}
-		changes = append(changes, change{at, at, text.String()})
 	}
-	sort.SliceStable(changes, func(i, j int) bool { return changes[i].start > changes[j].start })
-	out := src
+	sort.SliceStable(changes, func(i, j int) bool {
+		if changes[i].start != changes[j].start {
+			return changes[i].start < changes[j].start
+		}
+		return changes[i].end < changes[j].end
+	})
+	var b strings.Builder
+	done := 0
 	for _, c := range changes {
-		out = out[:c.start] + c.text + out[c.end:]
+		if c.start < done {
+			if c.end <= done && c.text == "" {
+				continue
+			}
+			c.start = done
+		}
+		b.WriteString(src[done:c.start])
+		b.WriteString(c.text)
+		done = max(c.start, c.end)
 	}
+	b.WriteString(src[done:])
+	out := b.String()
 	res := Gofmt(out)
 	if res.Err != nil {
 		return failed(src, res.Err)
