@@ -740,7 +740,7 @@ func (a *App) renderSettingsOverlay() string {
 	var out strings.Builder
 	ui.RenderInteractiveModal(&out, ui.ModalSpec{
 		ID:       "settings",
-		Rect:     ui.Rect{X: x, Y: y, W: w, H: h},
+		Rect:     a.fitDialog(ui.Rect{X: x, Y: y, W: w, H: h}),
 		Title:    title,
 		Closable: true,
 	}, a.addHitbox, func(body ui.Rect, sink ui.HitboxSink) []string {

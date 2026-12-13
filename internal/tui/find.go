@@ -490,7 +490,7 @@ func (a *App) renderFindInFiles() string {
 		title = " Replace in Files "
 	}
 	var out strings.Builder
-	spec := ui.ModalSpec{ID: "search", Rect: ui.Rect{X: (a.Cols - w) / 2, Y: 1, W: w, H: h}, Title: title, Closable: true}
+	spec := ui.ModalSpec{ID: "search", Rect: a.fitDialog(ui.Rect{X: (a.Cols - w) / 2, Y: 1, W: w, H: h}), Title: title, Closable: true}
 	ui.RenderInteractiveModal(&out, spec, a.addHitbox, func(body ui.Rect, sink ui.HitboxSink) []string {
 		rows := a.findFieldRows(body, sink)
 		rows = append(rows, ruleWith(body.W, f.summary()))

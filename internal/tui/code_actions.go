@@ -608,7 +608,7 @@ func (a *App) renderCodeActionsOverlay() string {
 		built[i] = buildItem(i)
 	}
 
-	maxListRows := maxInt(4, minInt(18, a.Rows-6))
+	maxListRows := maxInt(1, minInt(18, a.Rows-6)) // the dialog has four rows more, between the header and the status line
 	// Choose first visible item index so selected action's full multiline block stays in view
 	scroll := 0
 	if a.CodeActionIdx > 0 {
@@ -652,7 +652,7 @@ func (a *App) renderCodeActionsOverlay() string {
 		a.addHitbox(row, colStart, colEnd, kind, payload, line)
 	}
 	ui.RenderInteractiveModal(&out, ui.ModalSpec{
-		Rect:  ui.Rect{X: x, Y: y, W: w, H: h},
+		Rect:  a.fitDialog(ui.Rect{X: x, Y: y, W: w, H: h}),
 		Title: title,
 	}, sink, func(body ui.Rect, sink ui.HitboxSink) []string {
 		var rows []string
@@ -683,7 +683,7 @@ func (a *App) renderRenameOverlay() string {
 	x := (a.Cols - w) / 2
 	y := maxInt(3, (a.Rows-5)/2)
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, 5, fmt.Sprintf(" Rename `%s` (Enter apply · Esc cancel) ", a.RenameOld), func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, 5, fmt.Sprintf(" Rename `%s` (Enter apply · Esc cancel) ", a.RenameOld), func(innerW, innerH int) []string {
 		return []string{
 			ui.PromptInput("\x1b[38;5;81mNew name:\x1b[0m", a.RenameQuery, "\x1b[48;5;81m"),
 			"",

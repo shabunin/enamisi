@@ -380,7 +380,7 @@ func (a *App) renderBreakpointsOverlay() string {
 	list := a.breakpointList()
 
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, fmt.Sprintf(" Breakpoints (%d) ", len(list)), func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, fmt.Sprintf(" Breakpoints (%d) ", len(list)), func(innerW, innerH int) []string {
 		var rows []string
 		if len(list) == 0 {
 			rows = append(rows, " \x1b[38;5;244mNo breakpoints — `b` in debug mode or `:break` puts one on the line of the cursor.\x1b[0m")

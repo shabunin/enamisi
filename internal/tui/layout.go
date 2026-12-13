@@ -369,3 +369,20 @@ func byteAtDisplayCol(raw string, dispCol, tw int) (byteCol, col int) {
 	}
 	return len(raw), c
 }
+
+// fitDialog moves and cuts a dialog so that all of it is on the screen, between the header and
+// the status line. A dialog asks for the rows it would like, and a low terminal does not have
+// them: what is drawn below the last row of a terminal ends up on that row.
+func (a *App) fitDialog(r ui.Rect) ui.Rect {
+	r.H = maxInt(4, minInt(r.H, a.Rows-2)) // no dialog is drawn lower than four rows, or narrower than six cells
+	r.Y = maxInt(1, minInt(r.Y, a.Rows-1-r.H))
+	r.W = maxInt(6, minInt(r.W, a.Cols))
+	r.X = maxInt(0, minInt(r.X, a.Cols-r.W))
+	return r
+}
+
+// renderModal draws a dialog where fitDialog puts it. What is in it is told how much room it has.
+func (a *App) renderModal(out *strings.Builder, x, y, w, h int, title string, contentFn func(innerW, innerH int) []string) {
+	r := a.fitDialog(ui.Rect{X: x, Y: y, W: w, H: h})
+	ui.RenderModal(out, r.X, r.Y, r.W, r.H, title, contentFn)
+}

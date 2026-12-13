@@ -1789,7 +1789,7 @@ func (a *App) renderOverlay() string {
 		h := minInt(16, maxInt(6, len(items)+4))
 		x := (a.Cols - w) / 2
 		y := 3
-		ui.RenderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
+		a.renderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
 			rows := []string{ui.PromptInput("\x1b[38;5;81m>\x1b[0m", a.OverlayQuery, "\x1b[48;5;81m")}
 			maxList := maxInt(1, innerH-1)
 			start := 0
@@ -1819,7 +1819,7 @@ func (a *App) renderOverlay() string {
 		if !a.SearchForward {
 			prompt = "?"
 		}
-		ui.RenderModal(&out, x, 3, w, 4, " Search (n/N next/prev) ", func(innerW, innerH int) []string {
+		a.renderModal(&out, x, 3, w, 4, " Search (n/N next/prev) ", func(innerW, innerH int) []string {
 			return []string{ui.PromptInput("\x1b[1;38;5;221m"+prompt+"\x1b[0m", a.OverlayQuery, "\x1b[48;5;221m")}
 		})
 		return out.String()
@@ -1827,7 +1827,7 @@ func (a *App) renderOverlay() string {
 	case OverlayGotoLine:
 		w := minInt(42, a.Cols-6)
 		x := (a.Cols - w) / 2
-		ui.RenderModal(&out, x, 3, w, 4, " Go to Line ", func(innerW, innerH int) []string {
+		a.renderModal(&out, x, 3, w, 4, " Go to Line ", func(innerW, innerH int) []string {
 			return []string{ui.PromptInput("\x1b[38;5;81mLine #:\x1b[0m", a.OverlayQuery, "\x1b[48;5;81m")}
 		})
 		return out.String()
@@ -1843,7 +1843,7 @@ func (a *App) renderOverlay() string {
 		modalH := clampInt(len(signature)+len(wrappedDoc)+4, 7, minInt(22, a.Rows-6))
 		x := (a.Cols - w) / 2
 		y := 4
-		ui.RenderModal(&out, x, y, w, modalH, " Docs · "+a.HoverDoc.Name+" ", func(inW, inH int) []string {
+		a.renderModal(&out, x, y, w, modalH, " Docs · "+a.HoverDoc.Name+" ", func(inW, inH int) []string {
 			src := "Go stdlib"
 			stdRoot := analysis.GoRootSrcDir(a.FS)
 			if a.HoverDoc.FilePath != "" {
@@ -1878,7 +1878,7 @@ func (a *App) renderOverlay() string {
 		w := minInt(64, a.Cols-6)
 		h := minInt(11, len(a.Completions)+2)
 		x, y := a.completionPopupPos(w, h)
-		ui.RenderModal(&out, x, y, w, h, " Autocomplete ", func(innerW, innerH int) []string {
+		a.renderModal(&out, x, y, w, h, " Autocomplete ", func(innerW, innerH int) []string {
 			var rows []string
 			first := maxInt(0, a.OverlayIdx-innerH+1)
 			for i := first; i < len(a.Completions); i++ {
@@ -1904,7 +1904,7 @@ func (a *App) renderOverlay() string {
 		h := minInt(a.Rows-6, visibleRows+5)
 		x := (a.Cols - w) / 2
 		y := maxInt(2, (a.Rows-h)/2)
-		ui.RenderModal(&out, x, y, w, h, " Command Menu (:) ", func(innerW, innerH int) []string {
+		a.renderModal(&out, x, y, w, h, " Command Menu (:) ", func(innerW, innerH int) []string {
 			rows := []string{
 				" \x1b[1;38;5;220m:\x1b[0m" + a.commandLineText(),
 				ui.HorizontalRule(innerW, ""),
@@ -1968,7 +1968,7 @@ func (a *App) renderOverlay() string {
 		h := minInt(16, maxInt(7, len(hints)+5))
 		x := (a.Cols - w) / 2
 		y := 3
-		ui.RenderModal(&out, x, y, w, h, " Registers (:reg) ", func(innerW, innerH int) []string {
+		a.renderModal(&out, x, y, w, h, " Registers (:reg) ", func(innerW, innerH int) []string {
 			var rows []string
 			rows = append(rows, " \x1b[38;5;81mKeys:\x1b[0m \x1b[1;38;5;220m\"ayy\x1b[0m yank  \x1b[1;38;5;220m\"ap\x1b[0m paste  \x1b[1;38;5;220m\"0p\x1b[0m last yank  \x1b[1;38;5;220m\"+p\x1b[0m clip")
 			rows = append(rows, ui.HorizontalRule(innerW, ""))
@@ -2027,7 +2027,7 @@ func (a *App) renderHelixHintWindow() string {
 	title, hints := editor.HelixHintMenu(a.HelixLeader)
 	// As many columns as it takes to show every key: a list that is cut at the bottom hides
 	// the keys below, and the menu is there to tell them.
-	maxRows := maxInt(1, a.Rows-7)
+	maxRows := maxInt(2, a.Rows-7) // no dialog is lower than two rows within its frame
 	cols := (len(hints) + maxRows - 1) / maxRows
 	w := minInt(56, a.Cols-6)
 	cellW := w - 2
@@ -2051,7 +2051,7 @@ func (a *App) renderHelixHintWindow() string {
 	x := maxInt(2, a.Cols-w-3)
 	y := maxInt(2, a.Rows-h-3)
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, " "+title+" ", func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, " "+title+" ", func(innerW, innerH int) []string {
 		var rows []string
 		for r := 0; r < perCol && r < innerH; r++ {
 			var row strings.Builder
@@ -2087,7 +2087,7 @@ func (a *App) renderVimRegisterHintWindow() string {
 	x := maxInt(2, a.Cols-w-3)
 	y := maxInt(2, a.Rows-h-3)
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, ` Registers (") `, func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, ` Registers (") `, func(innerW, innerH int) []string {
 		var rows []string
 		for _, h := range hints {
 			if len(rows) >= innerH-1 {

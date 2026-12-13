@@ -483,6 +483,8 @@ func (a *App) renderDocScanProgressOverlay() string {
 	h := 16
 	x := maxInt(1, (a.Cols-w)/2)
 	y := maxInt(2, (a.Rows-h)/2)
+	r := a.fitDialog(ui.Rect{X: x, Y: y, W: w, H: h}) // its buttons are placed from here
+	x, y, w, h = r.X, r.Y, r.W, r.H
 
 	spin := docSpinnerFrames[a.DocScan.SpinnerIdx%len(docSpinnerFrames)]
 	elapsed := time.Since(a.DocScan.StartedAt).Seconds()
@@ -492,7 +494,7 @@ func (a *App) renderDocScanProgressOverlay() string {
 	}
 
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
 		barW := clampInt(innerW-22, 16, 50)
 		barColor := "\x1b[38;5;81m"
 		if a.DocScan.OverallPct >= 100 {

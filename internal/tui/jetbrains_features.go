@@ -316,7 +316,7 @@ func (a *App) renderRecentLocationsOverlay() string {
 	x := (a.Cols - w) / 2
 	y := maxInt(2, (a.Rows-h)/2)
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, fmt.Sprintf(" RECENT LOCATIONS (%d) · Enter jump · j/k move · Esc close ", len(a.RecentLocations)), func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, fmt.Sprintf(" RECENT LOCATIONS (%d) · Enter jump · j/k move · Esc close ", len(a.RecentLocations)), func(innerW, innerH int) []string {
 		var rows []string
 		itemsPerScreen := maxInt(1, (innerH-1)/4)
 		startIdx := 0
@@ -572,7 +572,7 @@ func (a *App) renderCallHierarchyOverlay() string {
 
 	title := fmt.Sprintf(" CALL HIERARCHY · %s() (%s:%d) ", res.TargetName, path.Base(res.TargetFile), res.TargetLine)
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
 		rows := []string{
 			" " + modeTab,
 			ui.HorizontalRule(innerW, ""),
@@ -711,7 +711,7 @@ func (a *App) renderImplementationsOverlay() string {
 	y := maxInt(2, (a.Rows-h)/2)
 	title := fmt.Sprintf(" IMPLEMENTATIONS & INTERFACES · `%s` (%d) ", a.ImplTarget, len(a.ImplMatches))
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
 		var rows []string
 		maxList := maxInt(1, innerH-2)
 		start := 0
@@ -898,7 +898,7 @@ func (a *App) renderLocalHistoryOverlay() string {
 	fileName := path.Base(a.ActiveFile)
 	title := fmt.Sprintf(" ⟲ LOCAL HISTORY · %s (%d disk snapshots) ", fileName, len(a.HistorySnaps))
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
 		var rows []string
 		snapRows := minInt(5, maxInt(2, innerH/3))
 		startSnap := 0
@@ -1144,7 +1144,7 @@ func (a *App) renderDebugEvalOverlay() string {
 	var out strings.Builder
 	if a.DebugEvalIsCond {
 		title := fmt.Sprintf(" Conditional Breakpoint · %s:%d ", path.Base(a.ActiveFile), a.DebugEvalCondLine)
-		ui.RenderModal(&out, x, y, w, 6, title, func(innerW, innerH int) []string {
+		a.renderModal(&out, x, y, w, 6, title, func(innerW, innerH int) []string {
 			return []string{
 				ui.PromptInput("\x1b[38;5;214mCondition:\x1b[0m", a.DebugEvalQuery, "\x1b[48;5;214m"),
 				ui.HorizontalRule(innerW, ""),
@@ -1164,7 +1164,7 @@ func (a *App) renderDebugEvalOverlay() string {
 		}
 	}
 	title := fmt.Sprintf(" Evaluate [%s · %s] ", backend, frameInfo)
-	ui.RenderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
 		typeTag := ""
 		if a.DebugEvalType != "" {
 			typeTag = fmt.Sprintf(" \x1b[38;5;141m(%s)\x1b[0m", a.DebugEvalType)
@@ -1526,7 +1526,7 @@ func (a *App) renderTodosBookmarksOverlay() string {
 	}
 
 	var out strings.Builder
-	ui.RenderModal(&out, x, y, w, h, " TODOs & Bookmarks ", func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, " TODOs & Bookmarks ", func(innerW, innerH int) []string {
 		rows := []string{
 			" " + tabBar,
 			ui.HorizontalRule(innerW, ""),
