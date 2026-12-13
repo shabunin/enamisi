@@ -300,3 +300,20 @@ func TestSliceANSIHorizontalScroll(t *testing.T) {
 		t.Fatalf("expected active SGR color preserved in SliceANSI, got %q", sliced)
 	}
 }
+
+// An accent that is a character of its own is drawn over the letter before it, and takes no cell.
+func TestCanvasKeepsCombiningMarks(t *testing.T) {
+	c := ui.NewCanvas(12, 2)
+	c.Blit(ui.Rect{X: 0, Y: 0, W: 12, H: 2}, []string{"café \x1b[1me\x1b[0ḿ|", "́x"}, "")
+	if got := strings.TrimRight(ui.StripANSI(c.RenderRow(0, 12)), " "); got != "café é|" {
+		t.Errorf("row with accents: %q", got)
+	}
+	if got := strings.TrimRight(ui.StripANSI(c.RenderRow(1, 12)), " "); got != "x" {
+		t.Errorf("a mark with no letter before it is left out: %q", got)
+	}
+	// The same row written again without the accent must not keep it.
+	c.Blit(ui.Rect{X: 0, Y: 0, W: 12, H: 1}, []string{"cafe"}, "")
+	if got := strings.TrimRight(ui.StripANSI(c.RenderRow(0, 12)), " "); got != "cafe" {
+		t.Errorf("row written anew: %q", got)
+	}
+}

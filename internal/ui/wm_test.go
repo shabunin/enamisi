@@ -21,6 +21,19 @@ func TestRuneWidthAndVisibleWidthEmoji(t *testing.T) {
 	}
 }
 
+// A byte order mark takes no cell in a terminal: counted as one, it would push the frame of the
+// first line of such a file one cell to the right.
+func TestMarksThatTakeNoPlace(t *testing.T) {
+	for _, r := range []rune{0xFEFF, 0x200B, 0x200E, 0x2060} {
+		if got := RuneWidth(r); got != 0 {
+			t.Errorf("RuneWidth(%U) = %d, want 0", r, got)
+		}
+	}
+	if got := VisibleWidth("\uFEFFbom first"); got != 9 {
+		t.Errorf("a line that begins with a byte order mark is %d cells wide, want 9", got)
+	}
+}
+
 func TestCanvasBlitClippingAndFloatingOverlay(t *testing.T) {
 	c := NewCanvas(20, 6)
 	c.Blit(Rect{X: 0, Y: 0, W: 10, H: 6}, []string{"LEFT-00000EXTRA", "LEFT-11111"}, "")

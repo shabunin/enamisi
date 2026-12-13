@@ -384,6 +384,11 @@ func RuneWidth(r rune) int {
 	if unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) {
 		return 0
 	}
+	// Marks that say something about the text and take no place: a byte order mark at the head
+	// of a file, a zero-width space, a mark of direction.
+	if unicode.Is(unicode.Cf, r) {
+		return 0
+	}
 	// Double-width East Asian / Fullwidth / Emoji presentation codepoints
 	switch {
 	case r >= 0x1100 && r <= 0x115f,

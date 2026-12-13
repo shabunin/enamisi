@@ -3,6 +3,7 @@ package ui
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -345,6 +346,7 @@ func writeStyleANSI(b *strings.Builder, s sgrStyle, scratch *[24]byte) {
 
 type canvasCell struct {
 	ch    rune
+	mark  rune  // a combining mark drawn over ch, such as the accent of an "e" followed by U+0301
 	width uint8 // 1 = normal, 2 = wide leader, 0 = wide continuation
 	style sgrStyle
 }
@@ -466,6 +468,7 @@ func (c *Canvas) BlitRow(x, y, maxWidth int, styled string, defaultBgANSI string
 	col := 0
 	rowStart := y * c.Cols
 	fastRow := x >= 0 && x+maxWidth <= c.Cols
+	last := -1 // the cell of the letter written last, which a combining mark belongs to
 
 	for i := 0; i < len(styled) && col < maxWidth; {
 		b := styled[i]
@@ -501,6 +504,9 @@ func (c *Canvas) BlitRow(x, y, maxWidth int, styled string, defaultBgANSI string
 			i += size
 			rw = RuneWidth(r)
 			if rw == 0 {
+				if last >= 0 && c.cells[last].mark == 0 && (unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r)) {
+					c.cells[last].mark = r
+				}
 				continue
 			}
 		}
@@ -508,6 +514,9 @@ func (c *Canvas) BlitRow(x, y, maxWidth int, styled string, defaultBgANSI string
 			break
 		}
 		dstX := x + col
+		if last = -1; dstX >= 0 && dstX < c.Cols {
+			last = rowStart + dstX
+		}
 		if fastRow {
 			idx := rowStart + dstX
 			if c.cells[idx].width == 0 && dstX > 0 {
@@ -605,6 +614,9 @@ func (c *Canvas) writeRow(b *strings.Builder, y, maxCols int, scratch *[24]byte)
 			b.WriteByte(byte(cell.ch))
 		} else {
 			b.WriteRune(cell.ch)
+		}
+		if cell.mark != 0 {
+			b.WriteRune(cell.mark)
 		}
 	}
 	if cur != (sgrStyle{}) {
