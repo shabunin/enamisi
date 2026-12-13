@@ -213,10 +213,11 @@ func ExtractFileSymbols(filePath, src string) []Symbol {
 	default:
 		return nil
 	}
+	// AllErrors: a line that is being typed must not cost the file its outline (the parser gives
+	// a file up after ten errors otherwise).
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, filePath, src, parser.ParseComments)
+	file, _ := parser.ParseFile(fset, filePath, src, parser.ParseComments|parser.AllErrors)
 	if file == nil {
-		_ = err
 		return nil
 	}
 
@@ -355,7 +356,7 @@ func FindRunTargets(filePath, src string) []RunTarget {
 		return nil
 	}
 	fset := token.NewFileSet()
-	file, _ := parser.ParseFile(fset, filePath, src, parser.ParseComments)
+	file, _ := parser.ParseFile(fset, filePath, src, parser.ParseComments|parser.AllErrors)
 	if file == nil {
 		return nil
 	}
@@ -412,22 +413,89 @@ func AnalyzeFile(filePath, src string) []Diagnostic {
 	return nil
 }
 
-// goSyntaxErrors returns the syntax errors of a Go file: the first on each line, and no more than
-// the parser reports before it gives up.
+// goSyntaxErrors returns the syntax errors of a Go file: one for each mistake, as far as that can
+// be told. After its first error the parser has lost its place, and what it reports from there
+// on, often into the next function, follows from the first and is not there to be fixed: one
+// line that is not finished yet makes four errors on average. So each declaration of the file is
+// parsed on its own, and the first error of each that does not parse alone is the one told.
 func goSyntaxErrors(filePath, src string) []Diagnostic {
 	_, err := parser.ParseFile(token.NewFileSet(), filePath, src, parser.SkipObjectResolution)
 	var list scanner.ErrorList
-	if !errors.As(err, &list) {
+	if !errors.As(err, &list) || len(list) == 0 {
 		return nil
 	}
-	diags := make([]Diagnostic, 0, len(list))
-	for _, e := range list {
-		diags = append(diags, Diagnostic{
+	diag := func(e *scanner.Error, line int) Diagnostic {
+		return Diagnostic{
 			Code: "GO-SYNTAX", Severity: SevError, Message: e.Msg,
-			FilePath: filePath, Line: max(1, e.Pos.Line), Col: max(1, e.Pos.Column),
-		})
+			FilePath: filePath, Line: max(1, line), Col: max(1, e.Pos.Column),
+		}
+	}
+	var diags []Diagnostic
+	starts := goDeclStarts(src)
+	for i, start := range starts {
+		end := len(src)
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		chunk, lead := src[start:end], 0
+		if i > 0 {
+			chunk, lead = "package p\n"+chunk, 1 // the first chunk holds the package clause itself
+		}
+		_, err := parser.ParseFile(token.NewFileSet(), filePath, chunk, parser.SkipObjectResolution)
+		var part scanner.ErrorList
+		if errors.As(err, &part) && len(part) > 0 {
+			first := part[0]
+			if rest := withoutTrailingComment(chunk); first.Pos.Offset >= len(rest) {
+				// Something is still open where the declaration ends: that is told on its last
+				// line, not on the comment of the next one or on its first line.
+				first.Pos.Line = strings.Count(rest, "\n") + 1
+				first.Pos.Column = len(rest) - strings.LastIndexByte(rest, '\n')
+			}
+			diags = append(diags, diag(first, first.Pos.Line-lead+strings.Count(src[:start], "\n")))
+		}
+	}
+	if len(diags) == 0 {
+		// Each part parses alone: what is wrong lies between them.
+		diags = append(diags, diag(list[0], list[0].Pos.Line))
 	}
 	return diags
+}
+
+// withoutTrailingComment cuts the empty lines and the line comments that a declaration ends
+// with: they belong to the declaration that follows.
+func withoutTrailingComment(chunk string) string {
+	for {
+		chunk = strings.TrimRight(chunk, " \t\r\n")
+		nl := strings.LastIndexByte(chunk, '\n')
+		if nl < 0 || !strings.HasPrefix(chunk[nl+1:], "//") {
+			return chunk
+		}
+		chunk = chunk[:nl]
+	}
+}
+
+// goDeclStarts returns where the declarations of a Go file begin, as offsets: the start of the
+// file, and each func, type, var, const or import that stands at the start of a line, where gofmt
+// puts a declaration and nothing else. It goes by the words the scanner finds, so that one inside
+// a comment or a string over several lines does not count.
+func goDeclStarts(src string) []int {
+	starts := []int{0}
+	fset := token.NewFileSet()
+	file := fset.AddFile("", fset.Base(), len(src))
+	var sc scanner.Scanner
+	sc.Init(file, []byte(src), nil, 0)
+	for {
+		pos, tok, _ := sc.Scan()
+		if tok == token.EOF {
+			return starts
+		}
+		switch tok {
+		case token.FUNC, token.TYPE, token.VAR, token.CONST, token.IMPORT:
+			if off := file.Offset(pos); off > 0 && src[off-1] == '\n' {
+				starts = append(starts, off)
+			}
+		}
+	}
 }
 
 // Complete produces context-aware Go AST completions at (line, col) (0-indexed).

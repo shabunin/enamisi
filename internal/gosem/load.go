@@ -141,7 +141,10 @@ func (s *Snapshot) parse(path string, external, needAST bool) *parsedFile {
 
 // parseSource parses src without touching the cache.
 func (e *Engine) parseSource(path string, src []byte, external bool) *parsedFile {
-	mode := parser.SkipObjectResolution
+	// With AllErrors the parser goes on to the end of a file. Without it, it gives the whole file
+	// up after ten errors, package clause and all, and a line that is being typed can make that
+	// many: the file would then be no part of its package.
+	mode := parser.SkipObjectResolution | parser.AllErrors
 	if !external {
 		mode |= parser.ParseComments
 	}

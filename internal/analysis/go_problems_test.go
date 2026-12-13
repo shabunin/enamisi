@@ -1,6 +1,9 @@
 package analysis
 
 import (
+	"go/parser"
+	"go/scanner"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,6 +178,33 @@ func TestGoSyntaxErrorsComeAlone(t *testing.T) {
 	}
 	if diags[0].Line != 8 || diags[len(diags)-1].Line < 11 {
 		t.Errorf("want the errors of both functions, from line 8 and from line 11 on: %+v", diags)
+	}
+}
+
+// One line that is not finished is one mistake, whatever the parser makes of the rest of the file.
+func TestOneMistakeIsOneSyntaxError(t *testing.T) {
+	rest := "\tif true {\n\t\tfmt.Println(1)\n\t}\n}\n\n// next is told about below.\nfunc next() *bytes.Buffer {\n" +
+		strings.Repeat("\tif true {\n\t\tfmt.Println(2)\n\t}\n", 6) + "\treturn nil\n}\n"
+	head := "package main\n\nimport (\n\t\"bytes\"\n\t\"fmt\"\n)\n\nfunc main() {\n"
+	// The typed line is the ninth; what is open at the end of main is told on its last line, 13.
+	for typed, line := range map[string]int{"\tfmt.": 10, "\tfmt.Println(": 10, "\tif true {": 13} {
+		diags := goSyntaxErrors("main.go", head+typed+"\n"+rest)
+		if len(diags) != 1 || diags[0].Line != line {
+			t.Errorf("%q: want one error on line %d, got %+v", typed, line, diags)
+		}
+		if _, err := parser.ParseFile(token.NewFileSet(), "main.go", head+typed+"\n"+rest, 0); err == nil {
+			t.Errorf("%q is no mistake, so this tests nothing", typed)
+		} else if list, _ := err.(scanner.ErrorList); typed == "\tfmt.Println(" && len(list) < 5 {
+			t.Errorf("%q: the parser reports %d errors by itself, so this tests little", typed, len(list))
+		}
+	}
+	// A word that starts a declaration is none inside a string over several lines.
+	src := "package main\n\nconst text = `\nfunc (\n`\n\nfunc main() {\n\tx := )\n}\n"
+	if diags := goSyntaxErrors("main.go", src); len(diags) != 1 || diags[0].Line != 8 {
+		t.Errorf("want the one error on line 8, got %+v", diags)
+	}
+	if diags := goSyntaxErrors("main.go", "package main\n\nfunc main() {}\n"); len(diags) != 0 {
+		t.Errorf("a file that parses has no syntax error: %+v", diags)
 	}
 }
 

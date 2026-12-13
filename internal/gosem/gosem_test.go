@@ -2,6 +2,8 @@ package gosem
 
 import (
 	"fmt"
+	"go/parser"
+	"go/token"
 	"math/bits"
 	"os"
 	"path/filepath"
@@ -366,6 +368,32 @@ func TestCompleteStructLiteralAndImports(t *testing.T) {
 	items, got = completeAt(t, src, "path/f")
 	if len(items) == 0 || items[0].Label != "path/filepath" || items[0].Replace != len("path/f") {
 		t.Errorf("import path -> %v", got)
+	}
+}
+
+// A line that is not finished yet can leave the parser with more errors than it reports before it
+// gives the file up, and then the file would be no part of its package: nothing to complete.
+func TestCompleteWhereTheParserGivesUp(t *testing.T) {
+	// What follows the cursor is what the parser stumbles over, one error for each statement.
+	src := strings.Replace(complSrc, "\t/*HERE*/\n", "\t/*HERE*/\n"+strings.Repeat("\tif limit > 1 {\n\t\treturn\n\t}\n", 12), 1)
+	for _, typed := range []string{"fmt.Println(it.", "fmt.Println(sq.", "fmt.Println(strings."} {
+		broken := strings.Replace(src, "/*HERE*/", typed, 1)
+		f, _ := parser.ParseFile(token.NewFileSet(), "main.go", broken, parser.SkipObjectResolution)
+		if f != nil && f.Name != nil && f.Name.Name != "" {
+			t.Fatalf("%q: the parser kept the file, so this tests nothing", typed)
+		}
+	}
+	_, got := completeAt(t, src, "fmt.Println(it.")
+	if !has(got, "name", "count", "b", "Describe") {
+		t.Errorf("fmt.Println(it. -> %v", got)
+	}
+	_, got = completeAt(t, src, "fmt.Println(sq.")
+	if !has(got, "Area", "S") {
+		t.Errorf("fmt.Println(sq. -> %v", got)
+	}
+	_, got = completeAt(t, src, "fmt.Println(strings.")
+	if !has(got, "NewReader", "Builder") {
+		t.Errorf("fmt.Println(strings. -> %v", got)
 	}
 }
 

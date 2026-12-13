@@ -96,3 +96,20 @@ class Greeter:
 		t.Fatalf("expected PY-UNDEF for missing_ident and PY-UNUSED for unused_temp; got %+v", diags)
 	}
 }
+
+// A call that is not closed yet makes more syntax errors than the parser reports before it gives
+// a file up; the outline and the run targets must stay.
+func TestOutlineOfAFileThatIsBeingTyped(t *testing.T) {
+	src := "package main\n\nfunc first() {}\n\nfunc main() {\n\tprintln(first.\n" +
+		strings.Repeat("\tif true {\n\t\treturn\n\t}\n", 12) + "}\n"
+	names := map[string]bool{}
+	for _, s := range ExtractFileSymbols("/tmp/typed.go", src) {
+		names[s.Name] = true
+	}
+	if !names["first"] || !names["main"] {
+		t.Errorf("outline of a file with an open call: %v", names)
+	}
+	if got := FindRunTargets("/tmp/typed.go", src); len(got) == 0 {
+		t.Error("no run target in a file with an open call")
+	}
+}
