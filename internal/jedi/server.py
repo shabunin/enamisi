@@ -44,8 +44,18 @@ try:
 except (ImportError, AttributeError):
     pass
 
+MAX_PROJECTS = 8
+MAX_PARSO_NODES = 128
 environment = jedi.InterpreterEnvironment()
 projects = {}
+
+
+def trim_caches():
+    while len(projects) > MAX_PROJECTS:
+        projects.pop(next(iter(projects)))
+    for nodes in list(parso.cache.parser_cache.values()):
+        while len(nodes) > MAX_PARSO_NODES:
+            nodes.pop(next(iter(nodes)))
 
 # --- Files that were not saved ---
 
@@ -121,7 +131,7 @@ class Question:
         self.project = projects[key]
         self.script = self.open(self.path, ask["src"])
         self.lines = ask["src"].split("\n")
-        self.line = min(ask["line"], len(self.lines))
+        self.line = max(1, min(ask["line"], len(self.lines)))
         self.col = to_chars(self.lines[self.line - 1], ask["col"])
 
     def open(self, path, src=None):
@@ -460,10 +470,11 @@ ASKED = {"definition", "type_definition", "references", "hover", "signature", "c
 
 reply({"version": jedi.__version__})
 for request in sys.stdin.buffer:
-    ask = json.loads(request)
     try:
+        ask = json.loads(request)
         if ask["do"] not in ASKED:
             raise ValueError(ask["do"])
         reply({"result": getattr(Question(ask), ask["do"])()})
     except Exception as err:
         reply({"error": f"{type(err).__name__}: {err}"})
+    trim_caches()

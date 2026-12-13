@@ -18,19 +18,28 @@ import (
 var server string
 
 // tooLong is how long Jedi may think about a question before it is taken for stuck.
-const tooLong = time.Minute
+var tooLong = time.Minute
 
 // ErrMissing says that Jedi is not installed, for the Python that was asked.
 var ErrMissing = errors.New("jedi is not installed")
 
 var errStopped = errors.New("jedi is not running")
 
+type lineRead struct {
+	line []byte
+	err  error
+}
+
 // Client is a running Jedi. Its methods may be called from any goroutine; it answers one question
 // at a time.
 type Client struct {
 	cmd   *exec.Cmd
 	in    io.WriteCloser
-	out   *bufio.Reader
+	inMu  sync.Mutex
+	inEOF bool
+
+	lines chan lineRead
+	done  chan struct{} // closed once stdout finishes and cmd.Wait() reaps the process
 	ready chan struct{} // closed when it takes questions, or never will
 	turn  chan struct{} // holds something while a question is being answered
 
@@ -40,7 +49,10 @@ type Client struct {
 
 // Start runs Jedi with a Python. It takes a moment until it answers.
 func Start(python string) (*Client, error) {
-	cmd := exec.Command(python, "-c", server)
+	return startCmd(exec.Command(python, "-c", server))
+}
+
+func startCmd(cmd *exec.Cmd) (*Client, error) {
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -52,7 +64,28 @@ func Start(python string) (*Client, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &Client{cmd: cmd, in: in, out: bufio.NewReader(out), ready: make(chan struct{}), turn: make(chan struct{}, 1)}
+	c := &Client{
+		cmd:   cmd,
+		in:    in,
+		lines: make(chan lineRead, 1),
+		done:  make(chan struct{}),
+		ready: make(chan struct{}),
+		turn:  make(chan struct{}, 1),
+	}
+	go func() {
+		defer func() {
+			_ = cmd.Wait()
+			close(c.done)
+		}()
+		r := bufio.NewReader(out)
+		for {
+			line, rerr := r.ReadBytes('\n')
+			c.lines <- lineRead{line: line, err: rerr}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
 	c.turn <- struct{}{}
 	go func() {
 		defer func() { <-c.turn }()
@@ -70,6 +103,25 @@ func Start(python string) (*Client, error) {
 // Stop ends Jedi.
 func (c *Client) Stop() { c.fail(errStopped) }
 
+func (c *Client) closeInput() {
+	c.inMu.Lock()
+	defer c.inMu.Unlock()
+	if !c.inEOF {
+		c.inEOF = true
+		_ = c.in.Close()
+	}
+}
+
+func (c *Client) writeLine(b []byte) error {
+	c.inMu.Lock()
+	defer c.inMu.Unlock()
+	if c.inEOF {
+		return errStopped
+	}
+	_, err := c.in.Write(b)
+	return err
+}
+
 func (c *Client) fail(err error) {
 	c.mu.Lock()
 	first := c.err == nil
@@ -78,9 +130,8 @@ func (c *Client) fail(err error) {
 	}
 	c.mu.Unlock()
 	if first {
-		_ = c.in.Close()
+		c.closeInput()
 		_ = c.cmd.Process.Kill()
-		go func() { _ = c.cmd.Wait() }()
 	}
 }
 
@@ -114,11 +165,14 @@ func (c *Client) Busy() bool { return len(c.turn) > 0 }
 func (c *Client) receive(into any) error {
 	late := time.AfterFunc(tooLong, func() { c.fail(errors.New("jedi took too long")) })
 	defer late.Stop()
-	line, err := c.out.ReadBytes('\n')
-	if err != nil {
-		return err
+	res, ok := <-c.lines
+	if !ok {
+		return io.EOF
 	}
-	return json.Unmarshal(line, into)
+	if res.err != nil {
+		return res.err
+	}
+	return json.Unmarshal(res.line, into)
 }
 
 // Question is what Jedi is asked: to do something about a place in a file, which is in a project.
@@ -217,7 +271,7 @@ func (c *Client) Ask(ctx context.Context, q Question, result any) error {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.in.Write(append(b, '\n'))
+		err := c.writeLine(append(b, '\n'))
 		if err == nil {
 			err = c.receive(&answer)
 		}
