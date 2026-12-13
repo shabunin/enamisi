@@ -37,7 +37,7 @@ func (a *App) ensureWM() {
 	win := a.ensureWinTree()
 	a.EditorWins[win.ID] = win
 
-	body := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(14, a.Rows-2)}
+	body := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(minRows-2, a.Rows-2)}
 	tree := ui.NewWMTree(body)
 	top := tree.NewContainer(tree.Root, ui.WMLayoutSplitH, 0.64)
 	if a.SidebarVisible {
@@ -297,7 +297,7 @@ func (a *App) insertTasksIntoWM() *ui.WMNode {
 // runs i3 tree layout over the workspace body area, and updates App.Layout + EditorWindow.Rects.
 func (a *App) syncWMLayout() {
 	a.ensureWM()
-	bodyArea := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(14, a.Rows-2)}
+	bodyArea := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(minRows-2, a.Rows-2)}
 
 	// 1. Sync panel presence in WM tree
 	wantSidebar := a.SidebarVisible && a.Cols >= 72

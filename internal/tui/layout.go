@@ -30,14 +30,17 @@ type Layout struct {
 	StatusRow      int
 }
 
+// minRows and minCols are the smallest terminal the editor is drawn for: the header, a window
+// with two lines in its frame, and the status line. A frame drawn for more rows than the
+// terminal has ends up on its last row, one row over the other.
+const (
+	minRows = 6
+	minCols = 40
+)
+
 // ComputeZenLayout builds a distraction-free, horizontally centered editor layout with generous breathing margins.
 func ComputeZenLayout(cols, rows int) Layout {
-	if cols < 40 {
-		cols = 40
-	}
-	if rows < 16 {
-		rows = 16
-	}
+	cols, rows = maxInt(cols, minCols), maxInt(rows, minRows)
 	zenW := cols
 	if cols > 88 {
 		zenW = cols - 8

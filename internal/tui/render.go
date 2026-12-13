@@ -55,7 +55,7 @@ func (a *App) composeTiledCanvas() *ui.Canvas {
 	totalWins := a.WindowCount()
 	shown := a.WM.Shown()
 	if len(shown) == 0 {
-		bodyArea := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(14, a.Rows-2)}
+		bodyArea := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(minRows-2, a.Rows-2)}
 		a.renderEmptyWorkspace(canvas, bodyArea)
 	}
 	for _, node := range shown {

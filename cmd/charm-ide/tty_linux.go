@@ -25,7 +25,9 @@ func terminalSize() (int, int) {
 	var ws winsize
 	for _, fd := range []uintptr{os.Stdout.Fd(), os.Stdin.Fd()} {
 		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlTIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
-		if errno == 0 && ws.Col >= 20 && ws.Row >= 10 {
+		// A terminal of a few rows says how many it has, as any other: only no answer at all
+		// means that the size is not known.
+		if errno == 0 && ws.Col > 0 && ws.Row > 0 {
 			return int(ws.Col), int(ws.Row)
 		}
 	}

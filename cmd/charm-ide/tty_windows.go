@@ -53,7 +53,7 @@ func terminalSize() (int, int) {
 	if r1 != 0 {
 		cols := int(info.Window.Right - info.Window.Left + 1)
 		rows := int(info.Window.Bottom - info.Window.Top + 1)
-		if cols >= 20 && rows >= 10 {
+		if cols > 0 && rows > 0 {
 			return cols, rows
 		}
 	}

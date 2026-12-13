@@ -334,12 +334,10 @@ func NewProjectApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, root,
 }
 
 func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath string) *App {
-	if cols < 40 {
-		cols = 120
+	if cols <= 0 || rows <= 0 {
+		cols, rows = 120, 36 // the size is not known
 	}
-	if rows < 16 {
-		rows = 36
-	}
+	cols, rows = maxInt(cols, minCols), maxInt(rows, minRows)
 	startDir, err := os.Getwd()
 	if err != nil {
 		startDir = "/"
@@ -951,14 +949,7 @@ func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
 
 // Resize updates terminal dimensions and re-renders if in IDE mode.
 func (a *App) Resize(cols, rows int) {
-	if cols < 40 {
-		cols = 40
-	}
-	if rows < 16 {
-		rows = 16
-	}
-	a.Cols = cols
-	a.Rows = rows
+	a.Cols, a.Rows = maxInt(cols, minCols), maxInt(rows, minRows)
 	a.prevCanvasValid = false
 	if a.InIDE {
 		a.write("\x1b[2J\x1b[H")

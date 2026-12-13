@@ -18,7 +18,7 @@ func terminalSize() (int, int) {
 		if len(parts) == 2 {
 			r, err1 := strconv.Atoi(parts[0])
 			c, err2 := strconv.Atoi(parts[1])
-			if err1 == nil && err2 == nil && c >= 20 && r >= 10 {
+			if err1 == nil && err2 == nil && c > 0 && r > 0 {
 				return c, r
 			}
 		}
