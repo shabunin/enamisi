@@ -10,11 +10,13 @@ import (
 	"charm-ide/internal/vcs"
 )
 
+// slowGoCheck is how long a per-keystroke type check may take before its package moves to the
+// background. A variable for the tests, which cannot depend on how fast the machine is.
+var slowGoCheck = 5 * time.Millisecond
+
 const (
 	// syncAnalysisFiles is the largest workspace analyzed inline; bigger ones are analyzed in the background.
 	syncAnalysisFiles = 30
-	// slowGoCheck is how long a per-keystroke type check may take before its package moves to the background.
-	slowGoCheck = 25 * time.Millisecond
 	// slowScan is how long a workspace scan may take and still run inline, and fewChanges how many
 	// files it may have to parse.
 	slowScan   = 40 * time.Millisecond
@@ -330,13 +332,13 @@ func (a *App) refreshGoDiagnostics(fp, src string) {
 	}
 	start := time.Now()
 	diags, missing := a.analyzeFileDiagnostics(fp, src, a.openBufferOverrides(fp))
-	if time.Since(start) > slowGoCheck {
+	a.Diagnostics[fp] = a.withInspections(fp, diags)
+	a.refreshSemDecor(fp, src)
+	if time.Since(start) > slowGoCheck && analysis.DetectLang(fp) == analysis.LangGo {
 		if a.slowGoDirs == nil {
 			a.slowGoDirs = make(map[string]bool)
 		}
 		a.slowGoDirs[dir] = true
 	}
-	a.Diagnostics[fp] = a.withInspections(fp, diags)
-	a.refreshSemDecor(fp, src)
 	a.scheduleGoTypeWarm(missing)
 }

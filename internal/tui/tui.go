@@ -273,6 +273,10 @@ type App struct {
 	found           []PaletteItem // places that g] and g[ go to
 	foundIdx        int           // where they went last, or -1
 	slowGoDirs      map[string]bool
+	heavyFiles      map[string]bool // files whose analysis is too slow to do at each key
+	analysisPending string          // the heavy file that changed and is not analyzed yet
+	analysisSeq     uint64
+	keyEdited       bool   // the last key changed a heavy file
 	gitBusy         string // Git operation in progress
 
 	sysStats         platform.SysStats
@@ -758,11 +762,72 @@ func (a *App) nativeDiagWarm(fp, src string, seq uint64) {
 // symbols at each key.
 const bigNative = 32 << 10
 
+// slowAnalysis is how long the analysis of a file may take and still be done at each key that
+// changes it, and analysisPause how long typing has to pause before a slower one is done. They
+// are variables for the tests, which cannot depend on how fast the machine is.
+var (
+	slowAnalysis  = 8 * time.Millisecond
+	analysisPause = 150 * time.Millisecond
+)
+
+// reanalyzeActive looks again at the file being edited, after a change to it: for its problems,
+// its outline, what can be run in it and what Git says of its lines. Where that takes longer
+// than a key should, it waits until typing pauses, and until then the old answers stay.
 func (a *App) reanalyzeActive() {
 	buf := a.ActiveBuffer()
 	if buf == nil {
 		return
 	}
+	fp := buf.FilePath
+	if a.heavyFiles[fp] {
+		a.putOffAnalysis(fp)
+		return
+	}
+	start := time.Now()
+	a.reanalyze(buf)
+	if time.Since(start) > slowAnalysis {
+		if a.heavyFiles == nil {
+			a.heavyFiles = make(map[string]bool)
+		}
+		a.heavyFiles[fp] = true
+	}
+}
+
+// putOffAnalysis has a heavy file analyzed once no key has changed it for a while.
+func (a *App) putOffAnalysis(fp string) {
+	if a.analysisPending != "" && a.analysisPending != fp {
+		a.settleAnalysis()
+	}
+	a.analysisSeq++
+	seq := a.analysisSeq
+	a.analysisPending, a.keyEdited = fp, true
+	time.AfterFunc(analysisPause, func() {
+		a.PostAsync(func() {
+			if seq == a.analysisSeq && a.analysisPending == fp {
+				a.settleAnalysis()
+				a.Render()
+			}
+		})
+	})
+}
+
+// settleAnalysis does now the analysis that was put off, if one was. A file that turns out to
+// be quick is analyzed at each key again: the first look at a file is slower than the others.
+func (a *App) settleAnalysis() {
+	fp := a.analysisPending
+	a.analysisPending = ""
+	buf := a.Buffers[fp]
+	if fp == "" || buf == nil {
+		return
+	}
+	start := time.Now()
+	a.reanalyze(buf)
+	if time.Since(start) < slowAnalysis/2 {
+		delete(a.heavyFiles, fp)
+	}
+}
+
+func (a *App) reanalyze(buf *editor.Buffer) {
 	src := buf.Content()
 	fp := buf.FilePath
 	if a.CompilerDiagnostics != nil {
@@ -851,6 +916,13 @@ func (a *App) HandleKey(raw string) {
 
 // handleKey handles a key without drawing what came of it, and tells whether it was a paste.
 func (a *App) handleKey(raw string) (pasted bool) {
+	// What a command reads has to be of the text as it is. Keys that change the text one after
+	// another do not wait for that, nor does text being typed.
+	edited := a.keyEdited
+	a.keyEdited = false
+	if a.analysisPending != "" && !edited && !(a.Focus == "editor" && a.Vim != nil && a.Vim.Mode == editor.VimInsert) {
+		a.Guard("analysis", a.settleAnalysis)
+	}
 	recording := a.macroRec != 0 && a.macroDepth == 0
 	switch {
 	case strings.HasPrefix(raw, "\x1b[200~") && strings.HasSuffix(raw, "\x1b[201~"):

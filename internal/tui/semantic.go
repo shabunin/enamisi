@@ -228,8 +228,9 @@ func (a *App) signatureTip() *analysis.SignatureInfo {
 	key := fmt.Sprintf("%s|%d|%d|%d|%s", buf.FilePath, buf.Cursor.Line, buf.Cursor.Col, len(buf.Lines), buf.Lines[buf.Cursor.Line])
 	if key != a.sigKey {
 		a.sigKey = key
-		if lang != analysis.LangGo {
-			// Another program answers. Until it has, there is what was known before.
+		if lang != analysis.LangGo || a.slowGoDirs[path.Dir(buf.FilePath)] {
+			// Another program answers, or a package that takes long to check. Until there is
+			// an answer, there is what was known before.
 			sem, fp, src, at := a.sem(), buf.FilePath, buf.Content(), buf.Cursor
 			a.background("signature help", func() {
 				sig := sem.SignatureHelp(fp, src, at.Line, at.Col)

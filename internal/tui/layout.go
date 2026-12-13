@@ -300,7 +300,10 @@ func byteColToDisplayCol(raw string, byteCol, tw int) int {
 	}
 	c := 0
 	for i := 0; i < byteCol; {
-		if raw[i] == '\t' {
+		if n := plainRun(raw[i:byteCol]); n > 0 { // most of what there is
+			c += n
+			i += n
+		} else if raw[i] == '\t' {
 			c += tw
 			i++
 		} else {
@@ -315,15 +318,33 @@ func byteColToDisplayCol(raw string, byteCol, tw int) int {
 	return c
 }
 
-func displayColToByteCol(raw string, dispCol, tw int) int {
-	if dispCol <= 0 {
-		return 0
+// plainRun returns how many bytes at the head of s are letters of one byte that take one column.
+func plainRun(s string) int {
+	i := 0
+	for i < len(s) && s[i]-0x20 < 0x5f {
+		i++
 	}
+	return i
+}
+
+func displayColToByteCol(raw string, dispCol, tw int) int {
+	i, _ := byteAtDisplayCol(raw, dispCol, tw)
+	return i
+}
+
+// byteAtDisplayCol returns the byte of raw that column dispCol shows, and the column that byte
+// begins at: one before dispCol for the second half of a wide letter, and the width of the line
+// for a column past its end.
+func byteAtDisplayCol(raw string, dispCol, tw int) (byteCol, col int) {
 	c := 0
-	for i := 0; i < len(raw); {
+	for i := 0; i < len(raw) && dispCol > 0; {
 		var w int
 		var sz int
-		if raw[i] == '\t' {
+		if n := plainRun(raw[i:min(len(raw), i+dispCol-c)]); n > 0 { // most of what there is
+			c += n
+			i += n
+			continue
+		} else if raw[i] == '\t' {
 			w = tw
 			sz = 1
 		} else {
@@ -335,10 +356,13 @@ func displayColToByteCol(raw string, dispCol, tw int) int {
 			sz = s
 		}
 		if c+w > dispCol {
-			return i
+			return i, c
 		}
 		c += w
 		i += sz
 	}
-	return len(raw)
+	if dispCol <= 0 {
+		return 0, 0
+	}
+	return len(raw), c
 }

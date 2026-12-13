@@ -519,10 +519,10 @@ func (a *App) renderZenEditor(r Rect) []string {
 		if codeHintsByLine != nil {
 			lineHints = codeHintsByLine[lineIdx]
 		}
-		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, buf.Cursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx),
+		codeStyled, skipCols := highlightVisible(buf.FilePath, buf.Lines[lineIdx], scrollLeft, maxInt(1, r.W-gutterW), sCol, eCol, tokStart, tokEnd, matchWord, buf.Cursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx),
 			a.problemMarks(buf.Lines[lineIdx], zenDiags[lineIdx+1], lineIdx == buf.Cursor.Line))
-		if scrollLeft > 0 {
-			codeStyled = ui.SliceANSI(codeStyled, scrollLeft, maxInt(1, r.W-gutterW))
+		if skipCols > 0 {
+			codeStyled = ui.SliceANSI(codeStyled, skipCols, maxInt(1, r.W-gutterW))
 		}
 		if f, closed := buf.FoldAt(lineIdx); closed {
 			codeStyled += foldMark(f)

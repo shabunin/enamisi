@@ -710,10 +710,10 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		if codeHintsByLine != nil {
 			lineHints = codeHintsByLine[lineIdx]
 		}
-		codeStyled := highlightLine(buf.FilePath, buf.Lines[lineIdx], sCol, eCol, tokStart, tokEnd, matchWord, winCursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx),
+		codeStyled, skipCols := highlightVisible(buf.FilePath, buf.Lines[lineIdx], winScrollLeft, maxInt(1, innerW-gutterW), sCol, eCol, tokStart, tokEnd, matchWord, winCursor.Col, showCur, a.FindQuery, lineHints, a.semTokensFor(buf.FilePath, lineIdx),
 			a.problemMarks(buf.Lines[lineIdx], diagsByLine[lineIdx+1], isActiveWin && lineIdx == winCursor.Line))
-		if winScrollLeft > 0 {
-			codeStyled = ui.SliceANSI(codeStyled, winScrollLeft, maxInt(1, innerW-gutterW))
+		if skipCols > 0 {
+			codeStyled = ui.SliceANSI(codeStyled, skipCols, maxInt(1, innerW-gutterW))
 		}
 		if f, closed := buf.FoldAt(lineIdx); closed {
 			codeStyled += foldMark(f)

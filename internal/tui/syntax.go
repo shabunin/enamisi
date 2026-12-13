@@ -97,6 +97,102 @@ func highlightLine(filePath, raw string, selStart, selEnd, tokStart, tokEnd int,
 	return highlightMultiLangLine(lang, filePath, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem, marks)
 }
 
+// longLine is the length in bytes from which a line is colored only where a pane shows it.
+const longLine = 4096
+
+// highlightVisible is highlightLine for a pane that shows width columns of a line, from column
+// scrollLeft on. It returns the colored text and how many of its columns come before the first
+// one shown. Of a long line only the part that is shown is colored: a minified file is one line
+// of megabytes, and to color all of it for every key that is typed takes longer than the key.
+func highlightVisible(filePath, raw string, scrollLeft, width, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken, marks []lineMark) (styled string, skip int) {
+	if len(raw) <= longLine {
+		return highlightLine(filePath, raw, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, inlineHints, sem, marks), scrollLeft
+	}
+	lo, hi, skip := visiblePart(raw, scrollLeft, width, currentTabWidth())
+	part := raw[lo:hi]
+	// Columns of the line, as columns of the part: -1 for what the part has nothing of.
+	span := func(start, end int) (int, int) {
+		if start < 0 || end < lo || start > hi {
+			return -1, -1
+		}
+		return max(start, lo) - lo, min(end, hi) - lo
+	}
+	selStart, selEnd = span(selStart, selEnd)
+	tokStart, tokEnd = span(tokStart, tokEnd)
+	if cursorCol < lo || cursorCol > hi {
+		showCursor = false
+	}
+	cursorCol = min(max(cursorCol-lo, 0), len(part))
+	var hints map[int]InlineHint
+	for col, h := range inlineHints {
+		if col >= lo && col < hi {
+			if hints == nil {
+				hints = make(map[int]InlineHint)
+			}
+			hints[col-lo] = h
+		}
+	}
+	var names []analysis.SemToken
+	for _, tok := range sem {
+		if tok.Col >= lo && tok.Col+len(tok.Name) <= hi {
+			tok.Col -= lo
+			names = append(names, tok)
+		}
+	}
+	var under []lineMark
+	for _, m := range marks {
+		if start, end := span(m.start, m.end); end > start {
+			under = append(under, lineMark{start, end, m.sgr})
+		}
+	}
+	return highlightLine(filePath, part, selStart, selEnd, tokStart, tokEnd, matchWord, cursorCol, showCursor, findQuery, hints, names, under), skip
+}
+
+// visiblePart tells which bytes of a long line a pane has to color to show width columns of it
+// from column scrollLeft on, and how many columns of that part come before the first one shown.
+// The part begins a little before what is shown, and outside a string where that is near: text
+// colored from the middle of a string has every string after it taken for what is between two.
+func visiblePart(raw string, scrollLeft, width, tw int) (lo, hi, skip int) {
+	const before, after, farQuote = 256, 256, 64 << 10
+	first, firstCol := byteAtDisplayCol(raw, scrollLeft, tw)
+	lo = max(first-before, 0)
+	for lo > 0 && !utf8.RuneStart(raw[lo]) {
+		lo--
+	}
+	if open := openQuote(raw, lo); open >= 0 && lo-open <= farQuote {
+		lo = open
+	}
+	hi = first + displayColToByteCol(raw[first:], width+after, tw)
+	// A wide letter may begin a column before the first one shown.
+	skip = byteColToDisplayCol(raw[lo:], first-lo, tw) + scrollLeft - firstCol
+	return lo, hi, skip
+}
+
+// openQuote returns where the string that holds byte at of a line begins, or -1 if it is in none.
+func openQuote(raw string, at int) int {
+	s := raw[:at]
+	for i := 0; i < len(s); i++ {
+		for i < len(s) && !quoteByte[s[i]] {
+			i++
+		}
+		if i == len(s) {
+			break
+		}
+		open, quote := i, s[i]
+		for i++; i < len(s) && s[i] != quote; i++ {
+			if s[i] == '\\' && quote != '`' {
+				i++
+			}
+		}
+		if i >= len(s) {
+			return open
+		}
+	}
+	return -1
+}
+
+var quoteByte = [256]bool{'"': true, '\'': true, '`': true}
+
 func highlightMultiLangLine(lang analysis.Lang, filePath, raw string, selStart, selEnd, tokStart, tokEnd int, matchWord string, cursorCol int, showCursor bool, findQuery string, inlineHints map[int]InlineHint, sem []analysis.SemToken, marks []lineMark) string {
 	th := currentTheme()
 	tw := currentTabWidth()
