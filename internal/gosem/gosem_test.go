@@ -652,3 +652,91 @@ func main() {
 		}
 	}
 }
+
+func TestCompleteConcurrentDocRaceAndEmptyPrefixLocalDoc(t *testing.T) {
+	const src = `package main
+
+// localHelper computes the magic answer.
+func localHelper() int { return 42 }
+
+func main() {
+	_ = 
+}
+`
+	root := writeTree(t, map[string]string{"go.mod": "module sample\n\ngo 1.24\n", "main.go": src})
+	file := filepath.Join(root, "main.go")
+	eng := New(Options{Root: root})
+
+	// Empty prefix (start == off, right after "_ = "): local declaration doc must survive pf.tok removal.
+	line, col := cursor(t, src, "_ = ", len("_ = "))
+	items, err := eng.Snapshot(map[string]string{file: src}).Complete(file, line, col, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundDoc := ""
+	for _, it := range items {
+		if it.Label == "localHelper" {
+			foundDoc = it.Doc
+		}
+	}
+	if !strings.Contains(foundDoc, "magic answer") {
+		t.Fatalf("empty-prefix local candidate lost its doc: %q", foundDoc)
+	}
+
+	// Concurrent Complete calls sharing the same complCache must not race on candidate doc fields.
+	typedSrc := strings.Replace(src, "_ = ", "_ = l", 1)
+	tLine, tCol := cursor(t, typedSrc, "_ = l", len("_ = l"))
+	// Seed complCache first, then hammer with different prefix lengths on the same start offset.
+	_, _ = eng.Snapshot(map[string]string{file: typedSrc}).Complete(file, tLine, tCol, 1)
+	done := make(chan error, 16)
+	for g := range 16 {
+		go func(k int) {
+			s2 := typedSrc
+			c2 := tCol
+			if k%2 == 1 {
+				s2 = strings.Replace(src, "_ = ", "_ = lo", 1)
+				c2 = tCol + 1
+			}
+			_, cerr := eng.Snapshot(map[string]string{file: s2}).Complete(file, tLine, c2, 50)
+			done <- cerr
+		}(g)
+	}
+	for range 16 {
+		if cerr := <-done; cerr != nil {
+			t.Fatal(cerr)
+		}
+	}
+}
+
+func TestEngineCloseUnpinsRetireListAndGenericAliasAsmHeader(t *testing.T) {
+	const src = `package p
+
+type Box[T any] = struct {
+	V T
+}
+
+type Concrete struct {
+	A int64
+}
+`
+	root := writeTree(t, map[string]string{"go.mod": "module sample\n\ngo 1.24\n", "p.go": src})
+	file := filepath.Join(root, "p.go")
+	eng := New(Options{Root: root})
+
+	// Generic type aliases must be skipped cleanly in AsmHeader without panicking in sizes.Sizeof.
+	hdr, err := eng.Snapshot(nil).AsmHeader(root, "amd64")
+	if err != nil || !strings.Contains(hdr, "Concrete__size") || strings.Contains(hdr, "Box__size") {
+		t.Fatalf("AsmHeader = %q (err=%v)", hdr, err)
+	}
+
+	// Trigger a reparse so eng enters retireList, then verify Close() immediately removes eng from retireList.
+	_, _ = eng.Snapshot(map[string]string{file: src + "\n// edit 1\n"}).Diagnostics(file, false)
+	_, _ = eng.Snapshot(map[string]string{file: src + "\n// edit 2\n"}).Diagnostics(file, false)
+	eng.Close()
+	retireMu.Lock()
+	_, pinned := retireList[eng]
+	retireMu.Unlock()
+	if pinned {
+		t.Fatal("closed Engine remained pinned in global retireList")
+	}
+}

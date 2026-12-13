@@ -222,6 +222,7 @@ type complCache struct {
 	start  int
 	before uint64
 	after  uint64
+	docMu  sync.Mutex
 	cands  []candidate
 }
 

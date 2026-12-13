@@ -197,17 +197,27 @@ func (s *Snapshot) Complete(file string, line, col, limit int) ([]Completion, er
 	}
 	out := make([]Completion, 0, len(hits))
 	for _, h := range hits {
+		cc.docMu.Lock()
+		doc, done := cc.cands[h.i].doc, cc.cands[h.i].docDone
+		cc.docMu.Unlock()
 		c := &cc.cands[h.i]
-		if !c.docDone {
-			c.docDone = true
+		if !done {
 			if c.pos.IsValid() && c.kind != "package" && c.kind != "keyword" {
 				if p := e.fset.Position(c.pos); p.Filename != "" {
-					c.doc = s.docAt(p.Filename, p.Offset)
+					doc = s.docAt(p.Filename, p.Offset)
 				}
 			}
+			cc.docMu.Lock()
+			if !cc.cands[h.i].docDone {
+				cc.cands[h.i].doc = doc
+				cc.cands[h.i].docDone = true
+			} else {
+				doc = cc.cands[h.i].doc
+			}
+			cc.docMu.Unlock()
 		}
 		out = append(out, Completion{
-			Label: c.label, Kind: c.kind, Detail: c.detail, Doc: c.doc, Insert: c.insert,
+			Label: c.label, Kind: c.kind, Detail: c.detail, Doc: doc, Insert: c.insert,
 			Import: c.imp, Replace: -1, Score: h.score,
 		})
 	}
@@ -256,6 +266,7 @@ func (s *Snapshot) candidates(file, src string, start, off int) ([]candidate, er
 			return nil, nil // a new name is being written
 		}
 	}
+	var cands []candidate
 	if dot >= 0 {
 		var x ast.Expr
 		exprPath := path
@@ -266,9 +277,26 @@ func (s *Snapshot) candidates(file, src string, start, off int) ([]candidate, er
 			}
 		}
 		exp, _ := view.expected(exprPath)
-		return s.selectorCandidates(view, pos, x, src[:dot], exp), nil
+		cands = s.selectorCandidates(view, pos, x, src[:dot], exp)
+	} else {
+		cands = s.scopeCandidates(view, pos, path, id)
 	}
-	return s.scopeCandidates(view, pos, path, id), nil
+	if start == off && pf.tok != nil {
+		// pf.tok leaves e.fset on return, so resolve documentation offsets for local declarations now.
+		base, end := pf.tok.Pos(0), pf.tok.Pos(pf.tok.Size())
+		for i := range cands {
+			c := &cands[i]
+			if !c.docDone && c.pos >= base && c.pos <= end && c.kind != "package" && c.kind != "keyword" {
+				declOff := pf.tok.Offset(c.pos)
+				if declOff > off {
+					declOff -= len(placeholder)
+				}
+				c.doc = s.docAt(file, declOff)
+				c.docDone = true
+			}
+		}
+	}
+	return cands, nil
 }
 
 // selectorCandidates lists the members of what stands before a dot.

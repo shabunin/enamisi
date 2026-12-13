@@ -57,8 +57,7 @@ func (s *Snapshot) AsmHeader(dir, goarch string) (string, error) {
 				fmt.Fprintf(&b, "#define const_%s %s\n", name, o.Val().ExactString())
 			}
 		case *types.TypeName:
-			named, _ := o.Type().(*types.Named)
-			if named != nil && named.TypeParams().Len() > 0 {
+			if !sized(o.Type(), 0) {
 				continue
 			}
 			st, ok := o.Type().Underlying().(*types.Struct)

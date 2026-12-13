@@ -53,16 +53,36 @@ func (e *Engine) retire(tok *token.File) {
 	}
 	now := time.Now()
 	retireMu.Lock()
-	list := append(retireList[e], retired{tok, now})
-	keep := list[:0]
-	for _, r := range list {
-		if now.Sub(r.when) > 30*time.Second {
-			e.fset.RemoveFile(r.tok)
+	retireList[e] = append(retireList[e], retired{tok, now})
+	for eng, list := range retireList {
+		keep := list[:0]
+		for _, r := range list {
+			if now.Sub(r.when) > 30*time.Second {
+				eng.fset.RemoveFile(r.tok)
+			} else {
+				keep = append(keep, r)
+			}
+		}
+		if len(keep) == 0 {
+			delete(retireList, eng)
 		} else {
-			keep = append(keep, r)
+			retireList[eng] = keep
 		}
 	}
-	retireList[e] = keep
+	retireMu.Unlock()
+}
+
+// Close releases any retired token.File references held in the global retirement queue so an
+// evicted or closed Engine can be garbage-collected immediately.
+func (e *Engine) Close() {
+	if e == nil {
+		return
+	}
+	retireMu.Lock()
+	for _, r := range retireList[e] {
+		e.fset.RemoveFile(r.tok)
+	}
+	delete(retireList, e)
 	retireMu.Unlock()
 }
 
@@ -78,6 +98,15 @@ func (s *Snapshot) parse(path string, external, needAST bool) *parsedFile {
 	} else {
 		st, err := os.Stat(path)
 		if err != nil {
+			e.mu.Lock()
+			old := e.files[path]
+			delete(e.files, path)
+			delete(e.diags, path)
+			delete(e.docs, path)
+			e.mu.Unlock()
+			if old != nil {
+				e.retire(old.tok)
+			}
 			return nil
 		}
 		stamp = fmt.Sprintf("%d.%d", st.Size(), st.ModTime().UnixNano())
@@ -104,7 +133,7 @@ func (s *Snapshot) parse(path string, external, needAST bool) *parsedFile {
 	}
 	e.files[path] = npf
 	e.mu.Unlock()
-	if cur != nil && !external {
+	if cur != nil {
 		e.retire(cur.tok)
 	}
 	return npf
