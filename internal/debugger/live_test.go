@@ -1133,3 +1133,21 @@ func main() {
 		t.Errorf("the fatal error is not told:\n%s", told)
 	}
 }
+
+// A program that does not compile is told so once, in the compiler's words: no other debugger
+// is asked to build it again.
+func TestAProgramThatDoesNotBuildIsToldOnce(t *testing.T) {
+	if missing("dlv") || missing("go") {
+		t.Skip()
+	}
+	root := project(t, map[string]string{"go.mod": "module demo\ngo 1.21\n", "main.go": "package main\n\nfunc main() {\n\tunused := 1\n}\n"})
+	s := Launch(context.Background(), Options{Root: root, File: filepath.Join(root, "main.go"), Target: "main", Breakpoints: map[string]map[int]bool{}})
+	t.Cleanup(s.Close)
+	note := s.CurrentStep().Note
+	if !s.Exited || !strings.Contains(note, "declared and not used: unused") {
+		t.Fatalf("want the compiler's error, got exited=%v %q", s.Exited, note)
+	}
+	if n := strings.Count(note, "declared and not used"); n != 1 {
+		t.Errorf("the error is told %d times:\n%s", n, note)
+	}
+}

@@ -350,7 +350,8 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 		buildCmd.Env = os.Environ()
 		platform.ConfigureProcessGroup(buildCmd)
 		if buildOut, buildErr := buildCmd.CombinedOutput(); buildErr != nil {
-			return nil, DebugStep{}, nil, true, fmt.Errorf("go build failed: %s", strings.TrimSpace(string(buildOut)))
+			// The compiler's own words: no other debugger would build what does not compile.
+			return nil, DebugStep{}, nil, true, buildError(strings.TrimSpace(string(buildOut)))
 		}
 	}
 

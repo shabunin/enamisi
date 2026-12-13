@@ -290,7 +290,7 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 			backend, firstStep, output, exited, err = startNativeCDebug()
 		} else {
 			backend, firstStep, output, exited, err = startDelveSession(parentCtx, o)
-			if err != nil && parentCtx.Err() == nil {
+			if err != nil && parentCtx.Err() == nil && !errors.As(err, new(buildError)) {
 				nb, nst, nout, nex, nerr := startNativeCDebug()
 				if nerr == nil {
 					backend, firstStep, output, exited, err = nb, nst, nout, nex, nil
