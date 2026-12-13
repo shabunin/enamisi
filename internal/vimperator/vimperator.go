@@ -2,6 +2,9 @@ package vimperator
 
 import (
 	"unicode"
+	"unicode/utf8"
+
+	"charm-ide/internal/ui"
 )
 
 // HintAction describes what happens when a Vimperator jump hint is selected.
@@ -41,7 +44,7 @@ type HintTarget struct {
 type CodeToken struct {
 	Symbol     string
 	RawCol     int // 0-indexed byte offset in original line
-	DisplayCol int // 0-indexed visual column after expanding tabs to 4 spaces
+	DisplayCol int // 0-indexed cell of the screen, after tabs and wide characters
 }
 
 // Ergonomic alphabet (home-row first, then comfortable reach keys) supporting up to 400 prefix-free 2-char labels.
@@ -61,121 +64,76 @@ var skippedGoKeywords = map[string]bool{
 }
 
 // ExtractVisibleCodeTokens scans a source line (skipping comments and string/rune literals)
-// and returns every meaningful code identifier with both raw buffer col and tab-expanded display col.
+// and returns every meaningful code identifier with both raw buffer col and display col: the
+// cell of the screen the editor draws it in, with tabs as wide as they are set to be and each
+// character as wide as the terminal draws it. A name is made of letters of any alphabet.
 func ExtractVisibleCodeTokens(line string) []CodeToken {
 	var tokens []CodeToken
-	dispCol := 0
-	i := 0
-	n := len(line)
+	tab := ui.CurrentTabWidth()
+	dispCol, i, n := 0, 0, len(line)
 	lastBadgeEnd := -100
+	// step moves over the character at i, counts the cells it takes, and returns it.
+	step := func() rune {
+		r, size := utf8.DecodeRuneInString(line[i:])
+		if r == '\t' {
+			dispCol += tab
+		} else {
+			dispCol += ui.RuneWidth(r)
+		}
+		i += size
+		return r
+	}
+	// quoted moves over a literal that ends with the character it began with, and in which a
+	// backslash takes the next character with it.
+	quoted := func(end rune) {
+		step()
+		for i < n {
+			switch r := step(); {
+			case r == '\\' && i < n:
+				step()
+			case r == end:
+				return
+			}
+		}
+	}
 
 	for i < n {
-		ch := line[i]
-		// Tab expands to 4 display columns (matches tui.HighlightGoLine)
-		if ch == '\t' {
-			dispCol += 4
-			i++
-			continue
-		}
-		// Line comment // stops scanning
-		if ch == '/' && i+1 < n && line[i+1] == '/' {
-			break
-		}
-		// Skip double-quoted string literal
-		if ch == '"' {
-			i++
-			dispCol++
+		ch, _ := utf8.DecodeRuneInString(line[i:])
+		switch {
+		case ch == '/' && i+1 < n && line[i+1] == '/':
+			return tokens // a line comment: nothing after it is code
+		case ch == '"' || ch == '\'':
+			quoted(ch)
+		case ch == '`':
+			step()
+			for i < n && step() != '`' {
+			}
+		case isIdentStart(ch):
+			rawStart, dispStart := i, dispCol
 			for i < n {
-				if line[i] == '\\' && i+1 < n {
-					i += 2
-					dispCol += 2
-					continue
-				}
-				if line[i] == '"' {
-					i++
-					dispCol++
+				if r, _ := utf8.DecodeRuneInString(line[i:]); !isIdentPart(r) {
 					break
 				}
-				if line[i] == '\t' {
-					dispCol += 4
-				} else {
-					dispCol++
-				}
-				i++
-			}
-			continue
-		}
-		// Skip raw backtick string literal
-		if ch == '`' {
-			i++
-			dispCol++
-			for i < n && line[i] != '`' {
-				if line[i] == '\t' {
-					dispCol += 4
-				} else {
-					dispCol++
-				}
-				i++
-			}
-			if i < n {
-				i++
-				dispCol++
-			}
-			continue
-		}
-		// Skip rune literal
-		if ch == '\'' {
-			i++
-			dispCol++
-			for i < n {
-				if line[i] == '\\' && i+1 < n {
-					i += 2
-					dispCol += 2
-					continue
-				}
-				if line[i] == '\'' {
-					i++
-					dispCol++
-					break
-				}
-				i++
-				dispCol++
-			}
-			continue
-		}
-
-		// Identifier token
-		if isIdentStart(ch) {
-			rawStart := i
-			dispStart := dispCol
-			for i < n && isIdentPart(line[i]) {
-				i++
-				dispCol++
+				step()
 			}
 			word := line[rawStart:i]
 			if !skippedGoKeywords[word] && dispStart >= lastBadgeEnd+3 {
-				tokens = append(tokens, CodeToken{
-					Symbol:     word,
-					RawCol:     rawStart,
-					DisplayCol: dispStart,
-				})
+				tokens = append(tokens, CodeToken{Symbol: word, RawCol: rawStart, DisplayCol: dispStart})
 				lastBadgeEnd = dispStart
 			}
-			continue
+		default:
+			step()
 		}
-
-		i++
-		dispCol++
 	}
 	return tokens
 }
 
-func isIdentStart(b byte) bool {
-	return unicode.IsLetter(rune(b)) || b == '_'
+func isIdentStart(r rune) bool {
+	return unicode.IsLetter(r) || r == '_'
 }
 
-func isIdentPart(b byte) bool {
-	return unicode.IsLetter(rune(b)) || unicode.IsDigit(rune(b)) || b == '_'
+func isIdentPart(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
 // GenerateLabels creates prefix-free hint labels so no label is a prefix of another.
