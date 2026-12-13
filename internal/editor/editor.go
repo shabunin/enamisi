@@ -188,12 +188,18 @@ func (b *Buffer) Reload(raw string) {
 // Whether they changed is told by comparing them, which for a line that was not touched is a
 // comparison of two addresses.
 func (b *Buffer) Content() string {
-	if b.joinedOf != nil && slices.Equal(b.Lines, b.joinedOf) {
+	if b.ContentJoined() {
 		return b.joined
 	}
 	b.joined = strings.Join(b.Lines, "\n")
 	b.joinedOf = slices.Clone(b.Lines) // not the old one written over: a copy of the buffer may hold it
 	return b.joined
+}
+
+// ContentJoined tells whether Content would answer with a text that it has already: whether
+// anything has asked for the text of the lines as they are now.
+func (b *Buffer) ContentJoined() bool {
+	return b.joinedOf != nil && slices.Equal(b.Lines, b.joinedOf)
 }
 
 // Clamp keeps cursor inside valid buffer bounds and aligned to a UTF-8 rune boundary.

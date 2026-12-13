@@ -754,6 +754,12 @@ func (a *App) refreshGitSigns(filePath string) {
 	if a.GitSigns == nil {
 		a.GitSigns = make(map[string]map[int]vcs.GutterSign)
 	}
+	if !vcs.TrackedAtHead(a.ProjectRoot, filePath) {
+		// Nothing to compare the lines with: the text of a large buffer is not put together
+		// for it, which at each key is most of what the key costs.
+		delete(a.GitSigns, filePath)
+		return
+	}
 	content := a.readCurrentContent(filePath)
 	if signs := vcs.GitLineSignsForBuffer(a.ProjectRoot, filePath, content); len(signs) > 0 {
 		a.GitSigns[filePath] = signs

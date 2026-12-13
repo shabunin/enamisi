@@ -886,12 +886,29 @@ func (a *App) reanalyze(buf *editor.Buffer) { a.reanalyzeWith(buf, nil) }
 // reanalyzeWith is reanalyze with what was read off the text of a Go file already, if done is
 // given: it must be of the buffer as it is.
 func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
-	src := buf.Content()
 	fp := buf.FilePath
 	if a.CompilerDiagnostics != nil {
 		delete(a.CompilerDiagnostics, fp)
 	}
 	lang := analysis.DetectLang(fp)
+	if lang == analysis.LangOther && !analysis.IsHTTPFile(fp) {
+		// A text in no language that is known here has no problems of its own, no outline and
+		// nothing to run, and only Git reads it, if it has a version of it. Its lines are not
+		// joined into one text for nobody: in a file of 100,000 lines that was three quarters
+		// of what a key cost.
+		if a.Settings.LiveDiagnostics {
+			a.Diagnostics[fp] = a.withInspections(fp, nil) // of its module, if it is a go.mod
+		} else {
+			delete(a.Diagnostics, fp)
+		}
+		a.RunTargets[fp] = nil
+		if a.Index != nil {
+			a.Index.ByFile[fp] = nil
+		}
+		a.refreshGitSigns(fp)
+		return
+	}
+	src := buf.Content()
 	if lang == analysis.LangASM {
 		analysis.AsmSyntaxOf(fp, src) // for colors and comments
 	}

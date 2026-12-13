@@ -51,6 +51,13 @@ func GitLineSignsForBuffer(projectRoot, filePath, liveContent string) map[int]Gu
 	return ComputeLineSigns(strings.ReplaceAll(headContent, "\r\n", "\n"), strings.ReplaceAll(liveContent, "\r\n", "\n"))
 }
 
+// TrackedAtHead tells whether Git has a committed version of a file, to compare its lines with.
+// It is asked at each key, and answers from what it remembers until the repository changes.
+func TrackedAtHead(projectRoot, filePath string) bool {
+	_, inRepo, ok := gitHeadFileContent(projectRoot, filePath)
+	return inRepo && ok
+}
+
 type headCacheKey struct {
 	repoRoot string
 	filePath string

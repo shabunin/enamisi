@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -460,5 +461,66 @@ func TestCursorKeyDoesNotWaitForAnalysis(t *testing.T) {
 	app.Vim.Mode = editor.VimVisual
 	if app.onlyMovesCursor("j") {
 		t.Fatal("j in VISUAL mode is held for a key that only moves the cursor")
+	}
+}
+
+// The lines of a text in no language that is known here are not joined into one text at a key:
+// nothing reads it, and in a large file the joining was most of what a key cost. Git does read
+// a file that it has a version of, and marks the lines that changed, as before.
+func TestTextOfNoLanguageIsNotJoinedAtAKey(t *testing.T) {
+	root := t.TempDir()
+	plain, tracked, code := filepath.Join(root, "notes.txt"), filepath.Join(root, "kept.txt"), filepath.Join(root, "main.go")
+	for _, f := range []string{plain, tracked} {
+		if err := os.WriteFile(f, []byte(strings.Repeat("a line of text\n", 50)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(code, []byte("package main\n\nfunc main() {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "kept.txt"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "kept"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("git %v: %v (%s)", args, err, out)
+		}
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	typeIn := func(fp string) *editor.Buffer {
+		app.OpenFile(fp)
+		app.HandleKey("G")
+		app.HandleKey("o")
+		for _, r := range "more" {
+			app.HandleKey(string(r))
+		}
+		if app.panicCount != 0 {
+			t.Fatalf("internal error in %s: %s", fp, app.StatusMsg)
+		}
+		buf := app.ActiveBuffer()
+		if buf == nil || buf.FilePath != fp || !strings.Contains(strings.Join(buf.Lines, "\n"), "more") {
+			t.Fatalf("%s: the text typed is not in its buffer", fp)
+		}
+		return buf
+	}
+	if buf := typeIn(plain); buf.ContentJoined() {
+		t.Fatal("the lines of a text that nothing reads were joined at a key")
+	}
+	if len(app.GitSigns[plain]) != 0 || len(app.Diagnostics[plain]) != 0 {
+		t.Fatalf("signs %v and problems %v of a text that has none", app.GitSigns[plain], app.Diagnostics[plain])
+	}
+	app.HandleKey("\x1b")
+	if buf := typeIn(tracked); !buf.ContentJoined() {
+		t.Fatal("the text of a file that Git has a version of was not read at a key")
+	}
+	if len(app.GitSigns[tracked]) == 0 {
+		t.Fatal("the line added to a file that Git has a version of is not marked")
+	}
+	app.HandleKey("\x1b")
+	if buf := typeIn(code); !buf.ContentJoined() || errorsOf(app, code) == 0 {
+		t.Fatalf("a Go file was not analyzed at a key: %d errors", errorsOf(app, code))
 	}
 }
