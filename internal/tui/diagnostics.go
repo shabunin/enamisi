@@ -292,34 +292,71 @@ func (a *App) scheduleGoTypeWarm(files []string) {
 }
 
 // scheduleGoDiag type-checks fp in the background once typing pauses.
-func (a *App) scheduleGoDiag(fp string) {
+func (a *App) scheduleGoDiag(fp string) { a.checkGoInBackground(fp, goCheckDebounce) }
+
+// checkGoInBackground type-checks fp in the background, after a delay in which a later request
+// takes the place of this one. The colors and the hints of the file are worked out there as
+// well: in a large file they take as long as several keys. How long it all took says whether
+// the package is checked at each key from now on.
+func (a *App) checkGoInBackground(fp string, delay time.Duration) {
 	a.goDiagSeq++
 	seq := a.goDiagSeq
-	time.AfterFunc(goCheckDebounce, func() {
-		a.PostAsync(func() {
-			buf := a.Buffers[fp]
-			if seq != a.goDiagSeq || buf == nil || !a.Settings.LiveDiagnostics {
-				return
+	check := func() {
+		buf := a.Buffers[fp]
+		if seq != a.goDiagSeq || buf == nil || !a.Settings.LiveDiagnostics {
+			return
+		}
+		src := buf.Content()
+		overrides := a.openBufferOverrides(fp)
+		fsys, root, sem := a.FS, a.ProjectRoot, a.sem()
+		decorate := a.Settings.SemanticHighlight || a.Settings.InlayHints
+		a.background("type check", func() {
+			start := time.Now()
+			diags := analysis.AnalyzeFile(fp, src)
+			typeDiags, missing := analysis.AnalyzeGoPackage(fsys, root, fp, src, overrides, false)
+			diags = analysis.MergeDiagnostics(diags, typeDiags)
+			var decor *semDecor
+			if decorate {
+				decor, _ = computeSemDecor(sem, fp, src)
 			}
-			src := buf.Content()
-			overrides := a.openBufferOverrides(fp)
-			fsys, root := a.FS, a.ProjectRoot
-			a.background("type check", func() {
-				diags := analysis.AnalyzeFile(fp, src)
-				typeDiags, missing := analysis.AnalyzeGoPackage(fsys, root, fp, src, overrides, false)
-				diags = analysis.MergeDiagnostics(diags, typeDiags)
-				a.PostAsync(func() {
-					if seq != a.goDiagSeq || a.readCurrentContent(fp) != src {
-						return
-					}
-					a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, diags))
-					a.refreshSemDecor(fp, src)
-					a.scheduleGoTypeWarm(missing)
-					a.Render()
-				})
+			took := time.Since(start)
+			a.PostAsync(func() {
+				a.goCheckTook(path.Dir(fp), took)
+				if seq != a.goDiagSeq || a.readCurrentContent(fp) != src {
+					return
+				}
+				a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, diags))
+				if decor != nil {
+					a.setSemDecor(fp, decor)
+				} else {
+					a.refreshSemDecor(fp, src) // switched off, or its packages are not loaded
+				}
+				a.scheduleGoTypeWarm(missing)
+				a.Render()
 			})
 		})
-	})
+	}
+	if delay <= 0 {
+		check()
+		return
+	}
+	time.AfterFunc(delay, func() { a.PostAsync(check) })
+}
+
+// goCheckTook notes how long a check of the Go package in dir took. One that takes long moves
+// to the background, where it waits for a pause in typing; one that is quick again comes back,
+// to be checked at each key. The first check of a package is slower than the others, and one
+// slow check must not cost it its instant answers for the rest of the session.
+func (a *App) goCheckTook(dir string, took time.Duration) {
+	switch {
+	case took > slowGoCheck:
+		if a.slowGoDirs == nil {
+			a.slowGoDirs = make(map[string]bool)
+		}
+		a.slowGoDirs[dir] = true
+	case took < slowGoCheck/2:
+		delete(a.slowGoDirs, dir)
+	}
 }
 
 // refreshGoDiagnostics updates the diagnostics of the Go file being edited, inline while that is
@@ -334,11 +371,8 @@ func (a *App) refreshGoDiagnostics(fp, src string) {
 	diags, missing := a.analyzeFileDiagnostics(fp, src, a.openBufferOverrides(fp))
 	a.Diagnostics[fp] = a.withInspections(fp, diags)
 	a.refreshSemDecor(fp, src)
-	if time.Since(start) > slowGoCheck && analysis.DetectLang(fp) == analysis.LangGo {
-		if a.slowGoDirs == nil {
-			a.slowGoDirs = make(map[string]bool)
-		}
-		a.slowGoDirs[dir] = true
+	if took := time.Since(start); took > slowGoCheck && analysis.DetectLang(fp) == analysis.LangGo {
+		a.goCheckTook(dir, took)
 	}
 	a.scheduleGoTypeWarm(missing)
 }

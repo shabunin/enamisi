@@ -932,10 +932,14 @@ func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
 		a.refreshGitSigns(fp)
 		return
 	}
-	if a.Settings.LiveDiagnostics {
-		a.refreshGoDiagnostics(fp, src)
-	} else {
+	switch {
+	case !a.Settings.LiveDiagnostics:
 		delete(a.Diagnostics, fp)
+	case done != nil && lang == analysis.LangGo:
+		// Typing paused in a heavy file: its check is as heavy, and there is no key to wait for.
+		a.checkGoInBackground(fp, 0)
+	default:
+		a.refreshGoDiagnostics(fp, src)
 	}
 	if done == nil {
 		done = readOffText(fp, src)

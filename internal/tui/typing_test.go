@@ -73,7 +73,8 @@ func TestHeavyFileIsAnalyzedWhenTypingPauses(t *testing.T) {
 	if !pumpUntil(app, func() bool { return app.analysisPending == "" }) {
 		t.Fatal("the analysis was never done")
 	}
-	if n := errorsOf(app, fp); n == 0 {
+	// The check of a heavy file is done in the background, and its answer comes a moment later.
+	if !pumpUntil(app, func() bool { return errorsOf(app, fp) > 0 }) {
 		t.Fatal("after the pause the unfinished line is not reported")
 	}
 	// A command that is not a change has the analysis done before it.
@@ -286,5 +287,61 @@ func TestPausedOutlineIsOfTheTextAsItIs(t *testing.T) {
 	pump()
 	if got := outline(); got != "main added more last" {
 		t.Fatalf("after the late answer: outline %q", got)
+	}
+}
+
+// A Go package whose check took long once is checked in the background, when typing pauses. Once
+// its check is quick again, it is checked at each key again: the first check of a package is
+// slower than the others, and that must not last for the session.
+func TestSlowGoPackageComesBack(t *testing.T) {
+	was := slowGoCheck
+	t.Cleanup(func() { slowGoCheck = was })
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	if err := os.WriteFile(fp, []byte("package main\n\nfunc main() {\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+
+	// How long a check took moves the package one way or the other, and not in between.
+	slowGoCheck = 10 * time.Millisecond
+	for _, step := range []struct {
+		took time.Duration
+		slow bool
+	}{{4 * time.Millisecond, false}, {7 * time.Millisecond, false}, {11 * time.Millisecond, true},
+		{7 * time.Millisecond, true}, {4 * time.Millisecond, false}, {7 * time.Millisecond, false}} {
+		app.goCheckTook(root, step.took)
+		if app.slowGoDirs[root] != step.slow {
+			t.Fatalf("after a check of %v: slow %v, want %v", step.took, app.slowGoDirs[root], step.slow)
+		}
+	}
+
+	// A slow package is not checked at a key: the error is there once typing pauses.
+	slowGoCheck = time.Hour // no check is slow from here on, on any machine
+	app.slowGoDirs = map[string]bool{root: true}
+	app.HandleKey("G")
+	app.HandleKey("O")
+	app.HandleKey("x")
+	if n := errorsOf(app, fp); n != 0 {
+		t.Fatalf("%d errors at once in a package that is checked in the background", n)
+	}
+	if !pumpUntil(app, func() bool { return errorsOf(app, fp) > 0 }) {
+		t.Fatal("the background check never answered")
+	}
+	// That check was quick: the package is checked at each key again.
+	if app.slowGoDirs[root] {
+		t.Fatal("the package is still held for a slow one after a quick check")
+	}
+	app.HandleKey("\x7f")
+	if n := errorsOf(app, fp); n != 0 {
+		t.Fatalf("%d errors after the name was deleted: the key was not checked at once", n)
+	}
+	app.HandleKey("y")
+	if n := errorsOf(app, fp); n == 0 {
+		t.Fatal("no error at once after another name was typed")
 	}
 }
