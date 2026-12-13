@@ -265,6 +265,7 @@ func ExtractFileSymbols(filePath, src string) []Symbol {
 					pos := fset.Position(s.Pos())
 					kind := SymType
 					sig := "type " + s.Name.Name + " " + exprToString(fset, s.Type)
+					var fields []Symbol // after the struct they are of, as they stand in the file
 					if st, ok := s.Type.(*ast.StructType); ok {
 						kind = SymStruct
 						sig = fmt.Sprintf("type %s struct { %d fields }", s.Name.Name, countFields(st.Fields))
@@ -273,7 +274,7 @@ func ExtractFileSymbols(filePath, src string) []Symbol {
 								ft := exprToString(fset, fl.Type)
 								fpos := fset.Position(fl.Pos())
 								for _, nm := range fl.Names {
-									out = append(out, Symbol{
+									fields = append(fields, Symbol{
 										Name:      nm.Name,
 										Kind:      SymField,
 										Package:   pkgName,
@@ -305,6 +306,7 @@ func ExtractFileSymbols(filePath, src string) []Symbol {
 						Line:      pos.Line,
 						Col:       pos.Column,
 					})
+					out = append(out, fields...)
 
 				case *ast.ValueSpec:
 					kind := SymVar

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -394,7 +395,7 @@ func (a *App) EnterIDE(target string) {
 		if a.FS.IsDir(resolved) {
 			projectRoot = resolved
 		} else if a.FS.Exists(resolved) {
-			projectRoot = path.Dir(resolved)
+			projectRoot = filepath.Dir(resolved)
 			initialFile = resolved
 		}
 	}
@@ -455,7 +456,11 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	a.TestReport = nil
 	a.FlameProfile = nil
 	a.BottomTab = "terminal"
-	a.StatusMsg = fmt.Sprintf("Opened %s (%d files, %d symbols indexed)", a.ProjectRoot, len(a.Files), len(a.Index.Symbols))
+	// The symbols are read in the background: their number is told only if it is known already.
+	a.StatusMsg = fmt.Sprintf("Opened %s (%d files)", a.ProjectRoot, len(a.Files))
+	if n := len(a.Index.Symbols); n > 0 {
+		a.StatusMsg = fmt.Sprintf("Opened %s (%d files, %d symbols indexed)", a.ProjectRoot, len(a.Files), n)
+	}
 
 	a.announceRecovery()
 
@@ -549,6 +554,7 @@ func (a *App) OpenFile(fp string) {
 	for i, f := range a.Files {
 		if f == fp {
 			a.ExplorerIdx = i
+			a.ensureExplorerVisible() // the project panel shows where the open file is
 			break
 		}
 	}

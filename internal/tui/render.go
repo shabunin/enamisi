@@ -314,7 +314,11 @@ func (a *App) renderSidebar(r Rect) []string {
 			}
 			selected := (a.Focus == "explorer" && i == a.ExplorerIdx) || fp == a.ActiveFile
 			focused := a.Focus == "explorer" && i == a.ExplorerIdx
-			label := ui.ListRow(" "+icon+rel, rel, r.W-2, selected, focused, hinted, hintBadge)
+			plain := rel
+			if !hinted {
+				plain = " " + ui.StripANSI(icon) + rel // a chosen row keeps its mark and its place
+			}
+			label := ui.ListRow(" "+icon+rel, plain, r.W-2, selected, focused, hinted, hintBadge)
 			a.addHitbox(r.Y+row, r.X+1, r.X+r.W-2, "explorer", fp, 0)
 			lines[row] = ui.BoxRow(label, r.W, border)
 		} else {
@@ -352,12 +356,7 @@ func (a *App) renderSidebar(r Rect) []string {
 			i := a.OutlineScroll + slot
 			if i < len(syms) {
 				s := syms[i]
-				badge := "\x1b[38;5;117mf\x1b[0m"
-				if s.Kind == analysis.SymStruct {
-					badge = "\x1b[38;5;222mS\x1b[0m"
-				} else if s.Kind == analysis.SymMethod {
-					badge = "\x1b[38;5;141mM\x1b[0m"
-				}
+				badge := outlineBadge(s.Kind)
 				hintLbl, hinted := a.uiHintFor("outline", s.Name)
 				hintBadge := ""
 				if hinted {
@@ -388,6 +387,32 @@ func (a *App) renderSidebar(r Rect) []string {
 	}
 	lines[r.H-1] = ui.BoxBottom(footer, r.W, border)
 	return lines
+}
+
+// outlineBadge is the letter that says what a symbol of the outline is.
+func outlineBadge(kind analysis.SymbolKind) string {
+	letter, color := "f", "117"
+	switch kind {
+	case analysis.SymMethod:
+		letter, color = "M", "141"
+	case analysis.SymStruct, analysis.SymClass:
+		letter, color = "S", "222"
+	case analysis.SymInterface:
+		letter, color = "I", "81"
+	case analysis.SymType:
+		letter, color = "T", "81"
+	case analysis.SymConst:
+		letter, color = "c", "214"
+	case analysis.SymVar:
+		letter, color = "v", "250"
+	case analysis.SymField:
+		letter, color = "·", "245"
+	case analysis.SymMacro:
+		letter, color = "#", "209"
+	case analysis.SymLabel:
+		letter, color = "l", "250"
+	}
+	return "\x1b[38;5;" + color + "m" + letter + "\x1b[0m"
 }
 
 // --- Distraction-Free Zen Mode Renderer ---
@@ -805,18 +830,21 @@ func (a *App) renderDebuggerBody(startRow, startCol, width, height int) ([]strin
 		tb.WriteString(styled + " ")
 		col += w + 1
 	}
-	if a.Debug != nil && a.Debug.Running {
-		addBtn("\x1b[1;48;5;94;38;5;230m ‖ c:Pause \x1b[0m", "dbg-action", "pause")
-	} else {
-		addBtn("\x1b[1;48;5;22;38;5;120m ▶ c:Cont \x1b[0m", "dbg-action", "continue")
+	// An action is told in full, or by its key alone where the panel is narrow.
+	type button struct{ style, full, key, kind, payload string }
+	actions := []button{
+		{"\x1b[1;48;5;22;38;5;120m", "▶ c:Cont", "c", "dbg-action", "continue"},
+		{"\x1b[48;5;237;38;5;81m", "↷ n:Next", "n", "dbg-action", "over"},
+		{"\x1b[48;5;237;38;5;81m", "↓ s:Step", "s", "dbg-action", "into"},
+		{"\x1b[48;5;237;38;5;81m", "↑ o:Out", "o", "dbg-action", "out"},
+		{"\x1b[48;5;237;38;5;117m", "⇥ C:Cursor", "C", "dbg-action", "runtocursor"},
+		{"\x1b[48;5;237;38;5;214m", "↶ r:Back", "r", "dbg-action", "back"},
+		{"\x1b[48;5;237;38;5;196m", "● b:Brk", "b", "dbg-action", "break"},
+		{"\x1b[48;5;52;38;5;203m", "■ x:Stop", "x", "dbg-action", "stop"},
 	}
-	addBtn("\x1b[48;5;237;38;5;81m ↷ n:Next \x1b[0m", "dbg-action", "over")
-	addBtn("\x1b[48;5;237;38;5;81m ↓ s:Step \x1b[0m", "dbg-action", "into")
-	addBtn("\x1b[48;5;237;38;5;81m ↑ o:Out \x1b[0m", "dbg-action", "out")
-	addBtn("\x1b[48;5;237;38;5;117m ⇥ C:Cursor \x1b[0m", "dbg-action", "runtocursor")
-	addBtn("\x1b[48;5;237;38;5;214m ↶ r:Back \x1b[0m", "dbg-action", "back")
-	addBtn("\x1b[48;5;237;38;5;196m ● b:Brk \x1b[0m", "dbg-action", "break")
-	addBtn("\x1b[48;5;52;38;5;203m ■ x:Stop \x1b[0m", "dbg-action", "stop")
+	if a.Debug != nil && a.Debug.Running {
+		actions[0] = button{"\x1b[1;48;5;94;38;5;230m", "‖ c:Pause", "c", "dbg-action", "pause"}
+	}
 
 	activeView := "stack"
 	consoleLabel := "Console"
@@ -826,13 +854,34 @@ func (a *App) renderDebuggerBody(startRow, startCol, width, height int) ([]strin
 			consoleLabel = "Console(" + a.Debug.BackendName + ")"
 		}
 	}
-	for _, sv := range []struct{ id, label string }{
+	views := []struct{ id, label string }{
 		{"stack", "Stack+Vars"},
 		{"vars", "Tree Vars"},
 		{"goroutines", "Goroutines"},
 		{"watches", "Watches"},
 		{"console", consoleLabel},
-	} {
+	}
+	// The views must all be in sight: they are reached by a click, and one of them is the
+	// active one. The actions have their keys, which the frame of the editor names as well.
+	viewsWidth, fullWidth, keysWidth := 0, 0, 0
+	for _, v := range views {
+		viewsWidth += VisibleWidth(v.label) + 3
+	}
+	for _, b := range actions {
+		fullWidth += VisibleWidth(b.full) + 3
+		keysWidth += VisibleWidth(b.key) + 3
+	}
+	switch {
+	case fullWidth+viewsWidth <= width:
+		for _, b := range actions {
+			addBtn(b.style+" "+b.full+" \x1b[0m", b.kind, b.payload)
+		}
+	case keysWidth+viewsWidth <= width:
+		for _, b := range actions {
+			addBtn(b.style+" "+b.key+" \x1b[0m", b.kind, b.payload)
+		}
+	}
+	for _, sv := range views {
 		st := "\x1b[48;5;236;38;5;250m " + sv.label + " \x1b[0m"
 		if activeView == sv.id {
 			st = "\x1b[1;48;5;62;38;5;231m " + sv.label + " \x1b[0m"
