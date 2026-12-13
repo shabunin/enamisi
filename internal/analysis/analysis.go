@@ -61,17 +61,19 @@ type QuickFix struct {
 	Title       string
 	Line        int // 1-indexed
 	Replacement string
-	// Was is what the fix replaces: whole lines. If it is empty, the fix replaces one line.
-	Was string
+	// Was is what the fix replaces: whole lines. If it is empty and hasWas is false, the fix replaces one line.
+	Was    string
+	hasWas bool
 }
 
 // Apply returns lines with the fix applied. It fails if they have changed since it was made.
 func (f *QuickFix) Apply(lines []string) ([]string, bool) {
 	first, n := f.Line-1, 1
-	if f.Was != "" {
+	checkWas := f.hasWas || f.Was != ""
+	if checkWas {
 		n = strings.Count(f.Was, "\n") + 1
 	}
-	if first < 0 || first+n > len(lines) || f.Was != "" && strings.Join(lines[first:first+n], "\n") != f.Was {
+	if first < 0 || first+n > len(lines) || checkWas && strings.Join(lines[first:first+n], "\n") != f.Was {
 		return lines, false
 	}
 	return slices.Replace(slices.Clone(lines), first, first+n, strings.Split(f.Replacement, "\n")...), true

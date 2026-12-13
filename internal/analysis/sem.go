@@ -119,6 +119,10 @@ func InvalidateGo(root string) {
 // goSnapshot returns the project as the type checker should see it: the files on disk, with
 // overlays and the given content of file in their place. It is nil for anything but Go on disk.
 func goSnapshot(fsys fs.FileSystem, root, file, src string, overlays map[string]string) *gosem.Snapshot {
+	return goSnapshotOpt(fsys, root, file, src, true, overlays)
+}
+
+func goSnapshotOpt(fsys fs.FileSystem, root, file, src string, haveSrc bool, overlays map[string]string) *gosem.Snapshot {
 	if file == "" || DetectLang(file) != LangGo || (fsys != nil && !fsys.IsOS()) || !filepath.IsAbs(file) {
 		return nil
 	}
@@ -129,7 +133,7 @@ func goSnapshot(fsys fs.FileSystem, root, file, src string, overlays map[string]
 	for p, content := range overlays {
 		ov[p] = strings.ReplaceAll(content, "\r\n", "\n")
 	}
-	if src != "" {
+	if haveSrc {
 		ov[file] = strings.ReplaceAll(src, "\r\n", "\n")
 	}
 	return GoEngine(root).Snapshot(ov)
@@ -143,7 +147,8 @@ func (s Sem) goSnap(file, src string) *gosem.Snapshot {
 // that was just opened; call it off the UI thread.
 func WarmGo(fsys fs.FileSystem, root string, files []string, overlays map[string]string) {
 	for _, fp := range files {
-		if snap := goSnapshot(fsys, root, fp, overlays[fp], overlays); snap != nil {
+		src, haveSrc := overlays[fp]
+		if snap := goSnapshotOpt(fsys, root, fp, src, haveSrc, overlays); snap != nil {
 			_ = snap.Warm(fp)
 		}
 	}
@@ -612,7 +617,7 @@ func linesFix(title, content, next string) *QuickFix {
 		}
 	}
 	return &QuickFix{Title: title, Line: first + 1, Replacement: strings.Join(newLines[first:len(newLines)-tail], "\n"),
-		Was: strings.Join(oldLines[first:len(oldLines)-tail], "\n")}
+		Was: strings.Join(oldLines[first:len(oldLines)-tail], "\n"), hasWas: true}
 }
 
 // RefactorResult is what a refactoring changes: the new content of files, and the files among

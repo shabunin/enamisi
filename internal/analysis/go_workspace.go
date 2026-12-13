@@ -27,7 +27,9 @@ func AnalyzeGoFiles(fsys fs.FileSystem, projectRoot string, files []string, over
 	sort.Strings(dirs)
 	var notLoaded []string
 	for _, dir := range dirs {
-		snap := goSnapshot(fsys, projectRoot, byDir[dir], overrides[byDir[dir]], overrides)
+		// A file without unsaved changes has no entry in overrides, and is read from the disk.
+		src, haveSrc := overrides[byDir[dir]]
+		snap := goSnapshotOpt(fsys, projectRoot, byDir[dir], src, haveSrc, overrides)
 		if snap == nil {
 			continue
 		}

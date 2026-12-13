@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"charm-ide/internal/fs"
 )
 
 // goProblems returns what the editor shows for a lone Go file while it is typed: its syntax
@@ -546,5 +548,35 @@ func main() { live() }
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A clean package has no problems, with or without the unsaved content of one of its files. A
+// file that is not in the overrides is read from the disk, and not taken for an empty one.
+func TestAnalyzeGoFilesCleanPackage(t *testing.T) {
+	root := t.TempDir()
+	aSrc := "package m\n\nfunc X() int { return 1 }\n"
+	bSrc := "package m\n\nfunc Y() int { return X() }\n"
+	a, b := filepath.Join(root, "a.go"), filepath.Join(root, "b.go")
+	for name, content := range map[string]string{filepath.Join(root, "go.mod"): "module m\n\ngo 1.22\n", a: aSrc, b: bSrc} {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, overrides := range map[string]map[string]string{
+		"no overrides":     nil,
+		"only b.go edited": {b: bSrc},
+	} {
+		// The packages are loaded first: what is not loaded yet is not checked at all.
+		WarmGo(fs.NewOSFS(), root, []string{a, b}, overrides)
+		found, notLoaded := AnalyzeGoFiles(fs.NewOSFS(), root, []string{a, b}, overrides)
+		if len(notLoaded) > 0 {
+			t.Fatalf("%s: not checked, as not loaded: %v", name, notLoaded)
+		}
+		for fp, list := range found {
+			if len(list) > 0 {
+				t.Errorf("%s: %s: %d problems in a clean package, first: %+v", name, filepath.Base(fp), len(list), list[0])
+			}
+		}
 	}
 }

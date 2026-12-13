@@ -23,7 +23,9 @@ type RenameResult struct {
 // would make a name refer to something else, is refused.
 func RenameGo(fsys fs.FileSystem, projectRoot string, _ []string, overrides map[string]string, filePath string, line, col int, oldName, newName string) (RenameResult, error) {
 	var none RenameResult
-	snap := goSnapshot(fsys, projectRoot, filePath, overrides[filePath], overrides)
+	// A file without unsaved changes has no entry in overrides, and is read from the disk.
+	src, haveSrc := overrides[filePath]
+	snap := goSnapshotOpt(fsys, projectRoot, filePath, src, haveSrc, overrides)
 	if snap == nil {
 		return none, errors.New("the file has to be saved first")
 	}

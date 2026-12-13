@@ -341,10 +341,16 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 		}
 
 	default:
+		if !isSafeScratchExt(k) {
+			return "", fmt.Errorf("invalid scratch kind %q", kind)
+		}
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			return "", err
 		}
 		filePath = filepath.Join(root, "scratch."+k)
+		if filepath.Dir(filePath) != filepath.Clean(root) {
+			return "", fmt.Errorf("invalid scratch kind %q", kind)
+		}
 		defaultContent = initialSelection
 	}
 
@@ -375,6 +381,19 @@ func indentLines(s, prefix string) string {
 		lines[i] = prefix + l
 	}
 	return strings.Join(lines, "\n")
+}
+
+func isSafeScratchExt(k string) bool {
+	if k == "" || len(k) > 24 {
+		return false
+	}
+	for i := 0; i < len(k); i++ {
+		c := k[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // --- 3. Real Workspace TODO / FIXME Scanner & Persistent Bookmarks ---

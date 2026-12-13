@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -111,5 +112,25 @@ func TestOutlineOfAFileThatIsBeingTyped(t *testing.T) {
 	}
 	if got := FindRunTargets("/tmp/typed.go", src); len(got) == 0 {
 		t.Error("no run target in a file with an open call")
+	}
+}
+
+func TestScratchFileRejectsPathTraversal(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(victim, []byte("safe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"x/../../victim", "../evil", "a/b", `a\b`, "..", ".hidden"} {
+		if p, err := CreateOrOpenScratchFile(bad, "overwritten"); err == nil {
+			t.Fatalf("kind %q unexpectedly succeeded with path %q", bad, p)
+		}
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "safe" {
+		t.Fatalf("victim was modified: %q", b)
+	}
+	p, err := CreateOrOpenScratchFile("sql", "SELECT 1;")
+	if err != nil || filepath.Base(p) != "scratch.sql" {
+		t.Fatalf("valid custom scratch kind failed: %q (%v)", p, err)
 	}
 }
