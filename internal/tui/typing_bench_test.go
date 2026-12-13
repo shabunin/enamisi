@@ -38,6 +38,89 @@ func typingSource(kind string, lines int) string {
 	return b.String()
 }
 
+// openForTyping opens a file of a kind and a size with the cursor on a new line in its middle,
+// and gives what types the next key there and tells how long the key took.
+func openForTyping(b *testing.B, kind string, lines int) (*App, func(i int) time.Duration) {
+	root := b.TempDir()
+	fp := filepath.Join(root, "main."+kind)
+	if err := os.WriteFile(fp, []byte(typingSource(kind, lines)), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	if kind == "go" {
+		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+			b.Fatal(err)
+		}
+	}
+	app := NewApp(fs.NewOSFS(), 160, 48, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+	buf := app.ActiveBuffer()
+	if buf == nil || len(buf.Lines) < lines/2 {
+		b.Fatal("the file is not open")
+	}
+	buf.Cursor = editor.Pos{Line: len(buf.Lines) / 2}
+	app.HandleKey("o")
+	drain := func() {
+		for {
+			select {
+			case fn := <-app.Events:
+				fn()
+			default:
+				return
+			}
+		}
+	}
+	return app, func(i int) time.Duration {
+		k := "x"
+		if i%8 == 7 {
+			k = " "
+		}
+		start := time.Now()
+		app.HandleKey(k)
+		d := time.Since(start)
+		drain() // what the background sends back is not part of the key
+		return d
+	}
+}
+
+// BenchmarkKeyCheckedAtOnce types in Go files that are analyzed whole at each key, whatever
+// that takes: what the analysis of a file costs a key before the file is found heavy and its
+// analysis waits for a pause. BenchmarkTypingBySize measures the one or the other, as it falls.
+// The line being typed is one that does not parse yet, or a comment.
+//
+//	go test ./internal/tui/ -run '^$' -bench KeyCheckedAtOnce -benchtime 400x
+func BenchmarkKeyCheckedAtOnce(b *testing.B) {
+	wasA, wasG := slowAnalysis, slowGoCheck
+	slowAnalysis, slowGoCheck = time.Hour, time.Hour
+	defer func() { slowAnalysis, slowGoCheck = wasA, wasG }()
+	for _, lines := range []int{250, 1000, 4000} {
+		for _, text := range []string{"broken", "valid"} {
+			b.Run(fmt.Sprintf("go/%d/%s", lines, text), func(b *testing.B) {
+				app, key := openForTyping(b, "go", lines)
+				if text == "valid" { // a comment: the file parses at each key
+					app.HandleKey("/")
+					app.HandleKey("/")
+				}
+				for i := 0; i < 16; i++ {
+					key(i)
+				}
+				took := make([]time.Duration, 0, b.N)
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					took = append(took, key(i))
+				}
+				b.StopTimer()
+				slices.Sort(took)
+				us := func(d time.Duration) float64 { return float64(d.Microseconds()) }
+				b.ReportMetric(us(took[len(took)/2]), "p50-µs")
+				b.ReportMetric(us(took[len(took)*99/100]), "p99-µs")
+				b.ReportMetric(0, "ns/op")
+				app.StopStatusTicker()
+				app.CloseTerminals()
+			})
+		}
+	}
+}
+
 // BenchmarkTypingBySize types in the middle of files of growing size with the thresholds of a
 // real session, and reports what a key costs: the median, the 99th percentile and the worst;
 // the worst of the first keys, which find out how heavy the file is; how long the editor is
@@ -53,45 +136,7 @@ func BenchmarkTypingBySize(b *testing.B) {
 	for _, kind := range []string{"txt", "go", "c", "py"} {
 		for _, lines := range []int{1000, 10000, 100000} {
 			b.Run(fmt.Sprintf("%s/%d", kind, lines), func(b *testing.B) {
-				root := b.TempDir()
-				fp := filepath.Join(root, "main."+kind)
-				if err := os.WriteFile(fp, []byte(typingSource(kind, lines)), 0o644); err != nil {
-					b.Fatal(err)
-				}
-				if kind == "go" {
-					if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
-						b.Fatal(err)
-					}
-				}
-				app := NewApp(fs.NewOSFS(), 160, 48, OutputCallbacks{Write: func(string) {}}, root)
-				app.OpenFile(fp)
-				buf := app.ActiveBuffer()
-				if buf == nil || len(buf.Lines) < lines/2 {
-					b.Fatal("the file is not open")
-				}
-				buf.Cursor = editor.Pos{Line: len(buf.Lines) / 2}
-				app.HandleKey("o")
-				drain := func() {
-					for {
-						select {
-						case fn := <-app.Events:
-							fn()
-						default:
-							return
-						}
-					}
-				}
-				key := func(i int) time.Duration {
-					k := "x"
-					if i%8 == 7 {
-						k = " "
-					}
-					start := time.Now()
-					app.HandleKey(k)
-					d := time.Since(start)
-					drain() // what the background sends back is not part of the key
-					return d
-				}
+				app, key := openForTyping(b, kind, lines)
 				// The first keys find out how heavy the file is, as in a session.
 				var first time.Duration
 				for i := 0; i < 16; i++ {

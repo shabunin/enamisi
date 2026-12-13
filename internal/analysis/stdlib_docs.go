@@ -653,7 +653,7 @@ func parseStdlibPackageDir(dir, importPath string) ([]Symbol, string) {
 					Kind:      kind,
 					Package:   pkgName,
 					Receiver:  recvType,
-					Signature: formatFuncSignature(fset, d),
+					Signature: formatFuncSignature(d),
 					Doc:       doc,
 					FilePath:  filepath.ToSlash(fp),
 					Line:      pos.Line,

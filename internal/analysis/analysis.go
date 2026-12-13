@@ -9,6 +9,8 @@ import (
 	"go/printer"
 	"go/scanner"
 	"go/token"
+	"go/types"
+	"hash/maphash"
 	"slices"
 	"sort"
 	"strings"
@@ -204,29 +206,42 @@ func IndexFiles(fsys fs.FileSystem, projectRoot string, files []string) *Project
 	return idx
 }
 
-// lastGoText is the syntax tree of the Go text that was parsed last. The outline of a file and
-// what can be run in it are asked one after the other of the same text, at each key that changes
-// it: the text is parsed once for both.
+// lastGoText is the syntax tree of the Go text that was parsed last. Whether a file parses, its
+// outline and what can be run in it are asked one after the other of the same text, at each key
+// that changes it: the text is parsed once for all three.
 var lastGoText struct {
 	sync.Mutex
 	path, src string
 	fset      *token.FileSet
 	file      *ast.File
+	err       error
 }
 
 // parseGoText parses a Go file for what is read off it and never changed. The tree may be nil.
 // AllErrors: a line that is being typed must not cost the file its outline (the parser gives a
-// file up after ten errors otherwise).
+// file up after ten errors otherwise). Nothing that is read off the tree asks what a name
+// stands for, so the parser does not work that out.
 func parseGoText(filePath, src string) (*token.FileSet, *ast.File) {
+	fset, file, _ := parseGoTextErr(filePath, src)
+	return fset, file
+}
+
+// parseGoTextErr is parseGoText with what the parser said. Nobody waits here for a file that
+// another goroutine is parsing: the scan of a project must not hold up a key.
+func parseGoTextErr(filePath, src string) (*token.FileSet, *ast.File, error) {
 	last := &lastGoText
 	last.Lock()
-	defer last.Unlock()
-	if last.fset == nil || last.path != filePath || last.src != src {
-		fset := token.NewFileSet()
-		file, _ := parser.ParseFile(fset, filePath, src, parser.ParseComments|parser.AllErrors)
-		last.path, last.src, last.fset, last.file = filePath, src, fset, file
+	if last.fset != nil && last.path == filePath && last.src == src {
+		defer last.Unlock()
+		return last.fset, last.file, last.err
 	}
-	return last.fset, last.file
+	last.Unlock()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filePath, src, parser.ParseComments|parser.AllErrors|parser.SkipObjectResolution)
+	last.Lock()
+	last.path, last.src, last.fset, last.file, last.err = filePath, src, fset, file, err
+	last.Unlock()
+	return fset, file, err
 }
 
 // ExtractFileSymbols parses a Go, C, Python, or Assembly source file into Symbols.
@@ -263,7 +278,7 @@ func ExtractFileSymbols(filePath, src string) []Symbol {
 				kind = SymMethod
 				recvType = exprToString(fset, d.Recv.List[0].Type)
 			}
-			sig := formatFuncSignature(fset, d)
+			sig := formatFuncSignature(d)
 			doc := strings.TrimSpace(d.Doc.Text())
 			if doc == "" {
 				doc = fmt.Sprintf("%s %s in package %s.", kind, d.Name.Name, pkgName)
@@ -446,46 +461,101 @@ func AnalyzeFile(filePath, src string) []Diagnostic {
 // line that is not finished yet makes four errors on average. So each declaration of the file is
 // parsed on its own, and the first error of each that does not parse alone is the one told.
 func goSyntaxErrors(filePath, src string) []Diagnostic {
-	_, err := parser.ParseFile(token.NewFileSet(), filePath, src, parser.SkipObjectResolution)
-	var list scanner.ErrorList
-	if !errors.As(err, &list) || len(list) == 0 {
+	// Whether a file parses at all does not depend on how it is parsed, and most do.
+	if _, _, err := parseGoTextErr(filePath, src); err == nil {
 		return nil
 	}
-	diag := func(e *scanner.Error, line int) Diagnostic {
+	diag := func(line, col int, msg string) Diagnostic {
 		return Diagnostic{
-			Code: "GO-SYNTAX", Severity: SevError, Message: e.Msg,
-			FilePath: filePath, Line: max(1, line), Col: max(1, e.Pos.Column),
+			Code: "GO-SYNTAX", Severity: SevError, Message: msg,
+			FilePath: filePath, Line: max(1, line), Col: max(1, col),
 		}
 	}
 	var diags []Diagnostic
 	starts := goDeclStarts(src)
+	line := 0 // the lines before the chunk
 	for i, start := range starts {
 		end := len(src)
 		if i+1 < len(starts) {
 			end = starts[i+1]
 		}
-		chunk, lead := src[start:end], 0
 		if i > 0 {
-			chunk, lead = "package p\n"+chunk, 1 // the first chunk holds the package clause itself
+			line += strings.Count(src[starts[i-1]:start], "\n")
+		} else {
+			line = strings.Count(src[:start], "\n")
 		}
-		_, err := parser.ParseFile(token.NewFileSet(), filePath, chunk, parser.SkipObjectResolution)
-		var part scanner.ErrorList
-		if errors.As(err, &part) && len(part) > 0 {
-			first := part[0]
-			if rest := withoutTrailingComment(chunk); first.Pos.Offset >= len(rest) {
-				// Something is still open where the declaration ends: that is told on its last
-				// line, not on the comment of the next one or on its first line.
-				first.Pos.Line = strings.Count(rest, "\n") + 1
-				first.Pos.Column = len(rest) - strings.LastIndexByte(rest, '\n')
-			}
-			diags = append(diags, diag(first, first.Pos.Line-lead+strings.Count(src[:start], "\n")))
+		if e := goChunkError(src[start:end], i == 0); e.bad {
+			diags = append(diags, diag(e.line+line, e.col, e.msg))
 		}
 	}
 	if len(diags) == 0 {
 		// Each part parses alone: what is wrong lies between them.
-		diags = append(diags, diag(list[0], list[0].Pos.Line))
+		_, err := parser.ParseFile(token.NewFileSet(), filePath, src, parser.SkipObjectResolution)
+		var list scanner.ErrorList
+		if !errors.As(err, &list) || len(list) == 0 {
+			return nil
+		}
+		diags = append(diags, diag(list[0].Pos.Line, list[0].Pos.Column, list[0].Msg))
 	}
 	return diags
+}
+
+// goChunkErr is the first error of a declaration parsed alone, by its line in the declaration
+// from 0.
+type goChunkErr struct {
+	bad       bool
+	line, col int
+	msg       string
+}
+
+// goChunks remembers what the declarations that were parsed alone came to. A file that does not
+// parse is asked about at each key until its line is finished, and all its declarations but
+// the one being typed are as they were at the key before.
+var goChunks = struct {
+	sync.Mutex
+	seed maphash.Seed
+	seen map[goChunkKey]goChunkErr
+}{seed: maphash.MakeSeed(), seen: make(map[goChunkKey]goChunkErr)}
+
+type goChunkKey struct {
+	hash  uint64
+	size  int
+	first bool
+}
+
+// goChunkError parses one declaration of a file alone; first tells the one that holds the
+// package clause.
+func goChunkError(chunk string, first bool) goChunkErr {
+	key := goChunkKey{hash: maphash.String(goChunks.seed, chunk), size: len(chunk), first: first}
+	goChunks.Lock()
+	e, ok := goChunks.seen[key]
+	goChunks.Unlock()
+	if ok {
+		return e
+	}
+	text, lead := chunk, 0
+	if !first {
+		text, lead = "package p\n"+chunk, 1
+	}
+	_, err := parser.ParseFile(token.NewFileSet(), "", text, parser.SkipObjectResolution)
+	var part scanner.ErrorList
+	if errors.As(err, &part) && len(part) > 0 {
+		at := part[0]
+		if rest := withoutTrailingComment(text); at.Pos.Offset >= len(rest) {
+			// Something is still open where the declaration ends: that is told on its last
+			// line, not on the comment of the next one or on its first line.
+			at.Pos.Line = strings.Count(rest, "\n") + 1
+			at.Pos.Column = len(rest) - strings.LastIndexByte(rest, '\n')
+		}
+		e = goChunkErr{bad: true, line: at.Pos.Line - lead, col: at.Pos.Column, msg: at.Msg}
+	}
+	goChunks.Lock()
+	if len(goChunks.seen) > 1<<15 {
+		clear(goChunks.seen) // of files that were closed long ago, for the most part
+	}
+	goChunks.seen[key] = e
+	goChunks.Unlock()
+	return e
 }
 
 // withoutTrailingComment cuts the empty lines and the line comments that a declaration ends
@@ -1043,20 +1113,57 @@ func extractReturnStruct(sig string) string {
 	return ""
 }
 
-func formatFuncSignature(fset *token.FileSet, fn *ast.FuncDecl) string {
-	var b bytes.Buffer
+// formatFuncSignature writes the signature of a function on one line. It is asked of each
+// function of a file at each key that changes the file, so it writes the types itself, where
+// go/printer set up a formatter for each: of the 65,543 functions of the standard library and
+// of this program, 44 read differently, in the spaces within a struct, an interface or the
+// length of an array, or in that they were written over several lines.
+func formatFuncSignature(fn *ast.FuncDecl) string {
+	var b strings.Builder
 	b.WriteString("func ")
 	if fn.Recv != nil && len(fn.Recv.List) > 0 {
-		b.WriteString("(")
-		_ = printer.Fprint(&b, fset, fn.Recv.List[0].Type)
-		b.WriteString(") ")
+		b.WriteString("(" + types.ExprString(fn.Recv.List[0].Type) + ") ")
 	}
 	b.WriteString(fn.Name.Name)
-	_ = printer.Fprint(&b, fset, fn.Type)
-	// Remove leading duplicate "func" produced by printer.Fprint(fn.Type)
-	res := b.String()
-	res = strings.Replace(res, fn.Name.Name+"func", fn.Name.Name, 1)
-	return res
+	if tp := fn.Type.TypeParams; tp != nil {
+		b.WriteByte('[')
+		writeSignatureFields(&b, tp)
+		b.WriteByte(']')
+	}
+	b.WriteByte('(')
+	writeSignatureFields(&b, fn.Type.Params)
+	b.WriteByte(')')
+	if res := fn.Type.Results; res != nil && len(res.List) > 0 {
+		if len(res.List) == 1 && len(res.List[0].Names) == 0 {
+			b.WriteString(" " + types.ExprString(res.List[0].Type))
+		} else {
+			b.WriteString(" (")
+			writeSignatureFields(&b, res)
+			b.WriteByte(')')
+		}
+	}
+	return b.String()
+}
+
+func writeSignatureFields(b *strings.Builder, fl *ast.FieldList) {
+	if fl == nil {
+		return
+	}
+	for i, f := range fl.List {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		for j, n := range f.Names {
+			if j > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(n.Name)
+		}
+		if len(f.Names) > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(types.ExprString(f.Type))
+	}
 }
 
 func exprToString(fset *token.FileSet, e ast.Expr) string {

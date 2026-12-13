@@ -1179,7 +1179,7 @@ func FindImplementations(fsys fs.FileSystem, projectRoot string, idx *ProjectInd
 					FilePath:   fp,
 					Line:       pos.Line,
 					Col:        pos.Column,
-					Signature:  formatFuncSignature(fset, d),
+					Signature:  formatFuncSignature(d),
 				}
 				st := structsByName[recvName]
 				if st == nil {
