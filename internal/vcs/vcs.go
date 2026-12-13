@@ -436,7 +436,8 @@ const (
 
 // PruneLocalHistory removes the history of files that no longer exist and were last saved long
 // ago, and reports how many files' histories went. The history of a file that is still there is
-// never touched, however old; nor is one that cannot be read, unless it is as old.
+// never touched, however old; nor is one that cannot be read, unless it is as old. Nor is that
+// of a file that may come back: one of another branch, or of a volume that is not mounted.
 func PruneLocalHistory(now time.Time) int {
 	root := localHistoryRootDir()
 	buckets, err := os.ReadDir(root)
@@ -454,10 +455,10 @@ func PruneLocalHistory(now time.Time) int {
 		if err != nil {
 			continue
 		}
-		last, keep := info.ModTime(), keepGoneHistory
+		last, keep, file := info.ModTime(), keepGoneHistory, ""
 		var list []HistorySnapshot
 		if data, err := os.ReadFile(filepath.Join(dir, "index.json")); err == nil && json.Unmarshal(data, &list) == nil && len(list) > 0 {
-			file := list[0].FilePath
+			file = list[0].FilePath
 			if _, err := os.Lstat(file); err == nil || !errors.Is(err, os.ErrNotExist) {
 				continue // the file is there, or it cannot be told
 			}
@@ -470,11 +471,73 @@ func PruneLocalHistory(now time.Time) int {
 				}
 			}
 		}
-		if now.Sub(last) > keep && os.RemoveAll(dir) == nil {
+		if now.Sub(last) <= keep || file != "" && mayComeBack(file) {
+			continue
+		}
+		if os.RemoveAll(dir) == nil {
 			removed++
 		}
 	}
 	return removed
+}
+
+// mayComeBack reports whether a file that is not there may be there again without anybody
+// writing it anew: it is in a branch of its repository that is not checked out, or on a volume
+// that is not mounted. The history of such a file is kept.
+func mayComeBack(file string) bool {
+	// The nearest directory above the file that is there.
+	dir := filepath.Dir(filepath.Clean(file))
+	for {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+	// Where volumes are mounted, a directory that is missing is a volume that is not plugged in.
+	switch parent := filepath.Dir(dir); {
+	case dir == "/mnt", dir == "/media", dir == "/Volumes", dir == "/run/media", parent == "/media", parent == "/run/media":
+		return true
+	}
+	root, _, ok := findGitRoot(dir)
+	gitBin := platform.ResolveTool("git")
+	if !ok || gitBin == "" {
+		return false
+	}
+	rel, err := filepath.Rel(root, file)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	run := func(stdin string, args ...string) string {
+		cmd := exec.CommandContext(ctx, gitBin, args...)
+		cmd.Dir = root
+		cmd.Env = os.Environ()
+		cmd.Stdin = strings.NewReader(stdin)
+		platform.ConfigureProcessGroup(cmd)
+		out, _ := cmd.Output()
+		return string(out)
+	}
+	// The file at the tip of each branch, and in each stash: one question for all of them.
+	var asked strings.Builder
+	for ref := range strings.SplitSeq(run("", "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/stash"), "\n") {
+		if ref = strings.TrimSpace(ref); ref != "" {
+			asked.WriteString(ref + ":" + filepath.ToSlash(rel) + "\n")
+		}
+	}
+	if asked.Len() == 0 {
+		return false
+	}
+	for line := range strings.SplitSeq(run(asked.String(), "cat-file", "--batch-check"), "\n") {
+		if f := strings.Fields(line); len(f) == 3 && f[1] == "blob" {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizeAction(a string) string {

@@ -240,7 +240,7 @@ Slow operations run in the background.
   for open files and at the next save for the rest.
 - Unsaved edits survive a crash or a closed terminal: reopen the file and run `:recover`.
 - Every save is kept in local history (`Space H`): the last 30 of a file, and for a month after
-  the file is gone.
+  the file is gone. A file of another branch, or of a drive that is not plugged in, is not gone.
 - `u` takes back up to 2,000 changes of a file; `U` or `Ctrl+R` redoes them.
 
 ## Development

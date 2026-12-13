@@ -86,6 +86,67 @@ func TestLocalHistoryOfGoneFilesIsPruned(t *testing.T) {
 	}
 }
 
+// A file of a branch that is not checked out is not gone: its history stays, and that of a file
+// which no branch has goes.
+func TestLocalHistoryOfAFileOnAnotherBranchIsKept(t *testing.T) {
+	if !vcs.GitAvailable() {
+		t.Skip("git not installed")
+	}
+	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
+	repo := t.TempDir()
+	t.Setenv("TMPDIR", filepath.Join(repo, "tmp")) // the repository is not a temporary directory
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=CharmDev", "GIT_AUTHOR_EMAIL=dev@charm.sh",
+			"GIT_COMMITTER_NAME=CharmDev", "GIT_COMMITTER_EMAIL=dev@charm.sh",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v (%s)", args, err, string(out))
+		}
+	}
+	write := func(name string) string {
+		t.Helper()
+		fp := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(fp), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fp, []byte("package p\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return fp
+	}
+	runGit("init")
+	main := write("main.go")
+	runGit("add", ".")
+	runGit("commit", "-m", "first")
+	trunk := vcs.GitStatus(repo).Branch
+	runGit("checkout", "-b", "feature")
+	onBranch := write("feature/new.go") // its directory too is only on the branch
+	runGit("add", ".")
+	runGit("commit", "-m", "on the branch")
+	never := write("never.go") // no branch has it
+	for _, fp := range []string{main, onBranch, never} {
+		if _, err := vcs.RecordSnapshot(fp, "save", "package p // "+fp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(never); err != nil {
+		t.Fatal(err)
+	}
+	runGit("checkout", trunk)
+	if _, err := os.Stat(onBranch); err == nil {
+		t.Fatal("the file of the branch is still there, so this tests nothing")
+	}
+	n := vcs.PruneLocalHistory(time.Now().Add(40 * 24 * time.Hour))
+	if n != 1 || len(vcs.ListSnapshots(main)) == 0 || len(vcs.ListSnapshots(onBranch)) == 0 || len(vcs.ListSnapshots(never)) != 0 {
+		t.Errorf("%d went; left: main %d, on the branch %d, on no branch %d; want only the last to go",
+			n, len(vcs.ListSnapshots(main)), len(vcs.ListSnapshots(onBranch)), len(vcs.ListSnapshots(never)))
+	}
+}
+
 func TestRealGitGutterAndBlame(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
