@@ -892,7 +892,7 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		}
 		return VimAction{Status: "Already at oldest change"}
 
-	case "U": // U -> Redo (zero modifier keys)
+	case "U", "\x12": // U -> Redo (zero modifier keys); Ctrl+R too, for hands that know Vim
 		redone := 0
 		for i := 0; i < count; i++ {
 			if buf.Redo() {
@@ -1197,6 +1197,7 @@ func (v *VimState) applyOperatorRange(buf *Buffer, op byte, start, end Pos, line
 	if start == end {
 		if op == 'c' {
 			buf.PushUndo()
+			buf.coalescingInsert = true // what is typed next is the same change
 			buf.Cursor = start
 			buf.Anchor = nil
 			v.commitDot()
@@ -1232,6 +1233,7 @@ func (v *VimState) applyOperatorRange(buf *Buffer, op byte, start, end Pos, line
 		v.commitDot()
 		v.ClearPending()
 		if op == 'c' {
+			buf.coalescingInsert = true // what is typed next is the same change: one u takes both back
 			v.Mode = VimInsert
 			return VimAction{Modified: true, CopiedText: clip, Status: fmt.Sprintf(`Changed (%d chars -> "%c) -- INSERT --`, len(text), reg)}
 		}
@@ -1305,6 +1307,7 @@ func (v *VimState) applyLineRangeOperator(buf *Buffer, op byte, l1, l2 int) VimA
 		buf.Cursor = Pos{Line: l1, Col: len(indent)}
 		buf.Anchor = nil
 		buf.Dirty = true
+		buf.coalescingInsert = true
 		v.commitDot()
 		v.ClearPending()
 		v.Mode = VimInsert

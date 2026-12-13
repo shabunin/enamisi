@@ -3,6 +3,7 @@ package editor
 import (
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -187,6 +188,141 @@ func TestUndoBackToSavedIsClean(t *testing.T) {
 	}
 }
 
+// A change and what is typed in its place are one change: one u takes both back, as in Vim.
+func TestChangeIsOneUndoStep(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		keys       []string
+	}{
+		{"cc", "one two\nnext", []string{"c", "c"}},
+		{"cw", "one two\nnext", []string{"c", "w"}},
+		{"C", "one two\nnext", []string{"C"}},
+		{"s", "one two\nnext", []string{"s"}},
+		{"S", "one two\nnext", []string{"S"}},
+		{`ci"`, `say "one two"`, []string{"f", `"`, "l", "c", "i", `"`}},
+	} {
+		b, v := NewBuffer("a.txt", tc.text), NewVimState()
+		press(b, v, tc.keys...)
+		if v.Mode != VimInsert {
+			t.Errorf("%s: not inserting after it", tc.name)
+			continue
+		}
+		press(b, v, "n", "e", "w", "\x1b")
+		if b.Content() == tc.text {
+			t.Errorf("%s changed nothing", tc.name)
+		}
+		press(b, v, "u")
+		if got := b.Content(); got != tc.text {
+			t.Errorf("%s: one u left %q, want %q", tc.name, got, tc.text)
+		}
+		press(b, v, "\x12") // Ctrl+R redoes, like U
+		if got := b.Content(); got == tc.text || !strings.Contains(got, "new") {
+			t.Errorf("%s: Ctrl+R did not redo: %q", tc.name, got)
+		}
+	}
+}
+
+// Undo keeps the states it can go back to as differences. Whatever is done, each u must give
+// the very text that was there, and each U the one that was taken back.
+func TestUndoHistoryAgainstFullCopies(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	words := []string{"alpha", "beta", "", "  gamma", "delta\tepsilon", "ζ", "end"}
+	for round := 0; round < 60; round++ {
+		var lines []string
+		for i := 0; i < 1+rng.Intn(12); i++ {
+			lines = append(lines, words[rng.Intn(len(words))])
+		}
+		b := NewBuffer("a.txt", strings.Join(lines, "\n"))
+		var undo, redo []string // what a history of whole copies would hold
+		change := func() {
+			undo, redo = append(undo, b.Content()), nil
+			b.PushUndo()
+			switch at := rng.Intn(len(b.Lines)); rng.Intn(5) {
+			case 0: // a line changes
+				b.Lines[at] += words[rng.Intn(len(words))]
+			case 1: // lines come in
+				more := append([]string{}, b.Lines[:at]...)
+				for i := 0; i <= rng.Intn(3); i++ {
+					more = append(more, words[rng.Intn(len(words))])
+				}
+				b.Lines = append(more, b.Lines[at:]...)
+			case 2: // a line goes, if it is not the last one
+				if len(b.Lines) > 1 {
+					b.Lines = append(b.Lines[:at:at], b.Lines[at+1:]...)
+				}
+			case 3: // the whole text is another one
+				b.Lines = []string{words[rng.Intn(len(words))], "x", words[rng.Intn(len(words))]}
+			case 4: // nothing changes after all
+			}
+			b.Dirty = true
+			b.Clamp()
+		}
+		for step := 0; step < 200; step++ {
+			switch k := rng.Intn(10); {
+			case k < 5:
+				change()
+			case k < 8:
+				if len(undo) == 0 {
+					if b.Undo() {
+						t.Fatalf("round %d step %d: undid with nothing to undo", round, step)
+					}
+					continue
+				}
+				redo = append(redo, b.Content())
+				want := undo[len(undo)-1]
+				undo = undo[:len(undo)-1]
+				if !b.Undo() || b.Content() != want {
+					t.Fatalf("round %d step %d: undo gave %q, want %q", round, step, b.Content(), want)
+				}
+			default:
+				if len(redo) == 0 {
+					if b.Redo() {
+						t.Fatalf("round %d step %d: redid with nothing to redo", round, step)
+					}
+					continue
+				}
+				undo = append(undo, b.Content())
+				want := redo[len(redo)-1]
+				redo = redo[:len(redo)-1]
+				if !b.Redo() || b.Content() != want {
+					t.Fatalf("round %d step %d: redo gave %q, want %q", round, step, b.Content(), want)
+				}
+			}
+			if len(b.UndoStack) != len(undo) || len(b.RedoStack) != len(redo) {
+				t.Fatalf("round %d step %d: %d to undo and %d to redo, want %d and %d", round, step, len(b.UndoStack), len(b.RedoStack), len(undo), len(redo))
+			}
+		}
+	}
+}
+
+// A long history of small changes to a large file holds the file once, not once for each change.
+func TestUndoHistoryOfALargeFileIsSmall(t *testing.T) {
+	b := NewBuffer("big.txt", strings.Repeat("a line of a large file\n", 20000))
+	for i := 0; i < maxUndo+50; i++ {
+		b.PushUndo()
+		b.Lines[i%len(b.Lines)] += "!"
+		b.Dirty = true
+	}
+	if len(b.UndoStack) != maxUndo {
+		t.Fatalf("%d changes can be taken back, want %d", len(b.UndoStack), maxUndo)
+	}
+	held := 0
+	for _, s := range b.UndoStack {
+		held += len(s.lines) + len(s.mid)
+	}
+	if held > 2*len(b.Lines) {
+		t.Errorf("the history holds %d lines for a file of %d", held, len(b.Lines))
+	}
+	for i := 0; i < maxUndo; i++ {
+		if !b.Undo() {
+			t.Fatalf("undo %d failed", i)
+		}
+	}
+	if got := strings.Count(b.Content(), "!"); got != 50 {
+		t.Errorf("after every undo %d changes are left, want the 50 oldest", got)
+	}
+}
+
 // TestVimRandomKeys checks that no key sequence panics, corrupts UTF-8, or leaves the cursor out of range.
 func TestVimRandomKeys(t *testing.T) {
 	keys := strings.Split("h j k l w b e W B E 0 $ ^ x X s S D C d c y p P J ~ u U . v V o O i a A I > < { } ( % G t T r m ' \" ; , 2 3 [ z д 日 😀", " ")
@@ -232,4 +368,60 @@ func checkInvariants(b *Buffer) error {
 		return fmt.Errorf("cursor %+v inside a rune of %q", c, ln)
 	}
 	return nil
+}
+
+// Content is kept between two changes, and is never that of lines as they were: whichever way
+// the lines change, in place or as a new slice, and in a copy of the buffer as well.
+func TestContentFollowsTheLines(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	b := NewBuffer("a.txt", "one\ntwo\nthree\nfour")
+	check := func(what string) {
+		t.Helper()
+		if got, want := b.Content(), strings.Join(b.Lines, "\n"); got != want {
+			t.Fatalf("after %s: content %q, lines %q", what, got, want)
+		}
+	}
+	check("opening")
+	for i := 0; i < 2000; i++ {
+		at := rng.Intn(len(b.Lines))
+		switch rng.Intn(7) {
+		case 0:
+			b.Lines[at] += "x" // in place
+			check("a line changed in place")
+		case 1:
+			b.Lines = append(b.Lines[:at:at], append([]string{"new"}, b.Lines[at:]...)...)
+			check("a line put in")
+		case 2:
+			if len(b.Lines) > 1 {
+				b.Lines = append(b.Lines[:at], b.Lines[at+1:]...) // the same array, shorter
+				check("a line taken out")
+			}
+		case 3:
+			b.Cursor = Pos{Line: at, Col: len(b.Lines[at])}
+			b.InsertChar("é")
+			check("a letter typed")
+		case 4:
+			b.Cursor = Pos{Line: at}
+			b.InsertNewline()
+			check("a line broken")
+		case 5:
+			if rng.Intn(2) == 0 {
+				b.Undo()
+			} else {
+				b.Redo()
+			}
+			check("undo or redo")
+		case 6:
+			other := *b // a copy that goes its own way
+			other.Lines = slices.Clone(b.Lines)
+			other.Lines[at] = "elsewhere"
+			if got, want := other.Content(), strings.Join(other.Lines, "\n"); got != want {
+				t.Fatalf("a copy: content %q, lines %q", got, want)
+			}
+			check("a copy changed")
+		}
+		if a, c := b.Content(), b.Content(); a != c {
+			t.Fatal("asked twice, two answers")
+		}
+	}
 }

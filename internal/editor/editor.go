@@ -3,6 +3,7 @@ package editor
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -14,10 +15,75 @@ type Pos struct {
 	Col  int
 }
 
-// Snapshot stores a reversible buffer state for Undo/Redo.
+// maxUndo is how many changes of a buffer can be taken back.
+const maxUndo = 2000
+
+// Snapshot is a state of a buffer that Undo or Redo can go back to. Only the newest of a stack
+// holds all its lines; an older one holds what it differs in from the one that follows it, which
+// is a line or two for most changes: a long history then costs little, in a large file too.
 type Snapshot struct {
-	Content string
-	Cursor  Pos
+	Cursor Pos
+	lines  []string // all the lines; nil in one that is kept as a difference
+	// As a difference from the lines of the next snapshot: the first prefix and the last suffix
+	// of those, with mid between them.
+	prefix, suffix int
+	mid            []string
+	packed         bool
+}
+
+// pack keeps s as its difference from next, the lines of the snapshot that follows it.
+func (s *Snapshot) pack(next []string) {
+	limit := min(len(s.lines), len(next))
+	p := 0
+	for p < limit && s.lines[p] == next[p] {
+		p++
+	}
+	q := 0
+	for q < limit-p && s.lines[len(s.lines)-1-q] == next[len(next)-1-q] {
+		q++
+	}
+	s.prefix, s.suffix = p, q
+	s.mid = append([]string(nil), s.lines[p:len(s.lines)-q]...) // a copy: the rest can be let go
+	s.lines, s.packed = nil, true
+}
+
+// unpack makes s whole again from next, the lines it was packed against.
+func (s *Snapshot) unpack(next []string) {
+	if !s.packed {
+		return
+	}
+	lines := make([]string, 0, s.prefix+len(s.mid)+s.suffix)
+	lines = append(lines, next[:s.prefix]...)
+	lines = append(lines, s.mid...)
+	lines = append(lines, next[len(next)-s.suffix:]...)
+	s.lines, s.mid, s.packed = lines, nil, false
+}
+
+// pushSnapshot puts the state (lines, cursor) on a stack, as its newest.
+func pushSnapshot(stack []Snapshot, lines []string, cursor Pos) []Snapshot {
+	top := Snapshot{Cursor: cursor, lines: append([]string(nil), lines...)}
+	if n := len(stack); n > 0 {
+		stack[n-1].pack(top.lines)
+	}
+	stack = append(stack, top)
+	if over := len(stack) - maxUndo; over > 0 {
+		// The oldest go: each is told by the one after it, so none of the others needs them.
+		n := copy(stack, stack[over:])
+		clear(stack[n:])
+		stack = stack[:n]
+	}
+	return stack
+}
+
+// popSnapshot takes the newest state off a stack, which must not be empty.
+func popSnapshot(stack []Snapshot) ([]Snapshot, Snapshot) {
+	top := stack[len(stack)-1]
+	stack[len(stack)-1] = Snapshot{}
+	stack = stack[:len(stack)-1]
+	if n := len(stack); n > 0 {
+		stack[n-1].unpack(top.lines)
+	}
+	return stack, top
 }
 
 // VimMode represents the active modal state when VimEnabled is true.
@@ -55,7 +121,9 @@ type Buffer struct {
 	Folds            []Fold   // the blocks that are closed, in order and apart from each other
 	foldLines        []string // the lines as they were when the folds were last put right
 	coalescingInsert bool
-	saved            string // content as of the last load or save, used to recompute Dirty on undo
+	saved            string   // content as of the last load or save, used to recompute Dirty on undo
+	joined           string   // Content, as it was last asked for
+	joinedOf         []string // the lines joined holds
 }
 
 // NewBuffer initializes an editor buffer from source text.
@@ -114,9 +182,17 @@ func (b *Buffer) Reload(raw string) {
 	b.MarkSaved()
 }
 
-// Content joins buffer lines into a single string.
+// Content joins buffer lines into a single string. Asked again of lines that did not change,
+// it answers with the same string: a key asks many times, and a large file is slow to join.
+// Whether they changed is told by comparing them, which for a line that was not touched is a
+// comparison of two addresses.
 func (b *Buffer) Content() string {
-	return strings.Join(b.Lines, "\n")
+	if b.joinedOf != nil && slices.Equal(b.Lines, b.joinedOf) {
+		return b.joined
+	}
+	b.joined = strings.Join(b.Lines, "\n")
+	b.joinedOf = slices.Clone(b.Lines) // not the old one written over: a copy of the buffer may hold it
+	return b.joined
 }
 
 // Clamp keeps cursor inside valid buffer bounds and aligned to a UTF-8 rune boundary.
@@ -234,14 +310,20 @@ func (b *Buffer) pushUndoCoalesced() {
 }
 
 func (b *Buffer) pushUndoSnapshot() {
-	b.UndoStack = append(b.UndoStack, Snapshot{
-		Content: b.Content(),
-		Cursor:  b.Cursor,
-	})
-	if len(b.UndoStack) > 120 {
-		b.UndoStack = b.UndoStack[len(b.UndoStack)-120:]
-	}
+	b.UndoStack = pushSnapshot(b.UndoStack, b.Lines, b.Cursor)
 	b.RedoStack = nil
+}
+
+// restore makes the buffer what a snapshot says, whose lines the buffer may keep.
+func (b *Buffer) restore(to Snapshot) {
+	b.Lines = to.lines
+	if len(b.Lines) == 0 {
+		b.Lines = []string{""}
+	}
+	b.Cursor = to.Cursor
+	b.Anchor = nil
+	b.Dirty = b.Content() != b.saved
+	b.Clamp()
 }
 
 // ReplaceAll replaces the entire buffer content as a single undoable step (used by gofmt / goimports).
@@ -265,14 +347,10 @@ func (b *Buffer) Undo() bool {
 	if len(b.UndoStack) == 0 {
 		return false
 	}
-	b.RedoStack = append(b.RedoStack, Snapshot{Content: b.Content(), Cursor: b.Cursor})
-	prev := b.UndoStack[len(b.UndoStack)-1]
-	b.UndoStack = b.UndoStack[:len(b.UndoStack)-1]
-	b.Lines = strings.Split(prev.Content, "\n")
-	b.Cursor = prev.Cursor
-	b.Anchor = nil
-	b.Dirty = prev.Content != b.saved
-	b.Clamp()
+	b.RedoStack = pushSnapshot(b.RedoStack, b.Lines, b.Cursor)
+	var prev Snapshot
+	b.UndoStack, prev = popSnapshot(b.UndoStack)
+	b.restore(prev)
 	return true
 }
 
@@ -282,14 +360,10 @@ func (b *Buffer) Redo() bool {
 	if len(b.RedoStack) == 0 {
 		return false
 	}
-	b.UndoStack = append(b.UndoStack, Snapshot{Content: b.Content(), Cursor: b.Cursor})
-	next := b.RedoStack[len(b.RedoStack)-1]
-	b.RedoStack = b.RedoStack[:len(b.RedoStack)-1]
-	b.Lines = strings.Split(next.Content, "\n")
-	b.Cursor = next.Cursor
-	b.Anchor = nil
-	b.Dirty = next.Content != b.saved
-	b.Clamp()
+	b.UndoStack = pushSnapshot(b.UndoStack, b.Lines, b.Cursor)
+	var next Snapshot
+	b.RedoStack, next = popSnapshot(b.RedoStack)
+	b.restore(next)
 	return true
 }
 

@@ -15,7 +15,8 @@ import (
 	"charm-ide/internal/format"
 )
 
-// maxEditableBytes caps what is loaded into an editor buffer (undo keeps full snapshots).
+// maxEditableBytes caps what is loaded into an editor buffer: every key makes the whole of it anew
+// for the checks.
 const maxEditableBytes = 16 << 20
 
 // diskStamp identifies the on-disk version of an open file.
