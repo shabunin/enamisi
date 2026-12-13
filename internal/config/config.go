@@ -1,12 +1,14 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -217,12 +219,17 @@ func ProjectPath(projectRoot string) string {
 
 // LoadResult tracks loaded Config plus which files were read.
 type LoadResult struct {
-	Config        Config
+	Config Config
+	// Global is the defaults with the user's own file over them, without the project's: what
+	// is saved back to the user's file.
+	Global        Config
 	GlobalPath    string
 	GlobalLoaded  bool
 	ProjectPath   string
 	ProjectLoaded bool
-	Err           error
+	// ProjectKeys are the settings the project's file sets, sorted.
+	ProjectKeys []string
+	Err         error
 }
 
 // Load reads defaults, overlays the global user config file if it exists,
@@ -241,6 +248,8 @@ func Load(projectRoot string) LoadResult {
 			res.GlobalLoaded = true
 		}
 	}
+	res.Global = res.Config
+	res.Global.Normalize()
 
 	if res.ProjectPath != "" && res.ProjectPath != res.GlobalPath {
 		if data, err := os.ReadFile(res.ProjectPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
@@ -249,12 +258,68 @@ func Load(projectRoot string) LoadResult {
 				res.Err = fmt.Errorf("parse %s: %w", res.ProjectPath, uerr)
 			} else {
 				res.ProjectLoaded = true
+				res.ProjectKeys = keysIn(data)
 			}
 			res.Config.TerminalShell = shell
 		}
 	}
 
 	res.Config.Normalize()
+	return res
+}
+
+// keysIn returns the settings a config file sets, by their names in Config, as the JSON decoder
+// matches them: without regard to case. terminal_shell is left out, as Load ignores it there.
+func keysIn(data []byte) []string {
+	var set map[string]json.RawMessage
+	if json.Unmarshal(data, &set) != nil {
+		return nil
+	}
+	var keys []string
+	for known := range fields(Default()) {
+		for k := range set {
+			if strings.EqualFold(k, known) && known != "terminal_shell" {
+				keys = append(keys, known)
+				break
+			}
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// fields returns each setting of c as its JSON, by its key.
+func fields(c Config) map[string]json.RawMessage {
+	data, err := json.Marshal(c)
+	if err != nil {
+		panic(err) // Config holds only strings, numbers and booleans
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		panic(err)
+	}
+	return m
+}
+
+// Changed returns the user's own settings, global, with what was changed in a session written
+// over them: each key whose value in now differs from loaded, the settings as they were when
+// last read or saved. A value that differs from global only because the project's file sets it
+// is not copied, so a project's settings do not leak into the user's file.
+func Changed(global, loaded, now Config) Config {
+	out, was, is := fields(global), fields(loaded), fields(now)
+	for k, v := range is {
+		if !bytes.Equal(v, was[k]) {
+			out[k] = v
+		}
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		panic(err)
+	}
+	res := global
+	if err := json.Unmarshal(data, &res); err != nil {
+		panic(err)
+	}
 	return res
 }
 

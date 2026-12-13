@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -268,7 +269,7 @@ func runConfigCLI(args []string) {
 	case "path":
 		fmt.Println(res.GlobalPath)
 	case "init":
-		p, err := config.EnsureFile(res.Config)
+		p, err := config.EnsureFile(res.Global) // the user's settings only, not this project's
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
@@ -305,16 +306,22 @@ func runConfigCLI(args []string) {
 		} else if len(args) >= 3 {
 			rawVal = strings.Join(args[2:], " ")
 		}
+		loaded := res.Config
 		key, val, err := res.Config.SetByKey(rawKey, rawVal)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
-		if err := config.Save(res.GlobalPath, res.Config); err != nil {
+		// Only what was set goes to the user's file, not what this project's file sets.
+		global := config.Changed(res.Global, loaded, res.Config)
+		if err := config.Save(res.GlobalPath, global); err != nil {
 			fmt.Fprintf(os.Stderr, "error saving %s: %v\n", res.GlobalPath, err)
 			os.Exit(1)
 		}
 		fmt.Printf("%s = %s (saved to %s)\n", key, val, res.GlobalPath)
+		if slices.Contains(res.ProjectKeys, key) {
+			fmt.Printf("%s sets %s too, and wins in this project\n", res.ProjectPath, key)
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "Usage: charm-ide config [show|path|init|reset|get <key>|set <key> <value>]\n")
 		os.Exit(1)

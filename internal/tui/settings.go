@@ -20,6 +20,14 @@ import (
 	"charm-ide/internal/vcs"
 )
 
+// settingsOrigin is what a save needs to write to the user's file only what the user changed,
+// and never what the project's .charm-ide.json sets.
+type settingsOrigin struct {
+	global      config.Config // the defaults and the user's own file, without the project's
+	loaded      config.Config // Settings as they were when last read or saved
+	projectKeys []string      // the settings .charm-ide.json sets
+}
+
 // loadAndApplyConfig reads global + optional project-local config files and applies them to App.
 func (a *App) loadAndApplyConfig(applyLayout bool) config.LoadResult {
 	res := config.Load(a.ProjectRoot)
@@ -27,6 +35,7 @@ func (a *App) loadAndApplyConfig(applyLayout bool) config.LoadResult {
 	a.ConfigPath = res.GlobalPath
 	a.ProjectConfigLoaded = res.ProjectLoaded
 	a.applyConfig(applyLayout)
+	a.settingsOrigin = &settingsOrigin{global: res.Global, loaded: a.Settings, projectKeys: res.ProjectKeys}
 	return res
 }
 
@@ -49,22 +58,57 @@ func (a *App) applyConfig(applyLayout bool) {
 	}
 }
 
-// saveConfig writes the current Settings to the persistent user config file.
+// saveConfig writes to the persistent user config file the settings changed since they were
+// last read or saved. The project's .charm-ide.json is never written: it is often in the
+// repository, and what it sets must not become the user's setting for every project.
 func (a *App) saveConfig() error {
 	if a.ConfigPath == "" {
 		a.ConfigPath = config.GlobalPath()
 	}
-	err := config.Save(a.ConfigPath, a.Settings)
+	o := a.settingsOrigin
+	if o == nil {
+		// Nothing was read yet, so the files as they are now are taken for what was loaded:
+		// the user's file keeps all that Settings do not change.
+		res := config.Load(a.ProjectRoot)
+		o = &settingsOrigin{global: res.Global, loaded: res.Config, projectKeys: res.ProjectKeys}
+	}
+	global := config.Changed(o.global, o.loaded, a.Settings)
+	global.Normalize()
+	err := config.Save(a.ConfigPath, global)
 	if err != nil {
 		return err
 	}
+	a.settingsOrigin = &settingsOrigin{global: global, loaded: a.Settings, projectKeys: o.projectKeys}
 	// Keep MemFS tests in sync if running against an in-memory FS
 	if a.FS != nil && !a.FS.IsOS() {
-		if data, merr := json.MarshalIndent(a.Settings, "", "  "); merr == nil {
+		if data, merr := json.MarshalIndent(global, "", "  "); merr == nil {
 			_ = a.FS.WriteFile(a.ConfigPath, string(data)+"\n")
 		}
 	}
 	return nil
+}
+
+// resetSettings puts every setting back to its default, in the session and in the user's file.
+// The user's file is made the defaults whole, not key by key: a setting that the project's file
+// happens to set to its default did not change in the session, and would be left as it was.
+func (a *App) resetSettings() {
+	a.Settings = config.Default()
+	a.applyConfig(true)
+	var projectKeys []string
+	if a.settingsOrigin != nil {
+		projectKeys = a.settingsOrigin.projectKeys
+	}
+	a.settingsOrigin = &settingsOrigin{global: config.Default(), loaded: a.Settings, projectKeys: projectKeys}
+	_ = a.saveConfig()
+}
+
+// projectSetsNote tells, for the status line, that the project's .charm-ide.json sets key, so
+// that what the user saved does not hold in this project once the settings are read again.
+func (a *App) projectSetsNote(key string) string {
+	if a.settingsOrigin == nil || !slices.Contains(a.settingsOrigin.projectKeys, key) {
+		return ""
+	}
+	return " · this project's .charm-ide.json sets it, and wins here on reload"
 }
 
 // reloadConfig reloads global + project config from disk and applies all changes live.
@@ -152,15 +196,14 @@ func (a *App) OpenConfigFile() {
 	}
 	if a.FS != nil && a.FS.IsOS() {
 		if _, err := os.Stat(p); os.IsNotExist(err) {
-			if serr := config.Save(p, a.Settings); serr != nil {
+			// Made as a save makes it: with the user's settings only, not the project's.
+			if serr := a.saveConfig(); serr != nil {
 				a.StatusMsg = "Could not create config file: " + serr.Error()
 				return
 			}
 		}
 	} else if a.FS != nil && !a.FS.Exists(p) {
-		if data, err := json.MarshalIndent(a.Settings, "", "  "); err == nil {
-			_ = a.FS.WriteFile(p, string(data)+"\n")
-		}
+		_ = a.saveConfig()
 	}
 	a.Overlay = OverlayNone
 	a.OpenFile(p)
@@ -388,7 +431,7 @@ func (a *App) executeSetCommand(arg string) {
 		a.StatusMsg = fmt.Sprintf("%s = %s (applied, save failed: %v)", key, val, serr)
 		return
 	}
-	a.StatusMsg = fmt.Sprintf("%s = %s ✓ (saved)", key, val)
+	a.StatusMsg = fmt.Sprintf("%s = %s ✓ (saved)", key, val) + a.projectSetsNote(key)
 }
 
 func (a *App) applySettingSideEffect(key string) {
@@ -537,7 +580,7 @@ func (a *App) handleSettingsKey(raw string) {
 				if serr := a.saveConfig(); serr != nil {
 					a.StatusMsg = fmt.Sprintf("%s = %s (save failed: %v)", sp.Key, val, serr)
 				} else {
-					a.StatusMsg = fmt.Sprintf("%s = %s ✓ (saved)", sp.Key, val)
+					a.StatusMsg = fmt.Sprintf("%s = %s ✓ (saved)", sp.Key, val) + a.projectSetsNote(sp.Key)
 				}
 			}
 		}
@@ -549,7 +592,7 @@ func (a *App) handleSettingsKey(raw string) {
 				if serr := a.saveConfig(); serr != nil {
 					a.StatusMsg = fmt.Sprintf("%s = %s (save failed: %v)", sp.Key, val, serr)
 				} else {
-					a.StatusMsg = fmt.Sprintf("%s = %s ✓ (saved)", sp.Key, val)
+					a.StatusMsg = fmt.Sprintf("%s = %s ✓ (saved)", sp.Key, val) + a.projectSetsNote(sp.Key)
 				}
 			}
 		}
@@ -559,13 +602,11 @@ func (a *App) handleSettingsKey(raw string) {
 			if val, err := a.Settings.ResetKey(sp.Key); err == nil {
 				a.applySettingSideEffect(sp.Key)
 				_ = a.saveConfig()
-				a.StatusMsg = fmt.Sprintf("Reset %s = %s (default)", sp.Key, val)
+				a.StatusMsg = fmt.Sprintf("Reset %s = %s (default)", sp.Key, val) + a.projectSetsNote(sp.Key)
 			}
 		}
 	case "D":
-		a.Settings = config.Default()
-		a.applyConfig(true)
-		_ = a.saveConfig()
+		a.resetSettings()
 		a.StatusMsg = "Reset all settings to defaults ✓"
 	case "R":
 		a.reloadConfig()
@@ -586,7 +627,7 @@ func (a *App) stepSetting(key string, delta int) {
 		if serr := a.saveConfig(); serr != nil {
 			a.StatusMsg = fmt.Sprintf("%s = %s (save failed: %v)", key, val, serr)
 		} else {
-			a.StatusMsg = fmt.Sprintf("%s = %s ✓ (saved)", key, val)
+			a.StatusMsg = fmt.Sprintf("%s = %s ✓ (saved)", key, val) + a.projectSetsNote(key)
 		}
 	}
 }
@@ -661,14 +702,12 @@ func (a *App) handleSettingsHitbox(hb Hitbox) bool {
 				if val, err := a.Settings.ResetKey(sp.Key); err == nil {
 					a.applySettingSideEffect(sp.Key)
 					_ = a.saveConfig()
-					a.StatusMsg = fmt.Sprintf("Reset %s = %s (default)", sp.Key, val)
+					a.StatusMsg = fmt.Sprintf("Reset %s = %s (default)", sp.Key, val) + a.projectSetsNote(sp.Key)
 				}
 			}
 		case "reset-all":
 			a.SettingsFiltering = false
-			a.Settings = config.Default()
-			a.applyConfig(true)
-			_ = a.saveConfig()
+			a.resetSettings()
 			a.StatusMsg = "Reset all settings to defaults ✓"
 		case "close":
 			a.SettingsFiltering = false

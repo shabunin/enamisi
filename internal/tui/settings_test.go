@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -264,5 +265,163 @@ func TestSettingsModalFullMouseControl(t *testing.T) {
 	app.HandleMouse("click", 0, app.Rows-2, false)
 	if app.Overlay != OverlayNone {
 		t.Fatalf("expected clicking outside Settings modal to close it, got %q", app.Overlay)
+	}
+}
+
+// A project's .charm-ide.json must not leak into the user's own config file when a setting is
+// changed in the Settings screen, and must itself be left as it is.
+func TestSettingsSaveKeepsProjectOverridesOutOfUserConfig(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "charm-ide", "config.json")
+	t.Setenv("CHARM_IDE_CONFIG", cfgPath)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"tab_width": 4, "gopls": "off", "unused_functions": false, "vulnerabilities": false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	projFile := filepath.Join(root, ".charm-ide.json")
+	projData := []byte("{\n  \"tab_width\": 8\n}\n")
+	if err := os.WriteFile(projFile, projData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	osfs := fs.NewOSFS()
+	_ = osfs.WriteFile(filepath.Join(root, "main.go"), "package main\n")
+	app := NewApp(osfs, 120, 36, OutputCallbacks{}, root)
+	if app.Settings.TabWidth != 8 || app.Settings.ExpandTabs {
+		t.Fatalf("expected the project's tab_width 8 and expand_tabs off, got %d %v", app.Settings.TabWidth, app.Settings.ExpandTabs)
+	}
+
+	onDisk := func() config.Config {
+		t.Helper()
+		data, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var c config.Config
+		if err := json.Unmarshal(data, &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	changeInSettings := func(key string) {
+		t.Helper()
+		app.OpenSettings()
+		app.HandleKey("/")
+		for _, r := range key {
+			app.HandleKey(string(r))
+		}
+		app.HandleKey("\r") // finish filtering
+		if specs := app.filteredSettingSpecs(); specs[app.SettingsIdx].Key != key {
+			t.Fatalf("expected %s to be selected, got %s", key, specs[app.SettingsIdx].Key)
+		}
+		app.HandleKey(" ") // step it
+		app.HandleKey("\x1b")
+	}
+
+	// A setting the project does not set: only it changes in the user's file.
+	changeInSettings("expand_tabs")
+	if !app.Settings.ExpandTabs || app.Settings.TabWidth != 8 {
+		t.Fatalf("expected expand_tabs on and tab_width 8 in the session, got %v %d", app.Settings.ExpandTabs, app.Settings.TabWidth)
+	}
+	if got := onDisk(); got.TabWidth != 4 || !got.ExpandTabs || got.Gopls != "off" {
+		t.Fatalf("expected tab_width 4, expand_tabs true, gopls off in the user's file; got %d %v %q", got.TabWidth, got.ExpandTabs, got.Gopls)
+	}
+	if strings.Contains(app.StatusMsg, ".charm-ide.json") {
+		t.Fatalf("expected no word of the project file for expand_tabs, got %q", app.StatusMsg)
+	}
+
+	// A setting the project sets: the user's choice goes to their file and holds for now,
+	// and they are told the project's file wins here.
+	changeInSettings("tab_width")
+	chosen := app.Settings.TabWidth
+	if chosen == 8 {
+		t.Fatalf("expected tab_width to step away from 8")
+	}
+	if got := onDisk(); got.TabWidth != chosen || !got.ExpandTabs {
+		t.Fatalf("expected tab_width %d and expand_tabs in the user's file, got %d %v", chosen, got.TabWidth, got.ExpandTabs)
+	}
+	if !strings.Contains(app.StatusMsg, ".charm-ide.json") {
+		t.Fatalf("expected the status to tell of the project file, got %q", app.StatusMsg)
+	}
+
+	// A later change starts from what was saved, not from what was first loaded.
+	changeInSettings("expand_tabs")
+	if got := onDisk(); got.TabWidth != chosen || got.ExpandTabs {
+		t.Fatalf("expected tab_width %d and expand_tabs off in the user's file, got %d %v", chosen, got.TabWidth, got.ExpandTabs)
+	}
+
+	// With no record of what was loaded, the files on disk are taken for it.
+	app.reloadConfig()
+	app.settingsOrigin = nil
+	changeInSettings("expand_tabs")
+	if got := onDisk(); got.TabWidth != chosen || !got.ExpandTabs || got.Gopls != "off" {
+		t.Fatalf("expected tab_width %d, expand_tabs, gopls off in the user's file; got %d %v %q", chosen, got.TabWidth, got.ExpandTabs, got.Gopls)
+	}
+
+	if data, err := os.ReadFile(projFile); err != nil || string(data) != string(projData) {
+		t.Fatalf("expected the project file untouched, got %q (%v)", data, err)
+	}
+}
+
+// Reset all makes the user's file the defaults, also for a setting that the project's file sets
+// to its default: that one did not change in the session, and must not be left as it was.
+func TestResetAllSettingsResetsTheUserConfigWhole(t *testing.T) {
+	cfgPath := filepath.Join(t.TempDir(), "charm-ide", "config.json")
+	t.Setenv("CHARM_IDE_CONFIG", cfgPath)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	def := config.Default()
+	if def.TabWidth != 4 || def.ExpandTabs {
+		t.Fatalf("this test takes tab_width 4 and expand_tabs off for the defaults, got %d %v", def.TabWidth, def.ExpandTabs)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"tab_width": 2, "expand_tabs": true, "gopls": "off", "unused_functions": false, "vulnerabilities": false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	projFile := filepath.Join(root, ".charm-ide.json")
+	projData := []byte("{\n  \"tab_width\": 4\n}\n")
+	if err := os.WriteFile(projFile, projData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	osfs := fs.NewOSFS()
+	_ = osfs.WriteFile(filepath.Join(root, "main.go"), "package main\n")
+	for _, reset := range []func(app *App){
+		func(app *App) { app.OpenSettings(); app.HandleKey("D"); app.HandleKey("\x1b") },
+		func(app *App) { app.executeExCommand("config reset") },
+	} {
+		if err := os.WriteFile(cfgPath, []byte(`{"tab_width": 2, "expand_tabs": true, "gopls": "off", "unused_functions": false, "vulnerabilities": false}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		app := NewApp(osfs, 120, 36, OutputCallbacks{}, root)
+		if app.Settings.TabWidth != 4 || !app.Settings.ExpandTabs {
+			t.Fatalf("expected the project's tab_width 4 and the user's expand_tabs, got %d %v", app.Settings.TabWidth, app.Settings.ExpandTabs)
+		}
+		reset(app)
+		data, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := config.Default()
+		got.TabWidth, got.ExpandTabs = -1, true // so that keys the file lacks do not pass for defaults
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		want := config.Default()
+		want.Normalize()
+		if got != want {
+			t.Fatalf("expected the user's file to hold the defaults, got tab_width %d expand_tabs %v gopls %q", got.TabWidth, got.ExpandTabs, got.Gopls)
+		}
+		// A change after the reset starts from the defaults.
+		app.executeSetCommand("expand_tabs=true")
+		data, _ = os.ReadFile(cfgPath)
+		var after config.Config
+		if err := json.Unmarshal(data, &after); err != nil || after.TabWidth != 4 || !after.ExpandTabs {
+			t.Fatalf("expected tab_width 4 and expand_tabs after a change, got %d %v (%v)", after.TabWidth, after.ExpandTabs, err)
+		}
+	}
+	if data, err := os.ReadFile(projFile); err != nil || string(data) != string(projData) {
+		t.Fatalf("expected the project file untouched, got %q (%v)", data, err)
 	}
 }

@@ -818,9 +818,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		case "reload", "load":
 			a.reloadConfig()
 		case "reset", "defaults":
-			a.Settings = config.Default()
-			a.applyConfig(true)
-			_ = a.saveConfig()
+			a.resetSettings()
 			a.StatusMsg = "Reset settings to defaults and saved " + shortenConfigPath(a.ConfigPath)
 		case "path":
 			a.StatusMsg = "Config file: " + a.ConfigPath

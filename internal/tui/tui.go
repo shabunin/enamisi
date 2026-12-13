@@ -191,6 +191,7 @@ type App struct {
 
 	// Persistent user & project settings + :settings modal state
 	Settings            config.Config
+	settingsOrigin      *settingsOrigin // where Settings came from, so a save writes only the user's changes
 	ConfigPath          string
 	ProjectConfigLoaded bool
 	SettingsIdx         int
