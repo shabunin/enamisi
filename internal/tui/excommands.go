@@ -256,10 +256,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		if buf == nil || len(buf.Lines) == 0 {
 			return
 		}
-		a.JumpBackStack = append(a.JumpBackStack, struct {
-			File string
-			Line int
-		}{buf.FilePath, buf.Cursor.Line + 1})
+		a.rememberPlace(buf)
 		target := clampInt(target1Based-1, 0, len(buf.Lines)-1)
 		buf.Cursor = editor.Pos{Line: target, Col: buf.FirstNonBlank(target)}
 		buf.Clamp()

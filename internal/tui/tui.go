@@ -119,10 +119,7 @@ type App struct {
 	completeCancel      context.CancelFunc
 	nativeDiagSeq       uint64
 	RunTargets          map[string][]analysis.RunTarget
-	JumpBackStack       []struct {
-		File string
-		Line int
-	}
+	JumpBackStack       []jumpPlace
 
 	// Focus & Panels (including per-panel scroll/selection, resize & maximize state)
 	Focus           string // "explorer", "outline", "git", "editor", "bottom"
@@ -331,6 +328,12 @@ func NewProjectApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, root,
 	app := newApp(fsys, cols, rows, cb, root)
 	app.enterProject(root, file)
 	return app
+}
+
+// jumpPlace is a place to go back to: a line of a file from 1, and a byte of the line from 0.
+type jumpPlace struct {
+	File      string
+	Line, Col int
 }
 
 func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath string) *App {

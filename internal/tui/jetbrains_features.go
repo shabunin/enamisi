@@ -176,10 +176,7 @@ func (a *App) executeSearchEverywhereItem(it PaletteItem) {
 		a.OpenFile(it.FilePath)
 	case strings.HasPrefix(it.ID, "sym:"), strings.HasPrefix(it.ID, "bm:"), strings.HasPrefix(it.ID, "todo:"):
 		if curBuf := a.ActiveBuffer(); curBuf != nil {
-			a.JumpBackStack = append(a.JumpBackStack, struct {
-				File string
-				Line int
-			}{curBuf.FilePath, curBuf.Cursor.Line + 1})
+			a.rememberPlace(curBuf)
 		}
 		a.OpenFile(it.FilePath)
 		if buf := a.ActiveBuffer(); buf != nil && it.Line > 0 {
@@ -538,10 +535,7 @@ func (a *App) handleCallHierarchyKey(raw string) {
 			it := list[a.CallHierarchyIdx]
 			a.Overlay = OverlayNone
 			if curBuf := a.ActiveBuffer(); curBuf != nil {
-				a.JumpBackStack = append(a.JumpBackStack, struct {
-					File string
-					Line int
-				}{curBuf.FilePath, curBuf.Cursor.Line + 1})
+				a.rememberPlace(curBuf)
 			}
 			a.OpenFile(it.FilePath)
 			if buf := a.ActiveBuffer(); buf != nil {
@@ -649,10 +643,7 @@ func (a *App) showImplementations(targetSymbol, target string, matches []analysi
 	}
 	if len(matches) == 1 {
 		m := matches[0]
-		a.JumpBackStack = append(a.JumpBackStack, struct {
-			File string
-			Line int
-		}{buf.FilePath, buf.Cursor.Line + 1})
+		a.rememberPlace(buf)
 		a.OpenFile(m.FilePath)
 		if nb := a.ActiveBuffer(); nb != nil {
 			nb.Cursor = editor.Pos{Line: maxInt(0, m.Line-1), Col: maxInt(0, m.Col-1)}
@@ -687,10 +678,7 @@ func (a *App) handleImplementationsKey(raw string) {
 			m := a.ImplMatches[a.ImplIdx]
 			a.Overlay = OverlayNone
 			if curBuf := a.ActiveBuffer(); curBuf != nil {
-				a.JumpBackStack = append(a.JumpBackStack, struct {
-					File string
-					Line int
-				}{curBuf.FilePath, curBuf.Cursor.Line + 1})
+				a.rememberPlace(curBuf)
 			}
 			a.OpenFile(m.FilePath)
 			if buf := a.ActiveBuffer(); buf != nil {

@@ -60,3 +60,39 @@ func TestJumpHintsAreOverTheirNames(t *testing.T) {
 		t.Fatalf("no hint for name on line 7: %+v", app.VimpTargets)
 	}
 }
+
+// Going back after a jump puts the cursor where it was: on the line and at the place in it,
+// and says where that is.
+func TestGoingBackRestoresThePlaceInTheLine(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	src := "package main\n\nfunc helper() int { return 1 }\n\nfunc main() {\n\tx := 1 + helper()\n\t_ = x\n}\n"
+	if err := os.WriteFile(fp, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+	buf := app.ActiveBuffer()
+	buf.Cursor.Line, buf.Cursor.Col = 5, 10 // on helper, in main
+	app.GotoDefinition()
+	if buf.Cursor.Line != 2 {
+		t.Fatalf("go to definition left the cursor on line %d: %s", buf.Cursor.Line+1, app.StatusMsg)
+	}
+	app.NavigateBack()
+	if buf.Cursor.Line != 5 || buf.Cursor.Col != 10 {
+		t.Fatalf("back at line %d, byte %d: want line 6, byte 10", buf.Cursor.Line+1, buf.Cursor.Col)
+	}
+	if app.StatusMsg != "Back to main.go:6" {
+		t.Fatalf("the status line says %q", app.StatusMsg)
+	}
+	// The line was cut short in the meantime: the cursor is on it, as far as it goes.
+	app.GotoDefinition()
+	buf.Lines[5] = "\tx := 1"
+	app.NavigateBack()
+	if buf.Cursor.Line != 5 || buf.Cursor.Col > len(buf.Lines[5]) {
+		t.Fatalf("back in a line that was cut: line %d, byte %d of %d", buf.Cursor.Line+1, buf.Cursor.Col, len(buf.Lines[5]))
+	}
+}

@@ -60,10 +60,7 @@ func (a *App) GotoTypeDefinition() {
 
 // jumpToSymbol opens the declaration of sym, remembering where the jump was made from.
 func (a *App) jumpToSymbol(from *editor.Buffer, sym *analysis.Symbol) {
-	a.JumpBackStack = append(a.JumpBackStack, struct {
-		File string
-		Line int
-	}{from.FilePath, from.Cursor.Line + 1})
+	a.rememberPlace(from)
 	a.OpenFile(sym.FilePath)
 	if nextBuf := a.ActiveBuffer(); nextBuf != nil {
 		nextBuf.Cursor = editor.Pos{Line: maxInt(0, sym.Line-1), Col: maxInt(0, sym.Col-1)}
@@ -84,10 +81,7 @@ func (a *App) OpenStdlibBrowser(pkgArg string) {
 	stdRoot := analysis.GoRootSrcDir(a.FS)
 	if pkgArg != "" {
 		if buf := a.ActiveBuffer(); buf != nil {
-			a.JumpBackStack = append(a.JumpBackStack, struct {
-				File string
-				Line int
-			}{buf.FilePath, buf.Cursor.Line + 1})
+			a.rememberPlace(buf)
 		}
 		// Allow direct file path like `:stdlib fmt/print.go`
 		direct := path.Join(stdRoot, strings.TrimPrefix(pkgArg, "/"))
@@ -156,9 +150,17 @@ func (a *App) NavigateBack() {
 	a.JumpBackStack = a.JumpBackStack[:len(a.JumpBackStack)-1]
 	a.OpenFile(prev.File)
 	if buf := a.ActiveBuffer(); buf != nil {
-		buf.Cursor = editor.Pos{Line: maxInt(0, prev.Line-1), Col: 0}
+		buf.Cursor = editor.Pos{Line: maxInt(0, prev.Line-1), Col: prev.Col}
+		buf.Clamp() // the file may have changed since
 		buf.EnsureVisible(a.editorViewportHeight())
+		a.StatusMsg = fmt.Sprintf("Back to %s:%d", path.Base(prev.File), buf.Cursor.Line+1)
 	}
+}
+
+// rememberPlace notes where the cursor is, to come back to after a jump: the line and the place
+// in it.
+func (a *App) rememberPlace(buf *editor.Buffer) {
+	a.JumpBackStack = append(a.JumpBackStack, jumpPlace{File: buf.FilePath, Line: buf.Cursor.Line + 1, Col: buf.Cursor.Col})
 }
 
 func (a *App) ApplyQuickFix() {
@@ -371,10 +373,7 @@ func (a *App) executePaletteItem(it PaletteItem) {
 		}
 	case strings.HasPrefix(it.ID, "ref:"):
 		if curBuf := a.ActiveBuffer(); curBuf != nil {
-			a.JumpBackStack = append(a.JumpBackStack, struct {
-				File string
-				Line int
-			}{curBuf.FilePath, curBuf.Cursor.Line + 1})
+			a.rememberPlace(curBuf)
 		}
 		a.OpenFile(it.FilePath)
 		a.foundIdx = slices.Index(a.found, it)
@@ -489,10 +488,7 @@ func (a *App) JumpRelativeDeclaration(delta int) {
 			target = &declLines[len(declLines)-1]
 		}
 	}
-	a.JumpBackStack = append(a.JumpBackStack, struct {
-		File string
-		Line int
-	}{buf.FilePath, curLine})
+	a.rememberPlace(buf)
 	buf.Cursor = editor.Pos{Line: maxInt(0, target.Line-1), Col: maxInt(0, target.Col-1)}
 	buf.Clamp()
 	buf.EnsureVisible(a.editorViewportHeight())
@@ -691,10 +687,7 @@ func (a *App) executeVimperatorTarget(t vimperator.HintTarget) {
 			}
 		}
 		if buf := a.ActiveBuffer(); buf != nil && t.Line >= 0 && t.Line < len(buf.Lines) {
-			a.JumpBackStack = append(a.JumpBackStack, struct {
-				File string
-				Line int
-			}{buf.FilePath, buf.Cursor.Line + 1})
+			a.rememberPlace(buf)
 			a.Focus = "editor"
 			buf.Anchor = nil
 			if a.Vim != nil && (a.Vim.Mode == editor.VimVisual || a.Vim.Mode == editor.VimVisualLine) {
@@ -718,10 +711,7 @@ func (a *App) executeVimperatorTarget(t vimperator.HintTarget) {
 			}
 		}
 		if buf := a.ActiveBuffer(); buf != nil {
-			a.JumpBackStack = append(a.JumpBackStack, struct {
-				File string
-				Line int
-			}{buf.FilePath, buf.Cursor.Line + 1})
+			a.rememberPlace(buf)
 			buf.Anchor = nil
 			if a.Vim != nil && (a.Vim.Mode == editor.VimVisual || a.Vim.Mode == editor.VimVisualLine) {
 				a.Vim.Mode = editor.VimNormal
