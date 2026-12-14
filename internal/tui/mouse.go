@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"charm-ide/internal/editor"
 	"charm-ide/internal/testrunner"
@@ -31,6 +33,10 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		return
 	}
 	if kind == "drag" {
+		if a.mouseDrag.Active && a.mouseDrag.Mode == "select" {
+			a.dragSelection(col, row)
+			return
+		}
 		if !a.mouseDrag.Active || a.WM == nil {
 			return
 		}
@@ -238,11 +244,9 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 func (a *App) handleEditorBodyClick(targetRect Rect, col, row int, shiftKey bool) {
 	edTop := targetRect.Y + 1
 	edBot := targetRect.Y + targetRect.H - 1
-	edLeft := targetRect.X + 1
 	if a.ZenMode {
 		edTop = targetRect.Y
 		edBot = targetRect.Y + targetRect.H
-		edLeft = targetRect.X
 	}
 	a.Focus = "editor"
 	if a.Overlay == OverlayDocScanProgress && a.DocScan.Active {
@@ -250,49 +254,161 @@ func (a *App) handleEditorBodyClick(targetRect Rect, col, row int, shiftKey bool
 	} else {
 		a.Overlay = OverlayNone
 	}
-	if row >= edTop && row < edBot {
-		buf := a.ActiveBuffer()
-		if buf != nil {
-			targetLine := -1
-			if shown := buf.VisibleLines(buf.ScrollTop, row-edTop+1); len(shown) == row-edTop+1 {
-				targetLine = shown[row-edTop] // the line on that row: a closed fold takes one
-			}
-			if targetLine >= 0 && targetLine < len(buf.Lines) {
-				relX := col - edLeft
-				gutterClickW := 6
-				codeOffset := 7
-				if a.ZenMode {
-					gw := a.zenGutterWidth()
-					gutterClickW = gw - 1
-					codeOffset = gw
-				} else if a.Settings.LineNumbers == "off" {
-					gutterClickW = 3
-					codeOffset = 4
-				}
-				if relX < gutterClickW {
-					// Gutter click toggles breakpoint!
-					a.toggleBreakpoint(buf.FilePath, targetLine+1)
-				} else {
-					dispCol := relX - codeOffset + buf.ScrollLeft
-					if dispCol < 0 {
-						dispCol = 0
-					}
-					codeCol := displayColToByteCol(buf.Lines[targetLine], dispCol, currentTabWidth())
-					if shiftKey && !a.isDebugMode() {
-						if buf.Anchor == nil {
-							cur := buf.Cursor
-							buf.Anchor = &cur
-						}
-					} else {
-						buf.Anchor = nil
-					}
-					buf.Cursor = editor.Pos{Line: targetLine, Col: codeCol}
-					buf.Clamp()
-					a.syncActiveWindowFromBuffer()
-				}
-			}
-		}
+	buf := a.ActiveBuffer()
+	if buf == nil || row < edTop || row >= edBot {
+		return
 	}
+	at, gutter, ok := a.editorCell(buf, targetRect, col, row)
+	switch {
+	case !ok:
+	case gutter:
+		// Gutter click toggles breakpoint!
+		a.toggleBreakpoint(buf.FilePath, at.Line+1)
+	case shiftKey && !a.isDebugMode():
+		from := buf.Cursor
+		if buf.Anchor != nil {
+			from = *buf.Anchor
+		}
+		a.selectWithMouse(buf, from, at)
+	default:
+		a.clearVisualSelection(buf)
+		buf.Cursor = at
+		buf.Clamp()
+		a.syncActiveWindowFromBuffer()
+		if a.isDebugMode() {
+			return
+		}
+		// A second click on the same cell takes the word there. Any click may become a drag,
+		// which takes the text from here to where the mouse goes.
+		again := a.lastClick.col == col && a.lastClick.row == row && time.Since(a.lastClick.at) < doubleClick
+		a.lastClick.col, a.lastClick.row, a.lastClick.at = col, row, time.Now()
+		if again {
+			a.lastClick.at = time.Time{}
+			if from, to, word := wordAround(buf.Lines[buf.Cursor.Line], buf.Cursor.Col); word {
+				a.selectWithMouse(buf, editor.Pos{Line: buf.Cursor.Line, Col: from}, editor.Pos{Line: buf.Cursor.Line, Col: to})
+			}
+			return
+		}
+		a.mouseDrag = mouseDragState{Active: true, Mode: "select", Rect: targetRect, From: buf.Cursor, LastCol: col, LastRow: row}
+	}
+}
+
+// doubleClick is how soon a second click on a cell has to come to take the word there.
+const doubleClick = 400 * time.Millisecond
+
+// editorCell tells which place of the text a cell of an editor pane shows, or that it is in
+// the gutter of that line. There is none below the last line.
+func (a *App) editorCell(buf *editor.Buffer, pane Rect, col, row int) (at editor.Pos, gutter, ok bool) {
+	edTop, edLeft := pane.Y+1, pane.X+1
+	if a.ZenMode {
+		edTop, edLeft = pane.Y, pane.X
+	}
+	shown := buf.VisibleLines(buf.ScrollTop, row-edTop+1)
+	if row < edTop || len(shown) != row-edTop+1 {
+		return at, false, false
+	}
+	line := shown[row-edTop] // the line on that row: a closed fold takes one
+	if line < 0 || line >= len(buf.Lines) {
+		return at, false, false
+	}
+	relX := col - edLeft
+	gutterClickW := 6
+	codeOffset := 8 // the mark, four cells of number, a blank, the Git bar and a blank
+	if a.ZenMode {
+		gw := a.zenGutterWidth()
+		gutterClickW = gw - 1
+		codeOffset = gw
+	} else if a.Settings.LineNumbers == "off" {
+		gutterClickW = 3
+		codeOffset = 4
+	}
+	if relX < gutterClickW {
+		return editor.Pos{Line: line}, true, true
+	}
+	dispCol := max(0, relX-codeOffset+buf.ScrollLeft)
+	return editor.Pos{Line: line, Col: displayColToByteCol(buf.Lines[line], dispCol, currentTabWidth())}, false, true
+}
+
+// selectWithMouse selects the text between two places, both included. In NORMAL mode that is a
+// VISUAL selection, which the commands of that mode work on.
+func (a *App) selectWithMouse(buf *editor.Buffer, from, to editor.Pos) {
+	buf.Anchor = &from
+	buf.Cursor = to
+	buf.Clamp()
+	if a.Vim != nil && a.Vim.Mode != editor.VimInsert {
+		a.Vim.Mode = editor.VimVisual
+		a.VimMode = editor.VimVisual
+	}
+	a.syncActiveWindowFromBuffer()
+}
+
+// dragSelection takes the text from where the mouse was pressed to where it is now. Above and
+// below the pane the text is scrolled, a line for each step of the mouse.
+func (a *App) dragSelection(col, row int) {
+	buf, pane := a.ActiveBuffer(), a.mouseDrag.Rect
+	if buf == nil {
+		return
+	}
+	edTop, edBot := pane.Y+1, pane.Y+pane.H-1
+	if a.ZenMode {
+		edTop, edBot = pane.Y, pane.Y+pane.H
+	}
+	switch {
+	case row < edTop:
+		buf.ScrollTop = max(0, buf.ScrollTop-1)
+		row = edTop
+	case row >= edBot:
+		if buf.ScrollTop+edBot-edTop < len(buf.Lines) {
+			buf.ScrollTop++
+		}
+		row = edBot - 1
+	}
+	at, gutter, ok := a.editorCell(buf, pane, col, row)
+	if !ok { // below the last line: up to its end
+		at = editor.Pos{Line: len(buf.Lines) - 1, Col: len(buf.Lines[len(buf.Lines)-1])}
+	} else if gutter {
+		at.Col = 0
+	}
+	if at == a.mouseDrag.From && buf.Anchor == nil {
+		return // the mouse has not left the cell it was pressed on
+	}
+	a.lastClick.at = time.Time{} // a click after a drag is a first click
+	a.selectWithMouse(buf, a.mouseDrag.From, at)
+	a.Render()
+}
+
+// wordAround tells where the word at a column of a line starts and where its last character
+// is, if there is a word there.
+func wordAround(line string, col int) (from, last int, ok bool) {
+	if col < 0 || col >= len(line) {
+		return 0, 0, false
+	}
+	isWord := func(i int) bool {
+		r, _ := utf8.DecodeRuneInString(line[i:])
+		return editor.IsWordRune(r)
+	}
+	for col > 0 && !utf8.RuneStart(line[col]) {
+		col--
+	}
+	if !isWord(col) {
+		return 0, 0, false
+	}
+	from, last = col, col
+	for from > 0 {
+		_, n := utf8.DecodeLastRuneInString(line[:from])
+		if !isWord(from - n) {
+			break
+		}
+		from -= n
+	}
+	for {
+		_, n := utf8.DecodeRuneInString(line[last:])
+		if last+n >= len(line) || !isWord(last+n) {
+			break
+		}
+		last += n
+	}
+	return from, last, true
 }
 
 func (a *App) executeHitbox(hb Hitbox) {

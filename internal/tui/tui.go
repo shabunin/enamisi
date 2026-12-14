@@ -299,6 +299,7 @@ type App struct {
 	TasksOpen          bool
 	wmFloatHitboxStart int
 	mouseDrag          mouseDragState
+	lastClick          lastClick
 
 	// Status toast & latest rendered hitboxes
 	StatusMsg       string
@@ -310,9 +311,17 @@ type App struct {
 	prevHadOverlay  bool
 }
 
+// lastClick is the last click on the text of an editor pane, to tell a second one on its cell.
+type lastClick struct {
+	col, row int
+	at       time.Time
+}
+
 type mouseDragState struct {
 	Active     bool
-	Mode       string // "move-float", "resize-float", "resize-split"
+	Mode       string     // "move-float", "resize-float", "resize-split", "select"
+	Rect       Rect       // "select": the editor pane the mouse was pressed in
+	From       editor.Pos // "select": where in the text it was pressed
 	PaneID     string
 	Container  *ui.WMNode
 	LeftIdx    int
