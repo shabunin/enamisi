@@ -94,6 +94,9 @@ type WMNode struct {
 	Fullscreen bool
 	FloatRect  Rect // preferred rect when floating
 
+	home        []wmSlot // where it was tiled, while it floats or is minimized
+	wasFloating bool     // minimized from floating: it floats again when restored
+
 	// Computed by Layout(area):
 	Rect     Rect // full node bounds
 	DecoRect Rect // tab or stacked title-bar bounds (non-empty inside Tabbed/Stacked containers)
@@ -113,8 +116,10 @@ type WMTree struct {
 	// CompactTabs gives a tabbed container no row of its own for the tabs: the pane that is
 	// shown draws them in its own top border, as the panels of an IDE do.
 	CompactTabs bool
-	focused     *WMNode
-	lastID      int64
+	// Minimized are the nodes taken out of the layout, which Restore puts back where they were.
+	Minimized []*WMNode
+	focused   *WMNode
+	lastID    int64
 }
 
 // NewWMTree creates an empty i3-style tiling workspace covering area.
@@ -760,6 +765,7 @@ func (t *WMTree) SetFloating(n *WMNode, on bool) {
 	old := n.Parent
 	if on {
 		n.Fullscreen = false
+		n.home = wmHomeOf(n) // to tile it back exactly there
 		wmDetach(n)
 		f := t.newNode(WMFloatingCon)
 		f.Parent = ws
@@ -780,14 +786,10 @@ func (t *WMTree) SetFloating(n *WMNode, on bool) {
 			n.FloatRect = fl.FloatRect
 		}
 		wmDetach(n)
-		target := wmDescendTiled(ws)
-		p := ws
-		var after *WMNode
-		if target != ws && target.Parent != nil {
-			p = target.Parent
-			after = target
+		// Back where it was tiled, or else beside the tiled pane that is focused.
+		if !t.putHome(n) {
+			t.putBeside(n)
 		}
-		wmAttach(p, n, wmIndexAfter(p, after))
 	}
 	t.tidy(old)
 	wmFlatten(ws)

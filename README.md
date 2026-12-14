@@ -267,6 +267,21 @@ a panel to the front; `[` and `]` go through the tabs of a tool. In window mode 
 `H` `J` `K` `L` move the panel out of its group, so that Terminal and Output, say, show side by
 side; `q` closes it alone, and `Space l` opens it again in its group.
 
+With the mouse, drag a window by its title or by its tab and drop it on another: in the middle
+it becomes a tab of that group, at an edge it goes beside it (a frame shows where). The `▁` of a
+title minimizes the box, a whole group of tabs or a window alone, to the header; click it there
+to bring it back. A window that floats (`f`) or is minimized comes back exactly where it was:
+the same group, the same place among its tabs, the same share.
+
+| In window mode (`Space w`) | |
+|---|---|
+| `a`, `A` | choose the container above the window, and down again: the next key acts on all of it |
+| `i`, `u` | minimize what is chosen; restore the last minimized |
+| `x`, then `g` | mark windows (or Shift+click their titles), then unite them in a new tabbed container above them, where the first was; `e` changes its layout |
+| `f` | float, and tile back in place |
+
+The same are `:wm parent`, `:wm minimize`, `:wm restore`, `:wm mark` and `:wm unite [splith|splitv|stacked]`.
+
 Every open file has an editor pane of its own too. A file is opened as a tab of the group of
 the window that is worked in, or brought to the front where a pane shows it already; `gt` and
 `gT` go through the tabs of the group, `3gt` to the third. A split (`:vsplit`, `Space w v`) is

@@ -102,6 +102,10 @@ func (a *App) ensurePanel(kind string) *ui.WMNode {
 		a.WM.Raise(n)
 		return n
 	}
+	if n := a.restoreHolding(kind); n != nil { // minimized: back where it was
+		a.WM.Raise(n)
+		return n
+	}
 	group := bottomTabOrder
 	if isSideKind(kind) {
 		group = sideKinds
@@ -316,8 +320,23 @@ func (a *App) shortPaneLabel(n *ui.WMNode, long string) string {
 // paneTitle is the title of the pane that is being drawn: the tabs of its group, or else its
 // own, which is made only then, as it registers where it is clicked.
 func (a *App) paneTitle(r Rect, endCol int, own func() string) string {
+	// A window marked to be united, or in the container chosen in window mode, says so first.
+	mark := ""
+	if a.isMarked(a.drawing) {
+		mark = "\x1b[1;38;5;220m◉\x1b[0m "
+	} else if a.wmSelected != 0 && a.drawing != nil && a.WM != nil {
+		if sel := a.WM.FindByID(a.wmSelected); sel != nil && isWithin(a.drawing, sel) {
+			mark = "\x1b[1;38;5;81m▣\x1b[0m "
+		}
+	}
+	if mark != "" {
+		r.X += 2 // the tabs are drawn after it
+	}
 	if strip := a.tabStrip(a.drawing, r, endCol); strip != "" {
-		return strip
+		return mark + strip
+	}
+	if mark != "" {
+		return mark + own()
 	}
 	return own()
 }
@@ -356,7 +375,7 @@ func (a *App) windowShowing(fp string, near *EditorWindow) *EditorWindow {
 		group = groupOf(n)
 	}
 	var found *EditorWindow
-	for _, w := range a.allWindows() {
+	for _, w := range append(a.allWindows(), a.minimizedWindows()...) {
 		if w.FilePath != fp {
 			continue
 		}

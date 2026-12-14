@@ -217,7 +217,7 @@ func (a *App) forgetWorkspaces() {
 
 // windowsEverywhere returns the editor windows of all workspaces.
 func (a *App) windowsEverywhere() []*EditorWindow {
-	out := a.allWindows()
+	out := append(a.allWindows(), a.minimizedWindows()...)
 	for i, ws := range a.workspaces {
 		if i == a.wsIdx {
 			continue

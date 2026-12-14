@@ -599,6 +599,23 @@ func (a *App) ExecuteWMCommand(rawArg string) {
 		a.WMMoveDir(fields[1])
 	case "float", "floating":
 		a.WMToggleFloating("")
+	case "minimize", "min":
+		a.WMMinimize(nil)
+	case "restore":
+		a.WMRestore(0)
+	case "parent":
+		a.WMSelectParent()
+	case "mark":
+		a.WMToggleMark(nil)
+	case "unite", "group":
+		l := ui.WMLayoutTabbed
+		if len(fields) > 1 {
+			l = parseWMLayout(fields[1])
+			if fields[1] == "tabbed" || fields[1] == "tab" {
+				l = ui.WMLayoutTabbed
+			}
+		}
+		a.WMUnite(l)
 	case "fullscreen", "max":
 		if cur != nil && cur.Leaf() {
 			a.ToggleMaximizePanel(cur.Pane.Kind)
@@ -627,7 +644,7 @@ func (a *App) ExecuteWMCommand(rawArg string) {
 		a.resetWMTree(curFile)
 		a.StatusMsg = "Reset workspace tiling layout to default"
 	default:
-		a.StatusMsg = "Unknown :wm command '" + fields[0] + "' (try layout, move, focus, float, fullscreen, resize, reset)"
+		a.StatusMsg = "Unknown :wm command '" + fields[0] + "' (try layout, move, focus, float, minimize, restore, parent, mark, unite, fullscreen, resize, reset)"
 	}
 }
 

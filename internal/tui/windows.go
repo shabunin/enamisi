@@ -174,7 +174,11 @@ func (a *App) showWindow(target *EditorWindow) {
 		a.MaximizedPanel = ""
 	}
 	if a.WM != nil {
-		if n := a.WM.FindByPaneID(editorPaneID(target.ID)); n != nil {
+		n := a.WM.FindByPaneID(editorPaneID(target.ID))
+		if n == nil {
+			n = a.restoreHolding(editorPaneID(target.ID)) // minimized: back where it was
+		}
+		if n != nil {
 			a.WM.Focus(n)
 		}
 	}
@@ -413,7 +417,7 @@ func (a *App) EnterWindowMode() {
 	a.Vim.ClearPending()
 	a.Vim.Mode = editor.VimWindow
 	a.VimMode = editor.VimWindow
-	a.StatusMsg = "WINDOW · h/j/k/l focus · H/J/K/L move · +/- resize · v/s split · q close · 1-9 workspace · n new · M1-9 send · Esc"
+	a.StatusMsg = "WINDOW · h/j/k/l focus · H/J/K/L move · f float · i minimize · a parent · x mark, g unite · q close · 1-9 workspace · Esc"
 }
 
 // ExitWindowMode returns from WINDOW mode to NORMAL mode on whichever pane is currently focused.
@@ -440,7 +444,23 @@ func (a *App) handleWindowModeKey(raw string) {
 		return
 	}
 	cur := a.activeWMNode()
+	// A container chosen with a is for the next key only, unless that key chooses again.
+	if raw != "a" && raw != "A" {
+		defer func() { a.wmSelected = 0 }()
+	}
 	switch raw {
+	case "a":
+		a.WMSelectParent()
+	case "A":
+		a.WMSelectChild()
+	case "i":
+		a.WMMinimize(nil)
+	case "u":
+		a.WMRestore(0)
+	case "x":
+		a.WMToggleMark(nil)
+	case "g":
+		a.WMUnite(ui.WMLayoutTabbed)
 	case "\x1b", "\r", "\n":
 		a.ExitWindowMode()
 	case ":":

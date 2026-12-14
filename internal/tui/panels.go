@@ -1456,6 +1456,18 @@ func (a *App) windowRightControls(maxGroup, maxPayload, closeKind, closePayload 
 	maxStart := closeStart - 1 - maxW
 	if boxW >= 18 && maxStart >= boxStartCol+4 {
 		a.addHitbox(row, maxStart, maxStart+maxW-1, "panel-max", maxPayload, 0)
+		// Minimize, of the box that the pane is in, where there is room for it.
+		if d := a.drawing; d != nil && d.Leaf() && boxW >= 26 && !a.WM.IsFloating(d) {
+			minBadge := ui.Badge("▁", ui.VariantSurface)
+			if hintLbl, ok := a.uiHintFor("wm-min", d.Pane.ID); ok {
+				minBadge = a.formatColorBadge(hintLbl, 250, "") + minBadge
+			}
+			minW := ui.VisibleWidth(minBadge)
+			if minStart := maxStart - 1 - minW; minStart >= boxStartCol+12 {
+				a.addHitbox(row, minStart, minStart+minW-1, "wm-min", d.Pane.ID, 0)
+				return minBadge + " " + maxBadge + " " + closeBadge
+			}
+		}
 		return maxBadge + " " + closeBadge
 	}
 	return closeBadge

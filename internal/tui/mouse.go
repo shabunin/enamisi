@@ -29,6 +29,12 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		return
 	}
 	if kind == "release" {
+		if a.mouseDrag.Active && a.mouseDrag.Mode == "move-pane" && a.WM != nil {
+			a.dropPane(col, row)
+			a.mouseDrag = mouseDragState{}
+			a.Render()
+			return
+		}
 		a.mouseDrag = mouseDragState{}
 		return
 	}
@@ -43,6 +49,12 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		dx := col - a.mouseDrag.LastCol
 		dy := row - a.mouseDrag.LastRow
 		if dx == 0 && dy == 0 {
+			return
+		}
+		if a.mouseDrag.Mode == "move-pane" {
+			a.mouseDrag.LastCol, a.mouseDrag.LastRow = col, row
+			a.dragPaneTo(col, row)
+			a.Render()
 			return
 		}
 		a.mouseDrag.LastCol = col
@@ -103,9 +115,35 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		}
 	}
 
+	// Shift+click on the title of a window marks it, to unite it with others (Space w g).
+	if shiftKey && topWMNode != nil && topWMNode.Leaf() && row == topWMNode.WinRect.Y {
+		n := topWMNode
+		if hb, ok := a.hitboxAt(col, row, topIsFloating); ok && hb.Kind == "wm-focus" {
+			if t := a.WM.FindByPaneID(hb.Payload); t != nil {
+				n = t
+			}
+		}
+		a.WMToggleMark(n)
+		a.Render()
+		return
+	}
+
 	// Check registered interactive hitboxes top-down (overlays & floating panes are appended last so they win)
 	if hb, ok := a.hitboxAt(col, row, topIsFloating); ok {
 		a.executeHitbox(hb)
+		// Dragging a tiled window by its title, or by a tab, moves it where it is dropped.
+		if !topIsFloating && topWMNode != nil && topWMNode.Leaf() && row == topWMNode.WinRect.Y && a.WM != nil {
+			id := ""
+			switch hb.Kind {
+			case "wm-focus":
+				id = hb.Payload
+			case "panel-focus", "win-focus":
+				id = topWMNode.Pane.ID
+			}
+			if n := a.WM.FindByPaneID(id); n != nil && !a.WM.IsFloating(n) {
+				a.mouseDrag = mouseDragState{Active: true, Mode: "move-pane", PaneID: id, LastCol: col, LastRow: row, StartCol: col, StartRow: row}
+			}
+		}
 		// Dragging a floating window by its title focus badge also moves the floating window
 		if topIsFloating && topWMNode != nil && row == topWMNode.WinRect.Y && (hb.Kind == "panel-focus" || hb.Kind == "win-focus") {
 			a.mouseDrag = mouseDragState{
@@ -580,6 +618,12 @@ func (a *App) executeHitbox(hb Hitbox) {
 		}
 	case "wm-float":
 		a.WMToggleFloating(hb.Payload)
+	case "wm-min":
+		a.WMMinimizeBox(hb.Payload)
+	case "wm-restore":
+		if id, err := strconv.ParseInt(hb.Payload, 10, 64); err == nil {
+			a.WMRestore(id)
+		}
 	case "wm-close":
 		a.WMClosePane(hb.Payload)
 	case "wm-open":
