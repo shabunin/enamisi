@@ -234,17 +234,18 @@ func (b *Buffer) KeepFolds() {
 		b.foldLines = nil
 		return
 	}
-	if b.foldLines != nil && !slices.Equal(b.foldLines, b.Lines) {
+	if b.foldLines != nil && !SameLines(b.foldLines, b.Lines) {
 		kept := b.Folds[:0]
+		moved := Moved(b.foldLines, b.Lines) // once: each fold looked through the whole file twice
 		for _, f := range b.Folds {
-			start, there := MovedLine(f.Start, b.foldLines, b.Lines)
-			end, still := MovedLine(f.End, b.foldLines, b.Lines)
+			start, there := moved(f.Start)
+			end, still := moved(f.End)
 			if there && still && end > start && end < len(b.Lines) && end-start == f.End-f.Start {
 				kept = append(kept, Fold{start, end})
 			}
 		}
 		b.Folds = kept
-		b.foldLines = slices.Clone(b.Lines)
+		b.foldLines = Follow(b.foldLines, b.Lines)
 	}
 	if b.Hidden(b.Cursor.Line) {
 		b.OpenFold(b.Cursor.Line)
@@ -261,14 +262,7 @@ func MovedLine(i int, before, now []string) (int, bool) {
 // Moved is MovedLine for many lines of one edit: what is the same at the start and at the end
 // of the file is looked for once.
 func Moved(before, now []string) func(i int) (int, bool) {
-	head := 0
-	for head < len(before) && head < len(now) && before[head] == now[head] {
-		head++
-	}
-	tail := 0
-	for tail < len(before)-head && tail < len(now)-head && before[len(before)-1-tail] == now[len(now)-1-tail] {
-		tail++
-	}
+	head, tail := SameEnds(before, now)
 	removed, added := len(before)-head-tail, len(now)-head-tail
 	return func(i int) (int, bool) {
 		switch {

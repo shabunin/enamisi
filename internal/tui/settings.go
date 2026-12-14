@@ -338,7 +338,7 @@ func (a *App) keepCoverage() {
 		}
 		if was, seen := a.coverLines[file]; !seen {
 			a.coverLines[file] = slices.Clone(buf.Lines)
-		} else if !slices.Equal(was, buf.Lines) {
+		} else if !editor.SameLines(was, buf.Lines) {
 			delete(a.Coverage, file)
 			delete(a.coverLines, file)
 		}

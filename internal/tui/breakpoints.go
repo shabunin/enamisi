@@ -264,13 +264,17 @@ func (a *App) followEdits() {
 			continue // as it is on disk: where the breakpoints were put
 		}
 		before, seen := a.bpLines[file]
-		if seen && slices.Equal(before, buf.Lines) {
+		if seen && editor.SameLines(before, buf.Lines) {
 			continue
 		}
-		if seen {
-			a.moveMarks(file, before, buf.Lines)
+		if !seen {
+			a.bpLines[file] = slices.Clone(buf.Lines)
+			continue
 		}
-		a.bpLines[file] = slices.Clone(buf.Lines)
+		// The copy is written where the lines changed: it is looked through at each draw, and
+		// was made anew at each key in a file that has a breakpoint.
+		a.moveMarks(file, before, buf.Lines)
+		a.bpLines[file] = editor.Follow(before, buf.Lines)
 	}
 }
 

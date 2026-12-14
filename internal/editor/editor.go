@@ -31,39 +31,47 @@ type Snapshot struct {
 	packed         bool
 }
 
-// pack keeps s as its difference from next, the lines of the snapshot that follows it.
-func (s *Snapshot) pack(next []string) {
-	limit := min(len(s.lines), len(next))
-	p := 0
-	for p < limit && s.lines[p] == next[p] {
-		p++
-	}
-	q := 0
-	for q < limit-p && s.lines[len(s.lines)-1-q] == next[len(next)-1-q] {
-		q++
-	}
-	s.prefix, s.suffix = p, q
-	s.mid = append([]string(nil), s.lines[p:len(s.lines)-q]...) // a copy: the rest can be let go
-	s.lines, s.packed = nil, true
-}
-
-// unpack makes s whole again from next, the lines it was packed against.
-func (s *Snapshot) unpack(next []string) {
+// unpack makes s whole again from next, the lines it was packed against. They are written into
+// a list of lines that nothing holds any more, if there is one that is long enough.
+func (s *Snapshot) unpack(next, into []string) {
 	if !s.packed {
 		return
 	}
-	lines := make([]string, 0, s.prefix+len(s.mid)+s.suffix)
-	lines = append(lines, next[:s.prefix]...)
+	lines := append(into[:0], next[:s.prefix]...)
 	lines = append(lines, s.mid...)
 	lines = append(lines, next[len(next)-s.suffix:]...)
+	if len(into) > len(lines) && &into[0] == &lines[0] {
+		clear(into[len(lines):]) // the strings there are let go
+	}
 	s.lines, s.mid, s.packed = lines, nil, false
 }
 
-// pushSnapshot puts the state (lines, cursor) on a stack, as its newest.
-func pushSnapshot(stack []Snapshot, lines []string, cursor Pos) []Snapshot {
-	top := Snapshot{Cursor: cursor, lines: append([]string(nil), lines...)}
+// pushSnapshot puts the state of the buffer on a stack, as its newest.
+//
+// The lines of the newest are a copy that only the stack holds. For the next one that copy is
+// not made again: the lines that changed are taken out of it for the one it was, which is kept
+// as a difference, and what the lines are now is written over them. So a change costs what it
+// changed and a look for where, not a copy of the file: an undo point in a text of 100,000
+// lines took 0.6 ms and 1.6 MB, at each Enter and each command, and takes 0.06 ms.
+//
+// The first of a stack has no copy to write over, and takes the list of lines that the buffer
+// has to spare, if it has one.
+func (b *Buffer) pushSnapshot(stack []Snapshot) []Snapshot {
+	top := Snapshot{Cursor: b.Cursor}
 	if n := len(stack); n > 0 {
-		stack[n-1].pack(top.lines)
+		last := &stack[n-1]
+		head, tail := SameEnds(last.lines, b.Lines)
+		mid := slices.Clone(last.lines[head : len(last.lines)-tail]) // a copy: the rest is written over
+		top.lines = follow(last.lines, b.Lines, head, tail)
+		last.prefix, last.suffix, last.mid = head, tail, mid
+		last.lines, last.packed = nil, true
+	} else {
+		spare := b.spare
+		b.spare = nil
+		top.lines = append(spare[:0], b.Lines...)
+		if len(spare) > len(top.lines) && &spare[0] == &top.lines[0] {
+			clear(spare[len(top.lines):])
+		}
 	}
 	stack = append(stack, top)
 	if over := len(stack) - maxUndo; over > 0 {
@@ -75,15 +83,28 @@ func pushSnapshot(stack []Snapshot, lines []string, cursor Pos) []Snapshot {
 	return stack
 }
 
-// popSnapshot takes the newest state off a stack, which must not be empty.
-func popSnapshot(stack []Snapshot) ([]Snapshot, Snapshot) {
+// goBack makes the buffer the newest state of one stack, and puts what it was on the other.
+func (b *Buffer) goBack(from, to *[]Snapshot) bool {
+	b.coalescingInsert = false
+	if len(*from) == 0 {
+		return false
+	}
+	*to = b.pushSnapshot(*to)
+	stack := *from
 	top := stack[len(stack)-1]
 	stack[len(stack)-1] = Snapshot{}
 	stack = stack[:len(stack)-1]
+	// The lines the buffer had are on the other stack now, as a copy: the list they were in is
+	// nobody's, and the state before this one is made whole in it, or it is kept to spare.
+	old := b.Lines
+	b.restore(top)
 	if n := len(stack); n > 0 {
-		stack[n-1].unpack(top.lines)
+		stack[n-1].unpack(top.lines, old)
+	} else {
+		b.spare = old
 	}
-	return stack, top
+	*from = stack
+	return true
 }
 
 // VimMode represents the active modal state when VimEnabled is true.
@@ -123,6 +144,8 @@ type Buffer struct {
 	foldLines        []string // the lines as they were when the folds were last put right
 	coalescingInsert bool
 	saved            string   // content as of the last load or save, used to recompute Dirty on undo
+	savedLines       []string // the lines of saved, once they were asked for; never written to
+	spare            []string // a list of lines that nothing holds any more, to be written over
 	joined           string   // Content, as it was last asked for
 	joinedOf         []string // the lines joined holds
 }
@@ -169,7 +192,17 @@ func (b *Buffer) DecodeEOL(raw string) string {
 // MarkSaved records the current content as the on-disk state and clears Dirty.
 func (b *Buffer) MarkSaved() {
 	b.saved = b.Content()
+	b.savedLines = b.joinedOf // the lines Content joined, which are those of now
 	b.Dirty = false
+}
+
+// asSaved reports whether the buffer holds what was last loaded or saved. The lines are compared,
+// not the text: after an undo the whole file was joined to tell, 2 MB of a file of 100,000 lines.
+func (b *Buffer) asSaved() bool {
+	if b.savedLines == nil {
+		b.savedLines = strings.Split(b.saved, "\n")
+	}
+	return SameLines(b.Lines, b.savedLines)
 }
 
 // SavedContent returns the content as of the last load or save.
@@ -199,7 +232,7 @@ func (b *Buffer) Content() string {
 // ContentJoined tells whether Content would answer with a text that it has already: whether
 // anything has asked for the text of the lines as they are now.
 func (b *Buffer) ContentJoined() bool {
-	return b.joinedOf != nil && slices.Equal(b.Lines, b.joinedOf)
+	return b.joinedOf != nil && SameLines(b.Lines, b.joinedOf)
 }
 
 // LinesRead returns the lines as they are now in a slice that is never written to again, if
@@ -327,8 +360,18 @@ func (b *Buffer) pushUndoCoalesced() {
 }
 
 func (b *Buffer) pushUndoSnapshot() {
-	b.UndoStack = pushSnapshot(b.UndoStack, b.Lines, b.Cursor)
+	b.UndoStack = b.pushSnapshot(b.UndoStack)
+	if n := len(b.RedoStack); n > 0 && b.spare == nil {
+		b.spare = b.RedoStack[n-1].lines // what could be done again is forgotten: its copy is to spare
+	}
 	b.RedoStack = nil
+}
+
+// replaceLines puts lines in the place of those from one line up to another, which may be no
+// lines at all. The lines after them are moved where they are: a new line in a text of 100,000
+// lines made the whole list of them anew, 1.6 MB at each Enter.
+func (b *Buffer) replaceLines(from, to int, with ...string) {
+	b.Lines = slices.Replace(b.Lines, from, to, with...)
 }
 
 // restore makes the buffer what a snapshot says, whose lines the buffer may keep.
@@ -339,7 +382,7 @@ func (b *Buffer) restore(to Snapshot) {
 	}
 	b.Cursor = to.Cursor
 	b.Anchor = nil
-	b.Dirty = b.Content() != b.saved
+	b.Dirty = !b.asSaved()
 	b.Clamp()
 }
 
@@ -360,28 +403,12 @@ func (b *Buffer) ReplaceAll(next string) {
 
 // Undo restores the most recent undo snapshot.
 func (b *Buffer) Undo() bool {
-	b.coalescingInsert = false
-	if len(b.UndoStack) == 0 {
-		return false
-	}
-	b.RedoStack = pushSnapshot(b.RedoStack, b.Lines, b.Cursor)
-	var prev Snapshot
-	b.UndoStack, prev = popSnapshot(b.UndoStack)
-	b.restore(prev)
-	return true
+	return b.goBack(&b.UndoStack, &b.RedoStack)
 }
 
 // Redo re-applies the most recent undone snapshot.
 func (b *Buffer) Redo() bool {
-	b.coalescingInsert = false
-	if len(b.RedoStack) == 0 {
-		return false
-	}
-	b.UndoStack = pushSnapshot(b.UndoStack, b.Lines, b.Cursor)
-	var next Snapshot
-	b.RedoStack, next = popSnapshot(b.RedoStack)
-	b.restore(next)
-	return true
+	return b.goBack(&b.RedoStack, &b.UndoStack)
 }
 
 // HasSelection reports whether an active non-empty selection exists.
@@ -434,13 +461,7 @@ func (b *Buffer) DeleteSelection() bool {
 	prefix := b.Lines[start.Line][:clampInt(start.Col, 0, len(b.Lines[start.Line]))]
 	suffix := b.Lines[end.Line][clampInt(end.Col, 0, len(b.Lines[end.Line])):]
 	merged := prefix + suffix
-	nextLines := make([]string, 0, len(b.Lines)-(end.Line-start.Line))
-	nextLines = append(nextLines, b.Lines[:start.Line]...)
-	nextLines = append(nextLines, merged)
-	if end.Line+1 < len(b.Lines) {
-		nextLines = append(nextLines, b.Lines[end.Line+1:]...)
-	}
-	b.Lines = nextLines
+	b.replaceLines(start.Line, end.Line+1, merged)
 	b.Cursor = start
 	b.Anchor = nil
 	b.Dirty = true
@@ -483,18 +504,9 @@ func (b *Buffer) insertAtCursor(text string) {
 		b.Lines[b.Cursor.Line] = before + parts[0] + after
 		b.Cursor.Col += len(parts[0])
 	} else {
-		nextLines := make([]string, 0, len(b.Lines)+len(parts)-1)
-		nextLines = append(nextLines, b.Lines[:b.Cursor.Line]...)
-		nextLines = append(nextLines, before+parts[0])
-		for i := 1; i < len(parts)-1; i++ {
-			nextLines = append(nextLines, parts[i])
-		}
 		lastPart := parts[len(parts)-1]
-		nextLines = append(nextLines, lastPart+after)
-		if b.Cursor.Line+1 < len(b.Lines) {
-			nextLines = append(nextLines, b.Lines[b.Cursor.Line+1:]...)
-		}
-		b.Lines = nextLines
+		parts[0], parts[len(parts)-1] = before+parts[0], lastPart+after
+		b.replaceLines(b.Cursor.Line, b.Cursor.Line+1, parts...)
 		b.Cursor.Line += len(parts) - 1
 		b.Cursor.Col = len(lastPart)
 	}
@@ -613,11 +625,7 @@ func (b *Buffer) InsertNewline() {
 	if closer != "" && strings.HasPrefix(after, closer) {
 		inserted = []string{before, indent, base + after}
 	}
-	nextLines := make([]string, 0, len(b.Lines)+2)
-	nextLines = append(nextLines, b.Lines[:b.Cursor.Line]...)
-	nextLines = append(nextLines, inserted...)
-	nextLines = append(nextLines, b.Lines[b.Cursor.Line+1:]...)
-	b.Lines = nextLines
+	b.replaceLines(b.Cursor.Line, b.Cursor.Line+1, inserted...)
 	b.Cursor.Line++
 	b.Cursor.Col = len(indent)
 	b.Dirty = true
@@ -701,13 +709,7 @@ func (b *Buffer) Cut() string {
 func (b *Buffer) DuplicateLine() {
 	b.PushUndo()
 	line := b.Lines[b.Cursor.Line]
-	nextLines := make([]string, 0, len(b.Lines)+1)
-	nextLines = append(nextLines, b.Lines[:b.Cursor.Line+1]...)
-	nextLines = append(nextLines, line)
-	if b.Cursor.Line+1 < len(b.Lines) {
-		nextLines = append(nextLines, b.Lines[b.Cursor.Line+1:]...)
-	}
-	b.Lines = nextLines
+	b.replaceLines(b.Cursor.Line+1, b.Cursor.Line+1, line)
 	b.Cursor.Line++
 	b.Dirty = true
 	b.Clamp()

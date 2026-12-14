@@ -821,11 +821,7 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 		buf.PushUndo()
 		buf.coalescingInsert = true
 		indent := leadingWhitespace(buf.Lines[buf.Cursor.Line])
-		nextLines := make([]string, 0, len(buf.Lines)+1)
-		nextLines = append(nextLines, buf.Lines[:buf.Cursor.Line]...)
-		nextLines = append(nextLines, indent)
-		nextLines = append(nextLines, buf.Lines[buf.Cursor.Line:]...)
-		buf.Lines = nextLines
+		buf.replaceLines(buf.Cursor.Line, buf.Cursor.Line, indent)
 		buf.Cursor.Col = len(indent)
 		buf.Dirty = true
 		v.Mode = VimInsert
@@ -1319,15 +1315,9 @@ func (v *VimState) applyLineRangeOperator(buf *Buffer, op byte, l1, l2 int) VimA
 	case 'd':
 		buf.PushUndo()
 		clip := v.WriteRegister(reg, joined, true, false)
-		nextLines := make([]string, 0, len(buf.Lines)-lineCount)
-		nextLines = append(nextLines, buf.Lines[:l1]...)
-		if l2+1 < len(buf.Lines) {
-			nextLines = append(nextLines, buf.Lines[l2+1:]...)
+		if buf.replaceLines(l1, l2+1); len(buf.Lines) == 0 {
+			buf.Lines = append(buf.Lines, "")
 		}
-		if len(nextLines) == 0 {
-			nextLines = []string{""}
-		}
-		buf.Lines = nextLines
 		buf.Cursor = Pos{Line: clampInt(l1, 0, len(buf.Lines)-1), Col: 0}
 		buf.Cursor.Col = buf.FirstNonBlank(buf.Cursor.Line)
 		buf.Anchor = nil
@@ -1340,13 +1330,7 @@ func (v *VimState) applyLineRangeOperator(buf *Buffer, op byte, l1, l2 int) VimA
 		buf.PushUndo()
 		clip := v.WriteRegister(reg, joined, true, false)
 		indent := leadingWhitespace(buf.Lines[l1])
-		nextLines := make([]string, 0, len(buf.Lines)-lineCount+1)
-		nextLines = append(nextLines, buf.Lines[:l1]...)
-		nextLines = append(nextLines, indent)
-		if l2+1 < len(buf.Lines) {
-			nextLines = append(nextLines, buf.Lines[l2+1:]...)
-		}
-		buf.Lines = nextLines
+		buf.replaceLines(l1, l2+1, indent)
 		buf.Cursor = Pos{Line: l1, Col: len(indent)}
 		buf.Anchor = nil
 		buf.Dirty = true
@@ -1475,11 +1459,7 @@ func (v *VimState) pasteOverSelection(buf *Buffer) VimAction {
 	}
 	ln := buf.Lines[buf.Cursor.Line]
 	merged := strings.Split(ln[:buf.Cursor.Col]+text+ln[buf.Cursor.Col:], "\n")
-	next := make([]string, 0, len(buf.Lines)+len(merged))
-	next = append(next, buf.Lines[:buf.Cursor.Line]...)
-	next = append(next, merged...)
-	next = append(next, buf.Lines[buf.Cursor.Line+1:]...)
-	buf.Lines = next
+	buf.replaceLines(buf.Cursor.Line, buf.Cursor.Line+1, merged...)
 	buf.Anchor = nil
 	buf.Dirty = true
 	if linewise {
@@ -1574,11 +1554,7 @@ func (v *VimState) pasteFromRegister(buf *Buffer, after bool, count int) VimActi
 		if after {
 			insertAt = buf.Cursor.Line + 1
 		}
-		nextLines := make([]string, 0, len(buf.Lines)+len(insertLines))
-		nextLines = append(nextLines, buf.Lines[:insertAt]...)
-		nextLines = append(nextLines, insertLines...)
-		nextLines = append(nextLines, buf.Lines[insertAt:]...)
-		buf.Lines = nextLines
+		buf.replaceLines(insertAt, insertAt, insertLines...)
 		buf.Cursor = Pos{Line: insertAt, Col: buf.FirstNonBlank(insertAt)}
 		buf.Dirty = true
 		buf.Clamp()
@@ -1596,19 +1572,11 @@ func (v *VimState) pasteFromRegister(buf *Buffer, after bool, count int) VimActi
 			buf.Lines[buf.Cursor.Line] = before + parts[0] + afterStr
 			buf.Cursor.Col = len(before) + maxInt(0, len(parts[0])-1)
 		} else {
-			nextLines := make([]string, 0, len(buf.Lines)+len(parts)-1)
-			nextLines = append(nextLines, buf.Lines[:buf.Cursor.Line]...)
-			nextLines = append(nextLines, before+parts[0])
-			for i := 1; i < len(parts)-1; i++ {
-				nextLines = append(nextLines, parts[i])
-			}
-			nextLines = append(nextLines, parts[len(parts)-1]+afterStr)
-			if buf.Cursor.Line+1 < len(buf.Lines) {
-				nextLines = append(nextLines, buf.Lines[buf.Cursor.Line+1:]...)
-			}
-			buf.Lines = nextLines
+			last := parts[len(parts)-1]
+			parts[0], parts[len(parts)-1] = before+parts[0], last+afterStr
+			buf.replaceLines(buf.Cursor.Line, buf.Cursor.Line+1, parts...)
 			buf.Cursor.Line += len(parts) - 1
-			buf.Cursor.Col = maxInt(0, len(parts[len(parts)-1])-1)
+			buf.Cursor.Col = maxInt(0, len(last)-1)
 		}
 		buf.Dirty = true
 		buf.Clamp()

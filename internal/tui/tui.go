@@ -850,11 +850,16 @@ func (a *App) putOffAnalysis(fp string) {
 type movedFindings struct {
 	syms    *analysis.Symbol
 	targets *analysis.RunTarget
+	lines   bool // the lines the marks are of are a copy made for them, which can be written to
 }
 
 // marksAreOf notes for which lines the marks of a file were worked out. The slice must not be
 // written to again. With nil there is nothing to move: no analysis of the file is waited for.
 func (a *App) marksAreOf(fp string, lines []string) {
+	if own := a.movedFindings[fp]; own.lines {
+		own.lines = false
+		a.movedFindings[fp] = own
+	}
 	if lines == nil {
 		delete(a.markLines, fp)
 		return
@@ -876,12 +881,24 @@ func (a *App) moveFindings(fp string, buf *editor.Buffer, onlyProblems bool) {
 	if before == nil || len(before) == len(buf.Lines) {
 		return
 	}
-	now := buf.LinesRead()
-	if now == nil {
-		now = slices.Clone(buf.Lines)
-	}
-	a.markLines[fp] = now
-	moved := editor.Moved(before, now)
+	moved := editor.Moved(before, buf.Lines)
+	// The marks are then those of the lines as they are now. The copy of them that is kept here
+	// is written where they changed, once what moved has been looked up in it as it was.
+	defer func() {
+		own := a.movedFindings[fp]
+		switch now := buf.LinesRead(); {
+		case now != nil:
+			a.markLines[fp], own.lines = now, false
+		case own.lines:
+			a.markLines[fp] = editor.Follow(before, buf.Lines)
+		default:
+			a.markLines[fp], own.lines = slices.Clone(buf.Lines), true
+		}
+		if a.movedFindings == nil {
+			a.movedFindings = make(map[string]movedFindings)
+		}
+		a.movedFindings[fp] = own
+	}()
 	at := func(line int) (int, bool) { // lines of marks are counted from 1
 		to, there := moved(line - 1)
 		return to + 1, there
