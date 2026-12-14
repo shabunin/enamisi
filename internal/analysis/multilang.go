@@ -81,9 +81,9 @@ var (
 	reCDefine      = regexp.MustCompile(`^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	reCStruct      = regexp.MustCompile(`^\s*(?:typedef\s+)?(struct|enum|union)\s+([A-Za-z_][A-Za-z0-9_]*)`)
 	reCTypedefAnon = regexp.MustCompile(`^\s*typedef\s+(struct|enum|union)\s*\{`)
-	reCStructEnd   = regexp.MustCompile(`^\s*\}\s*([A-Za-z_][A-Za-z0-9_]*)?\s*;`)
+	reCStructEnd   = regexp.MustCompile(`\}\s*\**\s*([A-Za-z_][A-Za-z0-9_]*)?\s*;\s*$`)
 	reCStructField = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_*\s]*?)\s+(\**[A-Za-z_][A-Za-z0-9_]*(?:\s*\[\s*[A-Za-z0-9_]*\s*\])?)\s*;`)
-	reCFunc        = regexp.MustCompile(`^\s*(?:static\s+|inline\s+|extern\s+|const\s+|unsigned\s+|signed\s+|long\s+|short\s+)*([A-Za-z_][A-Za-z0-9_*\s]*?)\s+\*?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*\{?\s*$`)
+	reCFunc        = regexp.MustCompile(`^\s*(?:static\s+|inline\s+|extern\s+|const\s+|unsigned\s+|signed\s+|long\s+|short\s+)*([A-Za-z_][A-Za-z0-9_*\s]*?)\s+\*?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:\{.*)?$`)
 	rePyClass      = regexp.MustCompile(`^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(([^)]*)\))?\s*:`)
 	rePyDef        = regexp.MustCompile(`^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:->\s*([^:]+))?\s*:`)
 	rePyConst      = regexp.MustCompile(`^([A-Z][A-Z0-9_]{1,})\s*=\s*(.+)$`)
@@ -130,6 +130,7 @@ func scanCSymbols(filePath, src string) []Symbol {
 		col       int
 	}
 	inStructBody := false
+	structDepth := 0 // the braces open in the body of the struct
 	curStructTag := ""
 	curStructKind := "struct"
 	curStructLine := 0
@@ -178,17 +179,28 @@ func scanCSymbols(filePath, src string) []Symbol {
 		curFields = nil
 	}
 
+	inComment := false
 	for i, line := range lines {
 		lineNum := i + 1
-		codeLine := stripLineComment(line, "//")
+		var codeLine string
+		codeLine, inComment = stripCComments(line, inComment)
 		trimmed := strings.TrimSpace(codeLine)
-		if trimmed == "" || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "*") {
+		if trimmed == "" || strings.HasPrefix(trimmed, "*") {
 			continue
 		}
 
 		if inStructBody {
-			if m := reCStructEnd.FindStringSubmatch(trimmed); len(m) >= 2 {
-				flushStruct(strings.TrimSpace(m[1]))
+			// The body ends with the brace that closes it, whatever follows that: a name, a
+			// pointer to one, "} *Stat;", or an attribute, "} __attribute__((packed));". Only
+			// "} name;" ended it, which is also how a struct inside it ends: without one the
+			// functions that followed were read as fields, up to the next such line.
+			structDepth += strings.Count(codeLine, "{") - strings.Count(codeLine, "}")
+			if structDepth <= 0 && strings.Contains(codeLine, "}") {
+				alias := ""
+				if m := reCStructEnd.FindStringSubmatch(trimmed); len(m) == 2 {
+					alias = m[1]
+				}
+				flushStruct(alias)
 				continue
 			}
 			if m := reCStructField.FindStringSubmatch(trimmed); len(m) == 3 {
@@ -221,6 +233,11 @@ func scanCSymbols(filePath, src string) []Symbol {
 			continue
 		}
 
+		// The lines a #define goes on over are the text of the macro: what looks like a
+		// function there is a pattern for one, named by a parameter, or the use of a macro.
+		if i > 0 && strings.HasSuffix(strings.TrimRight(lines[i-1], " \t\r"), "\\") {
+			continue
+		}
 		if m := reCDefine.FindStringSubmatch(line); len(m) == 2 {
 			out = append(out, Symbol{
 				Name:      m[1],
@@ -235,9 +252,14 @@ func scanCSymbols(filePath, src string) []Symbol {
 			continue
 		}
 		if m := reCStruct.FindStringSubmatch(codeLine); len(m) == 3 {
-			// Skip variable declarations like `struct Packet *pkt = ...;` that have no `{` and end with `;`
-			hasBrace := strings.Contains(codeLine, "{") || (i+1 < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i+1]), "{"))
-			isForwardOrType := hasBrace || strings.HasSuffix(trimmed, fmt.Sprintf("%s %s;", m[1], m[2]))
+			// A type is declared where its body follows its name, here or on the next line, or
+			// where nothing does: "struct Packet;". Where more follows it is used: for a variable,
+			// "struct Packet *pkt = ...;", for the result of a function, "struct Packet *make(void)",
+			// or for a parameter on a line of its own, "struct Packet *pkt)". The brace after those
+			// was taken for the body of the type, and the functions up to the next "};" were lost.
+			rest := strings.TrimSpace(codeLine[len(m[0]):])
+			hasBrace := strings.HasPrefix(rest, "{") || rest == "" && i+1 < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i+1]), "{")
+			isForwardOrType := hasBrace || rest == ";"
 			if isForwardOrType {
 				doc := leadingCommentDoc(lines, i, "//")
 				out = append(out, Symbol{
@@ -252,6 +274,7 @@ func scanCSymbols(filePath, src string) []Symbol {
 				})
 				if hasBrace && (m[1] == "struct" || m[1] == "union") && !strings.Contains(codeLine, "}") {
 					inStructBody = true
+					structDepth = strings.Count(codeLine, "{")
 					curStructTag = m[2]
 					curStructKind = m[1]
 					curStructLine = lineNum
@@ -264,6 +287,7 @@ func scanCSymbols(filePath, src string) []Symbol {
 		if m := reCTypedefAnon.FindStringSubmatch(codeLine); len(m) == 2 {
 			if (m[1] == "struct" || m[1] == "union") && !strings.Contains(codeLine, "}") {
 				inStructBody = true
+				structDepth = strings.Count(codeLine, "{")
 				curStructTag = ""
 				curStructKind = m[1]
 				curStructLine = lineNum
@@ -272,15 +296,32 @@ func scanCSymbols(filePath, src string) []Symbol {
 				continue
 			}
 		}
-		if m := reCFunc.FindStringSubmatch(line); len(m) == 4 {
+		// The header is matched without a comment after it, and with what follows its brace:
+		// "int two(void) { return 2; }" and "void none(void) {}" are functions as well.
+		// A header whose parameters go on over the lines that follow is read up to the
+		// bracket that closes them.
+		header, last := codeLine, i
+		if open := strings.Count(header, "(") - strings.Count(header, ")"); open > 0 && !strings.ContainsAny(header, ";{}") {
+			for ; open > 0 && last+1 < len(lines) && last-i < 16; last++ {
+				next, _ := stripCComments(lines[last+1], false)
+				open += strings.Count(next, "(") - strings.Count(next, ")")
+				header += " " + strings.TrimSpace(next)
+			}
+		}
+		if m := reCFunc.FindStringSubmatch(header); len(m) == 4 {
 			retType := strings.TrimSpace(m[1])
 			name := m[2]
-			params := strings.TrimSpace(m[3])
+			params := strings.Join(strings.Fields(m[3]), " ")
 			if cNonFuncKeywords[name] || cNonFuncKeywords[retType] || strings.HasPrefix(trimmed, "#") {
 				continue
 			}
+			// The last line of a header that started above closes a bracket it did not open:
+			// "struct task *child __attribute__((unused)))" is a parameter, not a function.
+			if strings.Count(header, "(") != strings.Count(header, ")") && !strings.Contains(header, "{") {
+				continue
+			}
 			// Require opening brace on this line or the next line (exclude prototypes unless header file)
-			hasBody := strings.Contains(line, "{") || (i+1 < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i+1]), "{"))
+			hasBody := strings.Contains(header, "{") || (last+1 < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[last+1]), "{"))
 			if !hasBody && !strings.HasSuffix(strings.ToLower(filePath), ".h") {
 				continue
 			}
@@ -553,6 +594,48 @@ func asmCode(line string, syn AsmSyntax) string {
 		}
 	}
 	return line
+}
+
+// stripCComments returns a line of C without its comments. in tells that the line starts
+// inside a comment that an earlier line opened, and is returned for the line that follows.
+// What is in a string is no comment: "/usr/include/*.h" opens none.
+func stripCComments(line string, in bool) (code string, stillIn bool) {
+	if !in && !strings.Contains(line, "/*") && !strings.Contains(line, "//") {
+		return line, false
+	}
+	var out strings.Builder
+	for i := 0; i < len(line); {
+		if in {
+			end := strings.Index(line[i:], "*/")
+			if end < 0 {
+				return out.String(), true
+			}
+			i, in = i+end+2, false
+			out.WriteByte(' ')
+			continue
+		}
+		switch c := line[i]; {
+		case c == '"' || c == '\'':
+			j := i + 1
+			for j < len(line) && line[j] != c {
+				if line[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			j = min(j+1, len(line))
+			out.WriteString(line[i:j])
+			i = j
+		case c == '/' && i+1 < len(line) && line[i+1] == '*':
+			i, in = i+2, true
+		case c == '/' && i+1 < len(line) && line[i+1] == '/':
+			return out.String(), false
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return out.String(), in
 }
 
 func stripLineComment(line, marker string) string {

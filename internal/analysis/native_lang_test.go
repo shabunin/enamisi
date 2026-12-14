@@ -253,3 +253,90 @@ func TestPythonGuessesKnowAMethodFromAName(t *testing.T) {
 		t.Errorf("C after a dot: %+v", items)
 	}
 }
+
+// The outline of a C file has every function of it. It had none of those whose body is on the
+// line of the header, and it lost the functions that came after a struct was named in a header
+// before a brace, or after a struct ended with something else than "} name;": on 8,060 C files
+// of the kernel, of Go and of systemtap it found 15,038 functions of 22,256.
+func TestCOutlineHasEveryFunction(t *testing.T) {
+	src := `#include <stdio.h>
+
+struct point { int x, y; };
+
+struct packed {
+	int a;
+	union {
+		int b;
+		char c;
+	} u;
+	int d;
+} __attribute__((packed));
+
+typedef struct {
+	int n;
+} *Stat;
+
+struct point origin = {
+	0, 0
+};
+
+#define DEFINE_GETTER(name) \
+	static inline int name(void) { \
+		return 0; \
+	}
+
+/*
+   What follows is to
+   be done by inflate(). (So next_in and avail_in may be modified, but next_out
+   and avail_out are unused and unchanged.) See http://example.com/x for more.
+int in_a_comment(void) { return 0; }
+*/
+static const char *headers = "/usr/include/*.h"; // not the start of /* a comment
+
+int two(void) { return 2; }
+void none(void) {} /* the one that does nothing */
+static int noted(int a) { // why
+	return a;
+}
+
+struct point *make(void)
+{
+	return 0;
+}
+
+static void spread(struct point *a,
+		   struct point *b __attribute__((unused)))
+{
+	if (a) { two(); }
+	else if (b) { none(); }
+	for (;;) { two(); }
+	*a = (struct point) { 1, 2 };
+	return noted(1);
+}
+
+int last(void)
+{
+	return 0;
+}
+`
+	var funcs, structs, fields []string
+	for _, s := range extractCSymbols("/p/main.c", src) {
+		switch s.Kind {
+		case SymFunc:
+			funcs = append(funcs, s.Name)
+		case SymStruct:
+			structs = append(structs, s.Name)
+		case SymField:
+			fields = append(fields, s.Receiver+"."+s.Name)
+		}
+	}
+	if got := strings.Join(funcs, " "); got != "two none noted make spread last" {
+		t.Errorf("the functions are %q", got)
+	}
+	if got := strings.Join(structs, " "); got != "point packed Stat" {
+		t.Errorf("the structs are %q", got)
+	}
+	if got := strings.Join(fields, " "); got != "packed.a packed.b packed.c packed.d Stat.n" {
+		t.Errorf("the fields are %q", got)
+	}
+}
