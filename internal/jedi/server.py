@@ -121,6 +121,13 @@ def method_of(node, name):
     return None
 
 
+def general(signatures):
+    """Those of the signatures of a function that are to be shown. Of a method of str the first
+    is for a literal string, since Jedi 0.20: it said upper() -> LiteralString, and of
+    os.path.join that it takes and returns LiteralString."""
+    return [s for s in signatures if "LiteralString" not in s.to_string()] or signatures
+
+
 class Question:
     def __init__(self, ask):
         self.path = ask["path"]
@@ -157,8 +164,15 @@ class Question:
     def places(self, names):
         found = [p for p in map(self.place, names) if p]
         # os.path is one of two modules, of which Jedi does not say which.
-        other = "ntpath.py" if os.name == "posix" else "posixpath.py"
-        found.sort(key=lambda p: os.path.basename(p["path"]) == other)
+        mine, other = ("posixpath", "ntpath") if os.name == "posix" else ("ntpath", "posixpath")
+        found.sort(key=lambda p: os.path.basename(p["path"]) == other + ".py")
+        if found and os.path.basename(found[0]["path"]) == other + ".py":
+            # Jedi 0.20 names only that of Windows, on any system: the same name is looked
+            # for in the module that os.path is here.
+            src = "import %s\n%s.%s" % (mine, mine, found[0]["name"])
+            here = jedi.Script(src, project=self.project, environment=environment).goto(
+                2, len(mine) + 1, follow_imports=True, follow_builtin_imports=True)
+            found = [p for p in map(self.place, here) if p and os.path.basename(p["path"]) == mine + ".py"] + found
         return found
 
     def definition(self):
@@ -206,7 +220,7 @@ class Question:
     def describe(self, name):
         if name.type in ("function", "class"):
             word = "class " if name.type == "class" else "def "
-            signatures = [word + s.to_string() for s in name.get_signatures()[:4]]
+            signatures = [word + s.to_string() for s in general(name.get_signatures())[:4]]
             return "\n".join(dict.fromkeys(signatures)) or word + name.name
         if name.type in ("module", "namespace", "keyword"):
             return name.type + " " + name.name
@@ -228,7 +242,7 @@ class Question:
         found = self.script.get_signatures(self.line, self.col)
         if not found:
             return None
-        best = found[0]
+        best = general(found)[0]
         return dict(label=best.to_string(), params=[p.to_string() for p in best.params],
                     index=-1 if best.index is None else best.index, doc=best.docstring(raw=True))
 
@@ -251,7 +265,7 @@ class Question:
                 if time.time() < until:
                     signatures = c.get_signatures()
                     if signatures:
-                        detail = signatures[0].to_string().removeprefix(c.name)
+                        detail = general(signatures)[0].to_string().removeprefix(c.name)
             elif c.type in ("statement", "param", "instance", "property"):
                 if time.time() < until:
                     detail = self.types(c.infer())
