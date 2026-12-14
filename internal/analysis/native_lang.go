@@ -186,7 +186,12 @@ func pyResToSymbols(filePath, src string, res *pyASTResult) []Symbol {
 		return extractPythonSymbols(filePath, src)
 	}
 	out := make([]Symbol, 0, len(res.Symbols))
+	lines := strings.Split(src, "\n")
 	for _, s := range res.Symbols {
+		// Python tells where "def" or "class" stands: the name is what a jump is to land on.
+		if s.Line >= 1 && s.Line <= len(lines) {
+			s.Col = nameColumn(lines[s.Line-1], s.Name, s.Col)
+		}
 		kind := SymFunc
 		switch s.Kind {
 		case "class":
@@ -209,6 +214,22 @@ func pyResToSymbols(filePath, src string, res *pyASTResult) []Symbol {
 		})
 	}
 	return out
+}
+
+// nameColumn returns the column, from 1, of a name in a line, looked for from a column on. It
+// is that column if the name is not there.
+func nameColumn(line, name string, from int) int {
+	for at := max(from-1, 0); name != "" && at <= len(line)-len(name); at++ {
+		i := strings.Index(line[at:], name)
+		if i < 0 {
+			break
+		}
+		at += i
+		if (at == 0 || !isIdentByte(line[at-1])) && (at+len(name) == len(line) || !isIdentByte(line[at+len(name)])) {
+			return at + 1
+		}
+	}
+	return from
 }
 
 // AnalyzePythonNative runs real `python3` AST analysis and offers fixes.

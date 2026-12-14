@@ -11,6 +11,8 @@ import (
 	"go/token"
 	"go/types"
 	"hash/maphash"
+	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -897,6 +899,15 @@ func hoverSymbolIn(lang Lang, word string, idx *ProjectIndex) *Symbol {
 
 // FindDefinition locates the primary workspace definition for a symbol name.
 func FindDefinition(word string, idx *ProjectIndex) *Symbol {
+	return findDefinitionFrom(word, "", "", idx)
+}
+
+// findDefinitionFrom is FindDefinition for a name used in a file. Where several declarations
+// have the name and no type checker says which is meant, it is, in this order: the one a
+// Python file imports it from, the one of the file itself, one of its directory in its
+// language, one in its language, the first. The first of the project was taken whatever the
+// file, so a jump from a use of total went to the total of another file.
+func findDefinitionFrom(word, file, src string, idx *ProjectIndex) *Symbol {
 	if word == "" || idx == nil {
 		return nil
 	}
@@ -904,11 +915,65 @@ func FindDefinition(word string, idx *ProjectIndex) *Symbol {
 		parts := strings.SplitN(word, ".", 2)
 		word = parts[1]
 	}
-	if syms := idx.ByName[word]; len(syms) > 0 {
-		s := syms[0]
-		return &s
+	module := ""
+	if file != "" && DetectLang(file) == LangPython {
+		if mod, name := pyImportedFrom(src, word); mod != "" {
+			module, word = "/"+strings.ReplaceAll(mod, ".", "/"), name
+		}
 	}
-	return nil
+	syms := idx.ByName[word]
+	if len(syms) == 0 {
+		return nil
+	}
+	lang, dir := DetectLang(file), path.Dir(file)
+	best, bestRank := 0, -1
+	for i, s := range syms {
+		rank := 0
+		switch {
+		case file == "":
+		case module != "" && (strings.HasSuffix(s.FilePath, module+".py") || strings.HasSuffix(s.FilePath, module+"/__init__.py")):
+			rank = 4
+		case s.FilePath == file:
+			rank = 3
+		case DetectLang(s.FilePath) == lang && path.Dir(s.FilePath) == dir:
+			rank = 2
+		case DetectLang(s.FilePath) == lang:
+			rank = 1
+		}
+		if rank > bestRank {
+			best, bestRank = i, rank
+		}
+	}
+	s := syms[best]
+	return &s
+}
+
+var rePyFromImport = regexp.MustCompile(`^\s*from\s+\.*([A-Za-z_][A-Za-z0-9_.]*)\s+import\s+(.*)$`)
+
+// pyImportedFrom returns the module a Python file imports a name from and the name it has
+// there, as in "from pkg.mod import total as t", or nothing.
+func pyImportedFrom(src, name string) (module, original string) {
+	lines := strings.Split(src, "\n")
+	for i := 0; i < len(lines); i++ {
+		m := rePyFromImport.FindStringSubmatch(stripLineComment(lines[i], "#"))
+		if m == nil {
+			continue
+		}
+		names := m[2]
+		for strings.Contains(names, "(") && !strings.Contains(names, ")") && i+1 < len(lines) {
+			i++ // the names go on in brackets over the lines that follow
+			names += " " + stripLineComment(lines[i], "#")
+		}
+		for _, one := range strings.Split(strings.Trim(strings.TrimSpace(names), "()"), ",") {
+			switch f := strings.Fields(one); {
+			case len(f) == 1 && f[0] == name:
+				return m[1], name
+			case len(f) == 3 && f[1] == "as" && f[2] == name:
+				return m[1], f[0]
+			}
+		}
+	}
+	return "", ""
 }
 
 // Reference describes an exact identifier occurrence across the Go project.

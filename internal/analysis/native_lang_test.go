@@ -340,3 +340,63 @@ int last(void)
 		t.Errorf("the fields are %q", got)
 	}
 }
+
+// A jump to a Python declaration lands on its name, as one to a Go or a C declaration does,
+// and not on "def". Of two functions of a name it goes to the one the file imports, then to
+// the one of the file itself: it went to the first of the project.
+func TestPythonJumpLandsOnTheNameMeant(t *testing.T) {
+	here := "class Circle:\n    def area(self):\n        return 1\n\n\nasync def total(shapes):\n    return 0\n\n\nprint(total([]))\n"
+	if ResolveNativeTool("python3") != "" {
+		at := map[string]int{}
+		for _, s := range ExtractPythonSymbolsNative("/p/shapes.py", here) {
+			at[s.Name] = s.Col
+		}
+		if at["Circle"] != 7 || at["area"] != 9 || at["total"] != 11 {
+			t.Errorf("the names are at columns %v", at)
+		}
+	}
+	for _, c := range []struct {
+		line, name string
+		from, want int
+	}{
+		{"def total(shapes):", "total", 1, 5},
+		{"    async def area(self):", "area", 5, 15},
+		{"def de(de):", "de", 1, 5}, // not the de of def
+		{"LIMIT = 3", "LIMIT", 1, 1},
+		{"def other():", "total", 1, 1},
+	} {
+		if got := nameColumn(c.line, c.name, c.from); got != c.want {
+			t.Errorf("%q in %q is at column %d, want %d", c.name, c.line, got, c.want)
+		}
+	}
+
+	idx := &ProjectIndex{ByName: map[string][]Symbol{"total": {
+		{Name: "total", Kind: SymFunc, FilePath: "/p/pkg/lexer.py", Line: 3, Col: 5},
+		{Name: "total", Kind: SymFunc, FilePath: "/p/other.py", Line: 1, Col: 5},
+		{Name: "total", Kind: SymFunc, FilePath: "/p/shapes.py", Line: 6, Col: 11},
+		{Name: "total", Kind: SymFunc, FilePath: "/q/main.c", Line: 9, Col: 5},
+	}}}
+	where := func(file, src string, line, col int) string {
+		sym := ResolveDefinition(nil, file, src, line, col, idx)
+		if sym == nil {
+			return "<none>"
+		}
+		return sym.FilePath
+	}
+	if got := where("/p/shapes.py", here, 9, 7); got != "/p/shapes.py" {
+		t.Errorf("total used in the file that declares it is the one of %s", got)
+	}
+	if got := where("/p/third.py", "print(total([]))\n", 0, 7); got != "/p/other.py" {
+		t.Errorf("total used beside the file that declares it is the one of %s", got)
+	}
+	if got := where("/q/sub/x.c", "int y = total();\n", 0, 9); got != "/q/main.c" {
+		t.Errorf("total used in C is the one of %s", got)
+	}
+	imports := "from pkg.lexer import (\n    token,\n    total as count,  # the lexer's\n)\n\ndef total():\n    return count()\n"
+	if got := where("/p/shapes.py", imports, 6, 12); got != "/p/pkg/lexer.py" {
+		t.Errorf("a name imported from pkg.lexer is the one of %s", got)
+	}
+	if got := where("/p/shapes.py", "from .other import total\nprint(total())\n", 1, 7); got != "/p/other.py" {
+		t.Errorf("a name imported from .other is the one of %s", got)
+	}
+}

@@ -336,7 +336,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 	tok, start, end := identAt(ln, col)
 	if tok == "" {
 		word := WordAt(curSrc, line, col)
-		return FindDefinition(word, idx)
+		return findDefinitionFrom(word, curFilePath, curSrc, idx)
 	}
 
 	isGo := DetectLang(curFilePath) == LangGo
@@ -392,7 +392,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 	}
 
 	// 5. Project workspace symbol index lookup
-	if sym := FindDefinition(tok, idx); sym != nil {
+	if sym := findDefinitionFrom(tok, curFilePath, curSrc, idx); sym != nil {
 		return sym
 	}
 
