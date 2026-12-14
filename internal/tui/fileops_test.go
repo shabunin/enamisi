@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"charm-ide/internal/fs"
+	"charm-ide/internal/vcs"
 )
 
 func TestSplitArgs(t *testing.T) {
@@ -95,7 +97,7 @@ func TestMoveFile(t *testing.T) {
 	if raw, _ := os.ReadFile(at("other.txt")); string(raw) != "spaced\n" || app.FS.Exists(at("my file.txt")) {
 		t.Errorf("mv! of two files: other.txt has %q: %s", raw, app.StatusMsg)
 	}
-	for _, refused := range []string{"mv", "mv a b c", "mv sub elsewhere", "mv nosuch.txt x.txt", "mv sub/renamed.txt sub"} {
+	for _, refused := range []string{"mv", "mv a b c", "mv nosuch.txt x.txt", "mv sub/renamed.txt sub"} {
 		before := slices.Clone(app.Files)
 		app.executeExCommand(refused)
 		if app.RefreshWorkspace(); !slices.Equal(app.Files, before) {
@@ -104,8 +106,8 @@ func TestMoveFile(t *testing.T) {
 	}
 }
 
-// :rm deletes a file of the project, and nothing else: no directory, nothing outside, no file
-// with unsaved text unasked. The text goes into the local history first. With the last file
+// :rm deletes a file of the project, and nothing else: no folder that has files, nothing
+// outside, no file with unsaved text unasked. The text goes into the local history first. With the last file
 // gone the keyboard still opens another.
 func TestRemoveFile(t *testing.T) {
 	app, root := fileProject(t, map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n", "dir/c.txt": "gamma\n"}, "a.txt")
@@ -155,6 +157,107 @@ func TestRemoveFile(t *testing.T) {
 	app.executeExCommand("e dir/c.txt")
 	if buf := app.ActiveBuffer(); buf == nil || buf.Content() != "gamma\n" {
 		t.Fatal("no file can be opened after the last was deleted")
+	}
+	if app.panicCount != 0 {
+		t.Fatalf("internal error: %s", app.StatusMsg)
+	}
+}
+
+// A folder is moved with what is open of it, and deleted only when asked for with `!` if it
+// has files. A folder that a move or a delete leaves empty goes with it.
+func TestFoldersAreMovedAndDeleted(t *testing.T) {
+	app, root := fileProject(t, map[string]string{
+		"a.txt": "alpha\n", "src/one.txt": "one\n", "src/sub/two.txt": "two\n", "src/sub/three.txt": "three\n",
+		"lone/only.txt": "only\n", "deep/er/x.txt": "x\n", "repo/.git/HEAD": "ref\n", "repo/f.txt": "f\n",
+	}, "a.txt")
+	at := func(name string) string { return filepath.Join(root, name) }
+	exists := func(name string) bool { _, err := os.Stat(at(name)); return err == nil }
+
+	app.executeExCommand("mv lone/only.txt a2.txt")
+	if !exists("a2.txt") || exists("lone") || !strings.Contains(app.StatusMsg, "empty lone/ removed") {
+		t.Fatalf("the folder that a move left empty: there %v: %s", exists("lone"), app.StatusMsg)
+	}
+	app.executeExCommand("rm deep/er/x.txt")
+	if exists("deep") || !strings.Contains(app.StatusMsg, "empty deep/ removed") {
+		t.Fatalf("the folders that a delete left empty: there %v: %s", exists("deep"), app.StatusMsg)
+	}
+
+	app.OpenFile(at("src/one.txt"))
+	app.OpenFile(at("src/sub/two.txt"))
+	app.HandleKey("o")
+	app.HandleKey("x")
+	app.HandleKey("\x1b")
+	buf := app.ActiveBuffer()
+	app.executeExCommand("mv src lib")
+	if exists("src") || !exists("lib/one.txt") || !exists("lib/sub/three.txt") {
+		t.Fatalf("the folder was not moved: %s", app.StatusMsg)
+	}
+	if app.ActiveFile != at("lib/sub/two.txt") || app.ActiveBuffer() != buf || !buf.Dirty || buf.Content() != "two\nx\n" {
+		t.Fatalf("the buffer of a file of the folder: active %q, dirty %v, %q", app.ActiveFile, buf.Dirty, buf.Content())
+	}
+	if !slices.Contains(app.OpenTabs, at("lib/one.txt")) || slices.Contains(app.OpenTabs, at("src/one.txt")) ||
+		app.Buffers[at("src/sub/two.txt")] != nil {
+		t.Errorf("the tabs after the move: %v", app.OpenTabs)
+	}
+	if !slices.Contains(app.Files, at("lib/sub/three.txt")) || slices.Contains(app.Files, at("src/sub/three.txt")) {
+		t.Error("the list of files does not have the folder under its new name")
+	}
+	app.HandleKey("u")
+	if buf.Content() != "two\n" {
+		t.Errorf("what was typed before the move is not undone: %q", buf.Content())
+	}
+	app.HandleKey("o")
+	app.HandleKey("y")
+	app.HandleKey("\x1b")
+
+	if err := os.MkdirAll(at("big"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i <= maxFolderFiles; i++ {
+		if err := os.WriteFile(filepath.Join(at("big"), fmt.Sprintf("f%d", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, refused := range []string{
+		"mv lib lib/inner", "mv lib a.txt", "mv lib lib", "mv . elsewhere", "mv! lib repo/f.txt",
+		"rm lib", "rm repo", "rm! repo", "rm! .", "rm! ..", "rm! big", "rm! " + root,
+	} {
+		app.executeExCommand(refused)
+		for _, name := range []string{"a.txt", "lib/one.txt", "lib/sub/two.txt", "repo/.git/HEAD", "repo/f.txt", "big/f0"} {
+			if !exists(name) {
+				t.Fatalf(":%s took %s away: %s", refused, name, app.StatusMsg)
+			}
+		}
+		if exists("elsewhere") || exists("lib/inner") {
+			t.Fatalf(":%s moved a folder: %s", refused, app.StatusMsg)
+		}
+	}
+	app.executeExCommand("rm lib")
+	if !strings.Contains(app.StatusMsg, "Add ! to delete lib/: 3 files, 1 unsaved") {
+		t.Errorf("what a folder holds is not told before it is deleted: %s", app.StatusMsg)
+	}
+
+	app.executeExCommand("rm! lib")
+	if exists("lib") || !strings.Contains(app.StatusMsg, "3 files, 3 kept in :history") {
+		t.Fatalf("the folder was not deleted: %s", app.StatusMsg)
+	}
+	if len(vcs.ListSnapshots(at("lib/sub/three.txt"))) == 0 {
+		t.Error("the text of a file of a deleted folder is not in the local history")
+	}
+	for fp := range app.Buffers {
+		if strings.HasPrefix(fp, at("lib")+"/") {
+			t.Errorf("%s is still open", fp)
+		}
+	}
+	if app.ActiveFile != at("a.txt") || slices.Contains(app.Files, at("lib/one.txt")) {
+		t.Errorf("after the folder is gone: active %q", app.ActiveFile)
+	}
+	if err := os.MkdirAll(at("hollow/in"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app.executeExCommand("rm hollow")
+	if exists("hollow") {
+		t.Errorf("a folder with no files in it takes no !: %s", app.StatusMsg)
 	}
 	if app.panicCount != 0 {
 		t.Fatalf("internal error: %s", app.StatusMsg)

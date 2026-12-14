@@ -1,11 +1,13 @@
 package fs
 
 import (
+	"errors"
 	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // maxWalkFiles bounds how much of a huge tree (such as a home directory) is listed.
@@ -60,6 +62,8 @@ type FileSystem interface {
 	MkdirAll(p string) error
 	Remove(p string) error
 	Rename(from, to string) error
+	RemoveEmptyDir(p string) error
+	ListAll(dir string, limit int) ([]string, error)
 	Exists(p string) bool
 	IsDir(p string) bool
 	ReadDir(p string) ([]Entry, error)
@@ -164,6 +168,42 @@ func (o *OSFS) Rename(from, to string) error {
 		return err
 	}
 	return os.Rename(from, to)
+}
+
+// RemoveEmptyDir removes a directory that has nothing in it, and fails if it has anything.
+func (o *OSFS) RemoveEmptyDir(p string) error {
+	st, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return &os.PathError{Op: "rmdir", Path: p, Err: syscall.ENOTDIR}
+	}
+	return os.Remove(p) // of a directory: it fails if there is anything in it
+}
+
+// ErrTooMany tells that a directory holds more files than were asked for.
+var ErrTooMany = errors.New("too many files")
+
+// ListAll returns all that a directory holds and is no directory, in itself and below it: also
+// what WalkFiles leaves out, such as what Git keeps, and links, which are not followed. It
+// gives up with ErrTooMany once there are more than limit.
+func (o *OSFS) ListAll(dir string, limit int) ([]string, error) {
+	var out []string
+	err := filepath.WalkDir(dir, func(p string, d iofs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if len(out) >= limit {
+			return ErrTooMany
+		}
+		out = append(out, p)
+		return nil
+	})
+	return out, err
 }
 
 func (o *OSFS) Exists(p string) bool {

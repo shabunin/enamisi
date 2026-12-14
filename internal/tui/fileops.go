@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -10,12 +11,13 @@ import (
 
 	"charm-ide/internal/analysis"
 	"charm-ide/internal/editor"
+	"charm-ide/internal/fs"
 	"charm-ide/internal/vcs"
 )
 
-// The files of the project are moved and deleted from the command line, with :mv and :rm. The
-// menu that the right button of the mouse opens on a file types the command and leaves it to be
-// changed and run with Enter: nothing is deleted by one click.
+// The files and the folders of the project are moved and deleted from the command line, with
+// :mv and :rm. The menu that the right button of the mouse opens on a file types the command
+// and leaves it to be changed and run with Enter: nothing is deleted by one click.
 
 // splitArgs splits the argument of a command into words. A word in double quotes may have
 // spaces in it.
@@ -55,7 +57,8 @@ func quoteArg(p string) string {
 // moveFile implements `:mv [file] <new name>`: it gives a file another name or place. Without
 // a file it is that of the editor. A buffer of the file stays as it is, with what is not saved
 // and what can be undone, under the new name. Nothing else is changed: what names the file,
-// such as an #include or an import in Python, is not rewritten.
+// such as an #include or an import in Python, is not rewritten. A folder is moved the same way,
+// with all that is open of it. A folder that the move leaves empty is removed.
 func (a *App) moveFile(arg string, force bool) {
 	args := splitArgs(arg)
 	var src, dst string
@@ -73,12 +76,12 @@ func (a *App) moveFile(arg string, force bool) {
 		a.StatusMsg = "Usage: :mv [file] <new name>"
 		return
 	}
-	if a.FS.IsDir(src) {
-		a.StatusMsg = a.relPath(src) + " is a directory: only files are moved"
-		return
-	}
 	if a.FS.IsDir(dst) {
-		dst = filepath.Join(dst, path.Base(src))
+		dst = filepath.Join(dst, path.Base(src)) // into a folder that is there
+	}
+	if a.FS.IsDir(src) {
+		a.moveFolder(src, dst)
+		return
 	}
 	if dst == src {
 		a.StatusMsg = "The same name: nothing moved"
@@ -104,12 +107,122 @@ func (a *App) moveFile(arg string, force bool) {
 		}
 	}
 	a.fileMoved(src, dst, onDisk)
+	emptied := a.dropEmptyDirs(filepath.Dir(src))
 	a.RefreshWorkspace()
 	if a.ActiveFile == dst {
 		a.reanalyzeActive()
 	}
 	a.showInExplorer(dst)
-	a.StatusMsg = "Moved to " + a.relPath(dst) // the line is short: the new name is what is news
+	a.StatusMsg = "Moved to " + a.relPath(dst) + emptied // the line is short: the new name is what is news
+}
+
+// inProject tells whether a path is below the folder of the project, and not that folder.
+func (a *App) inProject(p string) bool {
+	return a.ProjectRoot != "" && strings.HasPrefix(p, strings.TrimSuffix(a.ProjectRoot, "/")+"/")
+}
+
+// dropEmptyDirs removes a folder of the project that has nothing left in it, and those above
+// it that it was all of. A folder with no file is not in the list of files: left behind, it
+// would be seen nowhere here. It returns what to add to the news of the status line.
+func (a *App) dropEmptyDirs(dir string) string {
+	top := ""
+	for a.inProject(dir) && a.FS.RemoveEmptyDir(dir) == nil {
+		top, dir = dir, filepath.Dir(dir)
+	}
+	if top == "" {
+		return ""
+	}
+	return ", empty " + a.relPath(top) + "/ removed"
+}
+
+// openUnder returns the files below a folder of which something is known by their name here:
+// those that are open, shown, or have a breakpoint or a bookmark.
+func (a *App) openUnder(dir string) []string {
+	seen := map[string]bool{}
+	add := func(fp string) {
+		if strings.HasPrefix(fp, dir+"/") {
+			seen[fp] = true
+		}
+	}
+	for fp := range a.Buffers {
+		add(fp)
+	}
+	for _, fp := range a.OpenTabs {
+		add(fp)
+	}
+	for _, w := range a.allWindows() {
+		add(w.FilePath)
+	}
+	for fp := range a.Breakpoints {
+		add(fp)
+	}
+	for _, b := range a.Bookmarks {
+		add(b.FilePath)
+	}
+	out := make([]string, 0, len(seen))
+	for fp := range seen {
+		out = append(out, fp)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// forgetUnder drops what was worked out of the files of a folder that is there no more.
+func (a *App) forgetUnder(dir string) {
+	var gone []string
+	for fp := range a.Diagnostics {
+		if strings.HasPrefix(fp, dir+"/") {
+			gone = append(gone, fp)
+		}
+	}
+	for fp := range a.RunTargets {
+		if strings.HasPrefix(fp, dir+"/") {
+			gone = append(gone, fp)
+		}
+	}
+	for _, fp := range gone {
+		a.forgetFile(fp)
+	}
+}
+
+// moveFolder gives a folder of the project another name or place. It is never put over
+// anything that is there, whatever is added to the command.
+func (a *App) moveFolder(src, dst string) {
+	switch {
+	case !a.inProject(src):
+		a.StatusMsg = "Not a folder of the project, not moved: " + src
+		return
+	case dst == src:
+		a.StatusMsg = "The same name: nothing moved"
+		return
+	case strings.HasPrefix(dst+"/", src+"/"):
+		a.StatusMsg = "A folder is not moved into itself"
+		return
+	case a.FS.Exists(dst):
+		a.StatusMsg = a.relPath(dst) + " already exists: a folder is not put over it"
+		return
+	}
+	if open := a.openUnder(dst); len(open) > 0 {
+		a.StatusMsg = a.relPath(open[0]) + " is open under that name: close it first"
+		return
+	}
+	moved := a.openUnder(src)
+	if err := a.FS.Rename(src, dst); err != nil {
+		a.StatusMsg = "NOT MOVED: " + errText(err)
+		return
+	}
+	for _, fp := range moved {
+		to := dst + strings.TrimPrefix(fp, src)
+		a.fileMoved(fp, to, a.FS.Exists(to))
+	}
+	a.forgetUnder(src)
+	emptied := a.dropEmptyDirs(filepath.Dir(src))
+	a.RefreshWorkspace()
+	if strings.HasPrefix(a.ActiveFile, dst+"/") {
+		a.reanalyzeActive()
+		a.showInExplorer(a.ActiveFile)
+	}
+	a.StatusMsg = "Moved to " + a.relPath(dst) + "/" + emptied
 }
 
 // fileMoved makes all that was known of a file by its name known by its new one.
@@ -157,7 +270,8 @@ func (a *App) fileMoved(src, dst string, onDisk bool) {
 
 // removeFile implements `:rm <file>`: it deletes a file of the project. The file is named in
 // full, so that what is deleted is read before Enter is pressed. Its text is put into the local
-// history first, where :history finds it again once :e has opened a file of that name.
+// history first, where :history finds it again once :e has opened a file of that name. A
+// folder is deleted the same way, with `!` if it has files in it.
 func (a *App) removeFile(arg string, force bool) {
 	args := splitArgs(arg)
 	if len(args) != 1 {
@@ -171,7 +285,7 @@ func (a *App) removeFile(arg string, force bool) {
 		a.StatusMsg = "Not in the project, not deleted: " + fp
 		return
 	case a.FS.IsDir(fp):
-		a.StatusMsg = rel + " is a directory: only files are deleted"
+		a.removeFolder(fp, force)
 		return
 	case !a.FS.Exists(fp):
 		a.StatusMsg = "No such file: " + rel
@@ -190,15 +304,95 @@ func (a *App) removeFile(arg string, force bool) {
 		return
 	}
 	a.fileGone(fp)
+	emptied := a.dropEmptyDirs(filepath.Dir(fp))
 	a.RefreshWorkspace()
 	a.StatusMsg = "Deleted " + path.Base(fp)
 	if kept {
 		a.StatusMsg += " (text kept in :history)"
 	}
+	a.StatusMsg += emptied
 }
 
 // maxHistoryBytes is the largest text that is put into the local history before it is deleted.
 const maxHistoryBytes = 4 << 20
+
+// maxFolderFiles is how many files a folder may hold and still be deleted from here. The text
+// of each is read and put into the local history first, between two keys.
+const maxFolderFiles = 500
+
+// filesCount says how many files there are.
+func filesCount(n int) string {
+	if n == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", n)
+}
+
+// removeFolder deletes a folder of the project, which was asked for by its full name. With
+// files in it that takes `!`, after the line has told how many they are. The texts go into the
+// local history as that of one file does. What Git keeps of a repository is not deleted here.
+func (a *App) removeFolder(dir string, force bool) {
+	rel := a.relPath(dir)
+	files, err := a.FS.ListAll(dir, maxFolderFiles)
+	switch {
+	case errors.Is(err, fs.ErrTooMany):
+		a.StatusMsg = fmt.Sprintf("%s/ holds more than %d files: not deleted from here", rel, maxFolderFiles)
+		return
+	case err != nil:
+		a.StatusMsg = "NOT DELETED: " + errText(err)
+		return
+	case a.FS.Exists(filepath.Join(dir, ".git")):
+		a.StatusMsg = rel + "/ is a Git repository: not deleted from here"
+		return
+	}
+	for _, fp := range files {
+		if strings.Contains(fp[len(dir):], "/.git/") || path.Base(fp) == ".git" {
+			a.StatusMsg = rel + "/ holds a Git repository: not deleted from here"
+			return
+		}
+	}
+	open := a.openUnder(dir)
+	if !force {
+		unsaved := 0
+		for _, fp := range open {
+			if buf := a.Buffers[fp]; buf != nil && buf.Dirty && buf.LoadErr == "" {
+				unsaved++
+			}
+		}
+		// What to do comes first: the end of a long line is cut off in the status line.
+		switch {
+		case unsaved > 0:
+			a.StatusMsg = fmt.Sprintf("Add ! to delete %s/: %s, %d unsaved", rel, filesCount(len(files)), unsaved)
+			return
+		case len(files) > 0:
+			a.StatusMsg = fmt.Sprintf("Add ! to delete %s/: %s", rel, filesCount(len(files)))
+			return
+		}
+	}
+	kept := 0
+	for _, fp := range files {
+		if raw, err := a.FS.ReadFile(fp); err == nil && raw != "" && len(raw) <= maxHistoryBytes && utf8.ValidString(raw) {
+			if _, err := vcs.RecordSnapshot(fp, "Deleted", raw); err == nil {
+				kept++
+			}
+		}
+	}
+	if err := a.FS.Remove(dir); err != nil {
+		a.StatusMsg = "NOT DELETED: " + errText(err)
+		return
+	}
+	for _, fp := range open {
+		a.fileGone(fp)
+	}
+	a.forgetUnder(dir)
+	emptied := a.dropEmptyDirs(filepath.Dir(dir))
+	a.RefreshWorkspace()
+	a.StatusMsg = fmt.Sprintf("Deleted %s/", rel)
+	if len(files) > 0 {
+		a.StatusMsg = fmt.Sprintf("Deleted %s/: %s, %d kept in :history", rel, filesCount(len(files)), kept)
+	}
+	a.StatusMsg += emptied
+}
 
 // fileGone closes what shows a file that is there no more, and forgets what was known of it.
 func (a *App) fileGone(fp string) {
