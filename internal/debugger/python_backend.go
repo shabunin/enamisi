@@ -158,9 +158,9 @@ func startPythonSession(ctx context.Context, o Options) (DebugBackend, DebugStep
 	if err != nil {
 		return fail(err)
 	}
-	cmd := exec.Command(py, "-u", "-c", pythonDriver, string(setup))
+	cmd := exec.Command(py, "-u", "-c", pythonDriver)
 	cmd.Dir = o.dir()
-	cmd.Env = programEnv(o)
+	cmd.Env = append(programEnv(o), "CHARM_IDE_PY_DEBUG_SETUP="+string(setup))
 	p := &pythonBackend{cmd: cmd, output: &lockedBuffer{}, exited: make(chan struct{})}
 	if o.TTY != "" {
 		tty, err := os.OpenFile(o.TTY, os.O_RDWR, 0)

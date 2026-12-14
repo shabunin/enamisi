@@ -173,10 +173,15 @@ func resolveTool(name string) (string, error) {
 var PreferredBackend = "auto"
 
 // BreakpointConds maps filePath -> 1-based line -> condition expression (e.g. "i == 5" or "x > 10").
-var BreakpointConds = make(map[string]map[int]string)
+var (
+	breakpointCondsMu sync.RWMutex
+	BreakpointConds   = make(map[string]map[int]string)
+)
 
 // SetBreakpointCond sets or clears a conditional expression on a breakpoint at (filePath, line).
 func SetBreakpointCond(filePath string, line int, cond string) {
+	breakpointCondsMu.Lock()
+	defer breakpointCondsMu.Unlock()
 	if BreakpointConds == nil {
 		BreakpointConds = make(map[string]map[int]string)
 	}
@@ -194,6 +199,8 @@ func SetBreakpointCond(filePath string, line int, cond string) {
 }
 
 func lookupBreakpointCond(filePath string, line int) string {
+	breakpointCondsMu.RLock()
+	defer breakpointCondsMu.RUnlock()
 	if BreakpointConds == nil {
 		return ""
 	}
@@ -337,7 +344,7 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 		Paused:        !exited,
 		Exited:        exited,
 		StepIdx:       0,
-		SelectedFrame: 0,
+		SelectedFrame: firstStep.Focus,
 		ActiveSubView: "stack",
 		Breakpoints:   breakpoints,
 		Watches:       append(defaultWatches(lang), o.Watches...),
@@ -1393,6 +1400,9 @@ func (s *DebugSession) SetVariable(name, expr string) string {
 	if s.Running {
 		return running
 	}
+	if !s.live() {
+		return "Return to the current stop before changing variables"
+	}
 	if name == "" || expr == "" {
 		return "Usage: :setvar <name>=<value>"
 	}
@@ -1440,6 +1450,9 @@ func (s *DebugSession) SwitchGoroutine(id int) string {
 	}
 	if s.Running {
 		return running
+	}
+	if !s.live() {
+		return "Return to the current stop before switching goroutine/thread"
 	}
 	s.evals = nil
 	step, err := s.backend.SwitchGoroutine(id)
@@ -1559,8 +1572,10 @@ func (s *DebugSession) RemoveWatch(expr string) string {
 		return fmt.Sprintf("`%s` is no longer watched", expr)
 	}
 	delete(s.Watchpoints, expr)
-	if u, ok := s.backend.(unwatcher); ok && s.live() {
-		if err := u.ClearWatchpoint(expr); err != nil {
+	if u, ok := s.backend.(unwatcher); ok && !s.Exited {
+		if s.Running {
+			s.pending = append(s.pending, func() { _ = u.ClearWatchpoint(expr) })
+		} else if err := u.ClearWatchpoint(expr); err != nil {
 			return fmt.Sprintf("[%s] `%s` is no longer shown, but the program still stops when it changes: %v", s.BackendName, expr, err)
 		}
 	}

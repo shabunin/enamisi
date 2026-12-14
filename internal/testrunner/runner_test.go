@@ -502,6 +502,25 @@ func TestCTest(t *testing.T) {
 	}
 }
 
+func TestPythonMultithreadedProfile(t *testing.T) {
+	needs(t, "python3")
+	src := `import threading
+def work(k):
+    total = 0
+    for i in range(400):
+        total += (i + k) * (i - k)
+    return total
+threads = [threading.Thread(target=work, args=(n,)) for n in range(6)]
+for th in threads: th.start()
+for th in threads: th.join()
+`
+	req := request(t, "mt.py", map[string]string{"mt.py": src})
+	p := profile(t, req, ProfCPU)
+	if !p.Root.path("work") {
+		t.Errorf("expected work in multithreaded Python profile, got %+v", p.TopRows)
+	}
+}
+
 // ran lists the lines of a file that the coverage says ran, in part ("~"), or did not ("-").
 func ran(rep *SuiteReport, base string) string {
 	var told []string

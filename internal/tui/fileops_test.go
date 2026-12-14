@@ -263,3 +263,26 @@ func TestFoldersAreMovedAndDeleted(t *testing.T) {
 		t.Fatalf("internal error: %s", app.StatusMsg)
 	}
 }
+
+func TestMoveAndDeletePreserveAndCleanBreakpointConds(t *testing.T) {
+	app, root := fileProject(t, map[string]string{"a.go": "package main\nfunc main() {}\n"}, "a.go")
+	src := filepath.Join(root, "a.go")
+	dst := filepath.Join(root, "b.go")
+	app.setMark(src, 2, true, "i == 5", "hit {i}")
+
+	app.executeExCommand("mv a.go b.go")
+	if got := app.BreakpointConds[dst][2]; got != "i == 5" {
+		t.Fatalf("cond after :mv = %q, want %q", got, "i == 5")
+	}
+	if got := app.BreakpointLogs[dst][2]; got != "hit {i}" {
+		t.Fatalf("log after :mv = %q, want %q", got, "hit {i}")
+	}
+	if len(app.BreakpointConds[src]) != 0 || len(app.BreakpointLogs[src]) != 0 {
+		t.Fatalf("stale cond/log left under old path: %v %v", app.BreakpointConds[src], app.BreakpointLogs[src])
+	}
+
+	app.executeExCommand("rm b.go")
+	if len(app.BreakpointConds[dst]) != 0 || len(app.BreakpointLogs[dst]) != 0 {
+		t.Fatalf("cond/log leaked after :rm: %v %v", app.BreakpointConds[dst], app.BreakpointLogs[dst])
+	}
+}

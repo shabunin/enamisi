@@ -98,6 +98,9 @@ func TestLLDBAssembly(t *testing.T) {
 		t.Skip()
 	}
 	s, _ := launch(t, "a.s", "_start", nil, map[string]string{"a.s": ".globl _start\n.text\n_start:\n\tmov $7, %rbx\n\tmov $60, %rax\n\txor %rdi, %rdi\n\tsyscall\n"})
+	if s.BackendName != "lldb" {
+		t.Fatalf("debugged with %s, want lldb", s.BackendName)
+	}
 	at(t, s, "start", 4)
 	at(t, s, s.StepOver(), 5)
 	found := false

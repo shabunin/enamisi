@@ -18,8 +18,12 @@ func RenameAssembly(fsys fs.FileSystem, root string, files []string, overrides m
 	var none RenameResult
 	// A name in Go assembly that the Go package declares is renamed in Go, which renames it here.
 	sem := Sem{FS: fsys, Root: root, Unsaved: overrides}
-	if _, o := sem.goAsmDecl(filePath, overrides[filePath], line, col); o != nil {
-		asmName := goAsmName(overrides[filePath], line, col)
+	curSrc, ok := overrides[filePath]
+	if !ok {
+		curSrc, _ = fsys.ReadFile(filePath)
+	}
+	if _, o := sem.goAsmDecl(filePath, curSrc, line, col); o != nil {
+		asmName := goAsmName(curSrc, line, col)
 		goName := goAsmNewName(asmName, o.Name, newName)
 		return RenameGo(fsys, root, nil, overrides, o.Decl.File, o.Decl.Line-1, o.Decl.Col-1, o.Name, goName)
 	}

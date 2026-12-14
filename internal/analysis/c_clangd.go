@@ -161,10 +161,13 @@ func WarmC(fsys fs.FileSystem, root string, files []string) {
 // InvalidateC tells the clangd of a project that files on disk may have changed.
 func InvalidateC(root string) {
 	clangds.mu.Lock()
-	s := clangds.by[cRoot(root, "")]
+	var cl *lsp.Client
+	if s := clangds.by[cRoot(root, "")]; s != nil {
+		cl = s.client
+	}
 	clangds.mu.Unlock()
-	if s != nil && s.client != nil {
-		go s.client.Saved()
+	if cl != nil {
+		go cl.Saved()
 	}
 }
 
@@ -561,7 +564,16 @@ func (q *cQuery) extractVariable(sel Selection, name string) (RefactorResult, er
 			continue
 		}
 		re := regexp.MustCompile(`\bplaceholder\b`)
-		res, err := q.run(a, func(text string) string { return re.ReplaceAllLiteralString(text, name) })
+		res, err := q.run(a, func(text string) string {
+			if text == "placeholder" {
+				return name
+			}
+			// Only rename the declared variable on the LHS of `=`, never occurrences inside the extracted RHS.
+			if eq := strings.Index(text, "="); eq >= 0 {
+				return re.ReplaceAllLiteralString(text[:eq], name) + text[eq:]
+			}
+			return re.ReplaceAllLiteralString(text, name)
+		})
 		res.Title = "Extracted the variable " + name
 		return res, err
 	}
@@ -613,12 +625,15 @@ func (s Sem) CActions(file, src string, sel Selection) []CodeAction {
 // if that is not known.
 func CDiagnostics(root, file string) (diags []Diagnostic, content string, ok bool) {
 	clangds.mu.Lock()
-	s := clangds.by[cRoot(root, file)]
+	var cl *lsp.Client
+	if s := clangds.by[cRoot(root, file)]; s != nil {
+		cl = s.client
+	}
 	clangds.mu.Unlock()
-	if s == nil || s.client == nil {
+	if cl == nil {
 		return nil, "", false
 	}
-	list, content, ok := s.client.Diagnostics(file)
+	list, content, ok := cl.Diagnostics(file)
 	if !ok {
 		return nil, "", false
 	}

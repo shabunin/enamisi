@@ -47,9 +47,11 @@ type GitPanelState struct {
 func (a *App) refreshGitSummary() {
 	if a.FS == nil || !a.FS.IsOS() || a.ProjectRoot == "" {
 		a.Git.Status = vcs.GitRepoStatus{GitInstalled: vcs.GitAvailable()}
+		a.clampGitSelection()
 		return
 	}
 	a.Git.Status = vcs.GitStatus(a.ProjectRoot)
+	a.clampGitSelection()
 }
 
 // refreshGitPanelData refreshes status, branches, log, stashes, and the active preview diff.
@@ -109,6 +111,7 @@ func (a *App) refreshGitPreview() {
 		a.Git.DiffLines = nil
 		return
 	}
+	a.clampGitSelection()
 	root := a.Git.Status.RepoRoot
 	switch a.Git.Tab {
 	case gitTabChanges:
@@ -1357,6 +1360,9 @@ func (a *App) renderGitSidebar(r Rect) []string {
 	rightCtrl := a.windowRightControls("explorer", "explorer", "wm-close", "sidebar", r.Y, r.X, r.W)
 	lines := make([]string, r.H)
 	lines[0] = ui.BoxTopWithRight(title, rightCtrl, r.W, border)
+	if r.H < 2 {
+		return lines
+	}
 	innerW := maxInt(1, r.W-2)
 
 	// Not installed or not a repository -> sleek clickable CTA card
@@ -1411,7 +1417,7 @@ func (a *App) renderGitSidebar(r Rect) []string {
 		rightW := innerW - leftW - 1
 		a.Git.SideBySideSplitCol = r.X + 1 + leftW
 
-		if availH >= 4 {
+		if availH >= 4 && row < r.H-1-footerRows {
 			lines[row] = a.renderGitDiffControlBar(r, row, border)
 			row++
 			availH--

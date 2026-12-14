@@ -284,3 +284,16 @@ func TestImportsOfAMovedGoPackage(t *testing.T) {
 	got, _, _ = movedProject(t, files, "internal/utility/z.go", "internal/utility/zed.go", nil)
 	wantLines(t, got)
 }
+
+func TestPythonMoveIntoSameNamedSubpackage(t *testing.T) {
+	files := map[string]string{
+		"foo.py":  "def run(): return 1\n",
+		"main.py": "import foo\nx = foo.run() + foo.run()\ny = foo+foo\n",
+	}
+	got, _, _ := movedProject(t, files, "foo.py", "foo/bar.py", nil)
+	wantLines(t, got,
+		`main.py:1 import foo => import foo.bar`,
+		`main.py:2 x = foo.run() + foo.run() => x = foo.bar.run() + foo.bar.run()`,
+		`main.py:3 y = foo+foo => y = foo.bar+foo.bar`,
+	)
+}

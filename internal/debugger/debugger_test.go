@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -429,5 +430,84 @@ func TestRealDelveConsoleIntegration(t *testing.T) {
 	}
 	if !contEx || contStep == nil {
 		t.Fatalf("expected ExecConsole(continue) to mark session exited=true, got exited=%v step=%v lines=%v", contEx, contStep, contLines)
+	}
+}
+
+func TestBreakpointCondsConcurrentAccess(t *testing.T) {
+	fp := filepath.Join(t.TempDir(), "race.go")
+	defer SetBreakpointCond(fp, 10, "")
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range 200 {
+			if i%2 == 0 {
+				SetBreakpointCond(fp, 10, "i == 5")
+			} else {
+				SetBreakpointCond(fp, 10, "")
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 200 {
+			_ = lookupBreakpointCond(fp, 10)
+		}
+	}()
+	wg.Wait()
+}
+
+type stubUnwatchBackend struct {
+	*stubDebugBackend
+	cleared []string
+}
+
+func (s *stubUnwatchBackend) ClearWatchpoint(expr string) error {
+	s.cleared = append(s.cleared, expr)
+	return nil
+}
+
+func TestGDBMultiLocAndRemoveWatchPending(t *testing.T) {
+	// Multi-location GDB MI2 bkpt must preserve outer number="2", not inner "2.2".
+	rec := `^done,bkpt={number="2",type="breakpoint",disp="keep",enabled="y",addr="<MULTIPLE>",locations=[{number="2.1",line="10"},{number="2.2",line="20"}]}`
+	top, _, _ := strings.Cut(rec, ",locations=[")
+	if got := parseMIFields(top)["number"]; got != "2" {
+		t.Fatalf("expected outer bp number 2, got %q", got)
+	}
+
+	// reMIFrame must not truncate frames containing '}' in func name.
+	line := `*stopped,frame={addr="0x1",func="struct {}.Run",fullname="/tmp/a.go",line="7"}`
+	m := reMIFrame.FindStringSubmatch(line)
+	if m == nil || parseMIFields(m[1])["line"] != "7" {
+		t.Fatalf("reMIFrame truncated frame with brace: %v", m)
+	}
+
+	// RemoveWatch while running must queue ClearWatchpoint in s.pending.
+	ub := &stubUnwatchBackend{stubDebugBackend: newStubBackend([]DebugStep{{Line: 1}, {Line: 2}})}
+	sess := &DebugSession{
+		Active:      true,
+		Running:     true,
+		Steps:       []DebugStep{{Line: 1}, {Line: 2}},
+		StepIdx:     1,
+		Watches:     []string{"x"},
+		Watchpoints: map[string]string{"x": "1"},
+		backend:     ub,
+	}
+	sess.RemoveWatch("x")
+	if len(sess.pending) != 1 {
+		t.Fatalf("expected 1 pending ClearWatchpoint while running, got %d", len(sess.pending))
+	}
+	sess.pending[0]()
+	if len(ub.cleared) != 1 || ub.cleared[0] != "x" {
+		t.Fatalf("expected ClearWatchpoint(x), got %v", ub.cleared)
+	}
+
+	// RemoveWatch while viewing history (!s.Running, StepIdx < len-1) must clear immediately.
+	sess.Running = false
+	sess.StepIdx = 0
+	sess.Watchpoints["y"] = "2"
+	sess.RemoveWatch("y")
+	if len(ub.cleared) != 2 || ub.cleared[1] != "y" {
+		t.Fatalf("expected immediate ClearWatchpoint(y) while viewing history, got %v", ub.cleared)
 	}
 }

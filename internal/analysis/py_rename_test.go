@@ -160,6 +160,24 @@ func TestRenamePython(t *testing.T) {
 			want:  map[string]string{"a.py": "class Item:\n    next: 'list[Item]'\ndef f(x: \"Item\") -> Item:\n    match x:\n        case Item(y=1) as z: return z\n    return 'Node'\n"},
 		},
 		{
+			name: "qualified string annotation does not corrupt later attribute",
+			files: map[string]string{
+				"mod.py": "class ^Foo:\n    pass\n",
+				"use.py": "import mod\nx: \"mod.Foo\"\nclass Other:\n    Foo = 1\n",
+			},
+			to: "Bar",
+			want: map[string]string{
+				"mod.py": "class Bar:\n    pass\n",
+				"use.py": "import mod\nx: \"mod.Bar\"\nclass Other:\n    Foo = 1\n",
+			},
+		},
+		{
+			name:  "prefixed string literals with matching 1-letter name",
+			files: map[string]string{"a.py": "__all__ = [r\"r\"]\nclass ^r:\n    pass\nx: r\"r\"\n"},
+			to:    "item",
+			want:  map[string]string{"a.py": "__all__ = [r\"item\"]\nclass item:\n    pass\nx: r\"item\"\n"},
+		},
+		{
 			name:  "exception and walrus",
 			files: map[string]string{"a.py": "é = 'é'; try_ = 1\ntry:\n    pass\nexcept (OSError, ValueError) as ^err:\n    print(é, err, [err := 1 for _ in é], err)\n"},
 			to:    "e",

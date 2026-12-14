@@ -182,8 +182,24 @@ func (p Project) BuildSteps(targets ...string) ([][]string, error) {
 	if cfg := p.config(); cfg != "" {
 		argv = append(argv, "--config", cfg)
 	}
-	if len(targets) > 0 && !strings.HasPrefix(targets[0], "-") {
-		argv = append(argv, "--target")
+	if len(targets) > 0 && !slices.Contains(targets, "--target") && !slices.Contains(targets, "-t") {
+		idx := 0
+		for idx < len(targets) && strings.HasPrefix(targets[idx], "-") {
+			f := targets[idx]
+			idx++
+			// Flags that take a separate argument value consume the next token too.
+			if f == "-j" || f == "--parallel" || f == "--config" || f == "--preset" {
+				if idx < len(targets) {
+					idx++
+				}
+			}
+		}
+		if idx < len(targets) {
+			argv = append(argv, targets[:idx]...)
+			argv = append(argv, "--target")
+			argv = append(argv, targets[idx:]...)
+			return append(steps, argv), nil
+		}
 	}
 	return append(steps, append(argv, targets...)), nil
 }

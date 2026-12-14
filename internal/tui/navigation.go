@@ -366,7 +366,7 @@ func (a *App) filteredPaletteItems() []PaletteItem {
 
 func (a *App) executePaletteItem(it PaletteItem) {
 	switch {
-	case it.ID == "open-file" || strings.HasPrefix(it.ID, "file:"):
+	case it.ID == "open-file" || strings.HasPrefix(it.ID, "file:") || strings.HasPrefix(it.ID, "stdlib:"):
 		a.OpenFile(it.FilePath)
 	case strings.HasPrefix(it.ID, "target:"):
 		kind, name, _ := strings.Cut(strings.TrimPrefix(it.ID, "target:"), ":")
@@ -401,12 +401,12 @@ func (a *App) OpenFindReferences() {
 	if buf == nil {
 		return
 	}
-	sem, src, at := a.sem(), buf.Content(), buf.Cursor
+	sem, fp, src, at := a.sem(), buf.FilePath, buf.Content(), buf.Cursor
 	sem.Wait = searchWithin
 	var name string
 	var refs []analysis.SemReference
 	a.soon("references", "reference search", func() error {
-		name, refs = sem.References(buf.FilePath, src, at.Line, at.Col)
+		name, refs = sem.References(fp, src, at.Line, at.Col)
 		return nil
 	}, func(err error) {
 		switch {

@@ -575,7 +575,7 @@ func ProjectCIncludeDirsForFile(filePath string) []string {
 	bestRoot := ""
 	var bestDirs []string
 	for root, dirs := range projectIncludesByRoot {
-		if strings.HasPrefix(absPath, root) && len(root) > len(bestRoot) {
+		if (absPath == root || strings.HasPrefix(absPath, root+string(filepath.Separator))) && len(root) > len(bestRoot) {
 			bestRoot = root
 			bestDirs = dirs
 		}
@@ -595,7 +595,7 @@ func GetProjectHeaderIndexForFile(filePath string) *NativeDocIndex {
 	bestRoot := ""
 	var bestIdx *NativeDocIndex
 	for root, idx := range projectHeadersByRoot {
-		if strings.HasPrefix(absPath, root) && len(root) > len(bestRoot) {
+		if (absPath == root || strings.HasPrefix(absPath, root+string(filepath.Separator))) && len(root) > len(bestRoot) {
 			bestRoot = root
 			bestIdx = idx
 		}

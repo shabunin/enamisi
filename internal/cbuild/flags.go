@@ -194,7 +194,17 @@ func SplitWords(s string) []string {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
-		case quote == '\'' && c != '\'', quote == '"' && c != '"' && c != '\\':
+		case quote == '\'' && c != '\'':
+			word.WriteByte(c)
+		case quote == '"' && c == '\\' && i+1 < len(s):
+			switch next := s[i+1]; next {
+			case '"', '\\', '$', '`', '\n':
+				i++
+				word.WriteByte(next)
+			default:
+				word.WriteByte(c)
+			}
+		case quote == '"' && c != '"':
 			word.WriteByte(c)
 		case c == quote && quote != 0:
 			quote = 0
@@ -204,7 +214,7 @@ func SplitWords(s string) []string {
 			in = true
 		case c == '\'' || c == '"':
 			quote, in = c, true
-		case c == ' ' || c == '\t' || c == '\n':
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			if in {
 				out = append(out, word.String())
 				word.Reset()
@@ -262,13 +272,10 @@ func commandsIn(out, dir string) []command {
 			continue
 		}
 		at := stack[len(stack)-1]
-		words := SplitWords(strings.NewReplacer(";", " ; ", "&&", " ; ").Replace(ln))
-		for len(words) > 0 {
-			var part []string
-			if i := slices.Index(words, ";"); i >= 0 {
-				part, words = words[:i], words[i+1:]
-			} else {
-				part, words = words, nil
+		for _, seg := range splitShellCommands(ln) {
+			part := SplitWords(seg)
+			if len(part) == 0 {
+				continue
 			}
 			if len(part) == 2 && part[0] == "cd" {
 				at = absolute(at, part[1])
@@ -286,4 +293,41 @@ func commandsIn(out, dir string) []command {
 		}
 	}
 	return found
+}
+
+// splitShellCommands splits a shell line on unquoted, unescaped `;` or `&&`.
+func splitShellCommands(s string) []string {
+	var out []string
+	start := 0
+	quote := byte(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote == '\'':
+			if c == '\'' {
+				quote = 0
+			}
+		case quote == '"':
+			if c == '\\' && i+1 < len(s) {
+				i++
+			} else if c == '"' {
+				quote = 0
+			}
+		case c == '\\' && i+1 < len(s):
+			i++
+		case c == '\'' || c == '"':
+			quote = c
+		case c == ';':
+			out = append(out, s[start:i])
+			start = i + 1
+		case c == '&' && i+1 < len(s) && s[i+1] == '&':
+			out = append(out, s[start:i])
+			i++
+			start = i + 1
+		}
+	}
+	if start <= len(s) {
+		out = append(out, s[start:])
+	}
+	return out
 }

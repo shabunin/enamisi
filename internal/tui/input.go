@@ -185,14 +185,14 @@ func (a *App) completeLater(buf *editor.Buffer) {
 		a.scheduleGoTypeWarm([]string{buf.FilePath})
 		return
 	}
-	sem, src, at := a.sem(), buf.Content(), buf.Cursor
+	sem, fp, src, at := a.sem(), buf.FilePath, buf.Content(), buf.Cursor
 	sem.Wait = 5 * time.Second
 	if a.completeCancel != nil {
 		a.completeCancel() // what was asked before is of no interest any more
 	}
 	sem.Ctx, a.completeCancel = context.WithCancel(context.Background())
 	a.background("completion", func() {
-		items, ready := sem.Complete(buf.FilePath, src, at.Line, at.Col)
+		items, ready := sem.Complete(fp, src, at.Line, at.Col)
 		a.PostAsync(func() {
 			if !ready || a.ActiveBuffer() != buf || a.Vim == nil || a.Vim.Mode != editor.VimInsert ||
 				a.Overlay != OverlayNone && a.Overlay != OverlayComplete {

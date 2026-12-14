@@ -459,6 +459,9 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	a.InIDE = true
 	if projectRoot != a.ProjectRoot {
 		a.CloseTerminals()
+		a.DocScan.Active = false
+		a.DocScan.Background = false
+		a.DocScan.ScanID++
 		if a.ProjectRoot != "" {
 			analysis.CloseProject(a.ProjectRoot)
 		}
@@ -689,6 +692,9 @@ func (a *App) ResolveProjectFile(arg string) (string, bool) {
 		return "", false
 	}
 	resolved := a.FS.ResolvePath(a.ProjectRoot, arg)
+	if a.Buffers[resolved] != nil {
+		return resolved, true
+	}
 	if a.FS.Exists(resolved) && !a.FS.IsDir(resolved) {
 		return resolved, true
 	}
@@ -712,8 +718,7 @@ func (a *App) TabEdit(arg string) {
 				buf := editor.NewBuffer(candidate, "package main\n\nfunc main() {\n\t\n}\n")
 				a.Buffers[candidate] = buf
 				a.OpenTabs = append(a.OpenTabs, candidate)
-				a.ActiveFile = candidate
-				a.Focus = "editor"
+				a.OpenFile(candidate)
 				a.StatusMsg = fmt.Sprintf("Opened new tab %d · %s", len(a.OpenTabs), path.Base(candidate))
 				return
 			}
@@ -732,6 +737,10 @@ func (a *App) TabEdit(arg string) {
 
 // NewFile opens a tab for a file that does not exist yet; saving creates it.
 func (a *App) NewFile(fp string) {
+	if a.Buffers[fp] != nil {
+		a.OpenFile(fp)
+		return
+	}
 	initial := ""
 	if strings.HasSuffix(fp, ".go") {
 		initial = "package " + a.goPackageName(path.Dir(fp)) + "\n\n"

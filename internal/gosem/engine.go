@@ -123,15 +123,18 @@ type overlay struct {
 func (e *Engine) Snapshot(overlays map[string]string) *Snapshot {
 	s := &Snapshot{e: e, ov: make(map[string]overlay, len(overlays)), byDir: make(map[string][]string)}
 	for p, src := range overlays {
-		if !strings.HasSuffix(p, ".go") {
+		isGo := strings.HasSuffix(p, ".go")
+		if !isGo && !strings.HasSuffix(p, ".s") {
 			continue
 		}
 		p = filepath.Clean(p)
 		h := fnv.New64a()
 		h.Write([]byte(src))
 		s.ov[p] = overlay{src: src, stamp: fmt.Sprintf("o%d.%x", len(src), h.Sum64())}
-		dir := filepath.Dir(p)
-		s.byDir[dir] = append(s.byDir[dir], p)
+		if isGo {
+			dir := filepath.Dir(p)
+			s.byDir[dir] = append(s.byDir[dir], p)
+		}
 	}
 	for _, list := range s.byDir {
 		sort.Strings(list)

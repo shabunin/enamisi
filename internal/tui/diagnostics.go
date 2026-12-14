@@ -252,6 +252,7 @@ func (a *App) applyWorkspaceScan(res workspaceResult) {
 	}
 	if res.git != nil {
 		a.Git.Status = *res.git
+		a.clampGitSelection()
 	} else {
 		a.refreshGitSummary()
 	}

@@ -360,7 +360,8 @@ func GitDiffForFile(repoRoot string, f GitFileStatus, stagedView bool) []string 
 	}
 
 	args := []string{"diff", "--no-color"}
-	if stagedView || (f.Staged && !f.Unstaged) {
+	queriedCached := stagedView || (f.Staged && !f.Unstaged)
+	if queriedCached {
 		args = append(args, "--cached")
 	}
 	args = append(args, "--", f.RelPath)
@@ -372,7 +373,7 @@ func GitDiffForFile(repoRoot string, f GitFileStatus, stagedView bool) []string 
 	if trimmed == "" {
 		// Fallback to the opposite side if requested side has no diff
 		altArgs := []string{"diff", "--no-color"}
-		if !stagedView {
+		if !queriedCached {
 			altArgs = append(altArgs, "--cached")
 		}
 		altArgs = append(altArgs, "--", f.RelPath)
@@ -503,8 +504,22 @@ func GitBranches(repoRoot string) []GitBranch {
 	return branches
 }
 
+func rejectLeadingDash(what, s string) error {
+	if strings.HasPrefix(s, "-") {
+		return fmt.Errorf("invalid %s %q: cannot start with '-'", what, s)
+	}
+	return nil
+}
+
 // GitCheckoutBranch switches to an existing branch (`git checkout <name>`).
 func GitCheckoutBranch(repoRoot, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("branch name cannot be empty")
+	}
+	if err := rejectLeadingDash("branch", name); err != nil {
+		return "", err
+	}
 	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "checkout", name)
 	if err != nil {
 		return "", fmt.Errorf("%s", strings.TrimSpace(errOut+" "+out))
@@ -519,6 +534,9 @@ func GitCreateBranch(repoRoot, name string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("branch name cannot be empty")
 	}
+	if err := rejectLeadingDash("branch", name); err != nil {
+		return "", err
+	}
 	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "checkout", "-b", name)
 	if err != nil {
 		return "", fmt.Errorf("%s", strings.TrimSpace(errOut+" "+out))
@@ -529,7 +547,14 @@ func GitCreateBranch(repoRoot, name string) (string, error) {
 
 // GitDeleteBranch deletes a merged local branch (`git branch -d <name>`).
 func GitDeleteBranch(repoRoot, name string) (string, error) {
-	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "branch", "-d", name)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("branch name cannot be empty")
+	}
+	if err := rejectLeadingDash("branch", name); err != nil {
+		return "", err
+	}
+	out, errOut, err := runGit(repoRoot, gitWriteTimeout, "", "branch", "-d", "--", name)
 	if err != nil {
 		return "", fmt.Errorf("%s", strings.TrimSpace(errOut+" "+out))
 	}
@@ -567,8 +592,12 @@ func GitLog(repoRoot string, limit int) []GitCommitEntry {
 
 // GitShowCommit returns the real commit metadata, diffstat, and patch for hash.
 func GitShowCommit(repoRoot, hash string) []string {
+	hash = strings.TrimSpace(hash)
 	if hash == "" {
 		return nil
+	}
+	if err := rejectLeadingDash("commit", hash); err != nil {
+		return []string{"git show error: " + err.Error()}
 	}
 	out, errOut, err := runGit(repoRoot, 5*time.Second, "", "show", "--stat", "--patch", "--no-color", hash)
 	if err != nil {
@@ -614,6 +643,15 @@ func GitStashPush(repoRoot, msg string) (string, error) {
 
 // GitStashAction applies, pops, or drops a stash entry (`apply`, `pop`, `drop`).
 func GitStashAction(repoRoot, action, ref string) (string, error) {
+	switch action {
+	case "apply", "pop", "drop":
+	default:
+		return "", fmt.Errorf("unsupported stash action %q", action)
+	}
+	ref = strings.TrimSpace(ref)
+	if err := rejectLeadingDash("stash ref", ref); err != nil {
+		return "", err
+	}
 	args := []string{"stash", action}
 	if ref != "" {
 		args = append(args, ref)
@@ -628,6 +666,10 @@ func GitStashAction(repoRoot, action, ref string) (string, error) {
 
 // GitShowStash returns the real diff patch for a stash entry (`git stash show -p`).
 func GitShowStash(repoRoot, ref string) []string {
+	ref = strings.TrimSpace(ref)
+	if err := rejectLeadingDash("stash ref", ref); err != nil {
+		return []string{"git stash show error: " + err.Error()}
+	}
 	args := []string{"stash", "show", "-p", "--include-untracked", "--no-color"}
 	if ref != "" {
 		args = append(args, ref)

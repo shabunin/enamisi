@@ -107,7 +107,15 @@ func (a *App) DebugPrintExpr(expr string) {
 		}
 	}
 	if doc := analysis.HoverSymbol(expr, a.Index); doc != nil {
-		a.StatusMsg = fmt.Sprintf("(%s) p %s :: %s", a.Debug.BackendName, doc.Name, doc.Signature)
+		if a.Debug != nil {
+			a.StatusMsg = fmt.Sprintf("(%s) p %s :: %s", a.Debug.BackendName, doc.Name, doc.Signature)
+		} else {
+			a.StatusMsg = fmt.Sprintf("p %s :: %s", doc.Name, doc.Signature)
+		}
+		return
+	}
+	if a.Debug == nil {
+		a.StatusMsg = "No debugger is running (Space d starts one)"
 		return
 	}
 	a.StatusMsg = fmt.Sprintf("(%s) p %s = <not in current frame>", a.Debug.BackendName, expr)

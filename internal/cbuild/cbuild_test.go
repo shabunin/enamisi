@@ -204,3 +204,20 @@ cd lib && clang -I../inc -c c.c
 		t.Errorf("%q", got)
 	}
 }
+
+func TestSplitWordsAndQuotedCommands(t *testing.T) {
+	// Double quotes preserve backslashes before ordinary characters and treat \r as whitespace.
+	if got, want := SplitWords(`"hello\nworld" "C:\foo\bar" "a\"b"`+"\r"), []string{`hello\nworld`, `C:\foo\bar`, `a"b`}; !slices.Equal(got, want) {
+		t.Errorf("SplitWords = %q, want %q", got, want)
+	}
+	// commandsIn must not split on quoted or escaped semicolons / &&.
+	out := "gcc -DMSG=\"a;b\" -DCOND=\"x&&y\" -I/tmp/a\\;b main.c && gcc other.c\r\n"
+	cmds := commandsIn(out, "/w")
+	if len(cmds) != 2 || cmds[0].File != "/w/main.c" || cmds[1].File != "/w/other.c" {
+		t.Fatalf("commandsIn = %+v", cmds)
+	}
+	wantFlags := []string{"-DMSG=a;b", "-DCOND=x&&y", "-I", "/tmp/a;b"}
+	if !slices.Equal(cmds[0].Flags, wantFlags) {
+		t.Errorf("flags = %q, want %q", cmds[0].Flags, wantFlags)
+	}
+}

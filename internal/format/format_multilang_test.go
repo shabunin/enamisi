@@ -162,3 +162,11 @@ func TestGoImportsSameLineSpecsAndSingleLineBlock(t *testing.T) {
 		t.Fatalf("single-line import block failed: err=%v\n%s", res.Err, res.Code)
 	}
 }
+
+func TestFormatAsmSlashStarSlashComment(t *testing.T) {
+	src := "/*/\n  keep comment text intact\n*/\nmain:\nmov eax, 1\n"
+	got := FormatASM(src).Code
+	if !strings.Contains(got, "  keep comment text intact") {
+		t.Fatalf("block comment after /*/ was corrupted:\n%s", got)
+	}
+}

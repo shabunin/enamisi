@@ -275,10 +275,19 @@ func (a *App) saveCopy(arg string, force, switchTo bool) {
 	}
 	delete(a.Buffers, dst)
 	if switchTo || isNew {
-		// The unsaved original has been stored under its new name.
-		buf.Dirty = false
+		if isNew {
+			// The unsaved new buffer has been stored under its new name.
+			buf.Dirty = false
+		}
 		a.OpenFile(dst)
 		if isNew {
+			for _, w := range a.windowsEverywhere() {
+				if w.FilePath == src {
+					w.FilePath = dst
+				}
+			}
+			a.fileRenamedInWorkspaces(src, dst)
+			a.dropRecovery(src)
 			a.forgetTab(src)
 		}
 	}

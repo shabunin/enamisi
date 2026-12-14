@@ -217,8 +217,8 @@ func (v *VimState) FormatRegisterHints() []HelixHint {
 		}
 		flat := strings.ReplaceAll(strings.TrimRight(e.Text, "\n"), "\n", "\\n")
 		flat = strings.ReplaceAll(flat, "\t", " ")
-		if len(flat) > 34 {
-			flat = flat[:33] + "…"
+		if r := []rune(flat); len(r) > 34 {
+			flat = string(r[:33]) + "…"
 		}
 		return fmt.Sprintf("[%s] %q", kind, flat)
 	}
@@ -262,13 +262,20 @@ func ProcessVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 	if buf == nil || v == nil {
 		return VimAction{}
 	}
-	wasInsert := v.Mode == VimInsert
+	wasMode := v.Mode
 	act := processVimKey(buf, v, raw)
 	buf.Clamp()
-	if v.Mode == VimInsert && !wasInsert && !v.ReplayingDot {
-		// Commands that enter INSERT start a new repeatable edit.
-		v.insertRec, v.LastInsertSeq = nil, nil
-		v.recording = true
+	if v.Mode == VimInsert && wasMode != VimInsert && !v.ReplayingDot {
+		// Only Normal-mode commands that enter INSERT are replayed by `.` via LastEditSeq.
+		// Visual and Visual-Block inserts do not record a Normal LastEditSeq and must not
+		// overwrite LastInsertSeq belonging to an earlier Normal-mode command.
+		if wasMode == VimNormal {
+			v.insertRec, v.LastInsertSeq = nil, nil
+			v.recording = true
+		} else {
+			v.insertRec = nil
+			v.recording = false
+		}
 	}
 	if v.Mode == VimNormal && v.PendingOp == 0 {
 		// The NORMAL cursor rests on a character, never past the end of the line.
@@ -480,11 +487,16 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 			return VimAction{Status: fmt.Sprintf("No text object %c%c around cursor", map[bool]byte{true: 'i', false: 'a'}[inner], raw[0])}
 		}
 		if v.Mode == VimVisual || v.Mode == VimVisualLine {
+			// `end` is exclusive while a visual selection includes the character under the cursor.
+			endPos := buf.stepBack(end)
+			if start == end || endPos.Line < start.Line || (endPos.Line == start.Line && endPos.Col < start.Col) {
+				v.ClearPending()
+				return VimAction{Status: fmt.Sprintf("Empty %c%c", map[bool]byte{true: 'i', false: 'a'}[inner], raw[0])}
+			}
 			v.Mode = VimVisual
 			s := start
 			buf.Anchor = &s
-			// `end` is exclusive while a visual selection includes the character under the cursor.
-			buf.Cursor = buf.stepBack(end)
+			buf.Cursor = endPos
 			v.ClearPending()
 			return VimAction{Status: fmt.Sprintf("Selected %c%c", map[bool]byte{true: 'i', false: 'a'}[inner], raw[0])}
 		}
@@ -1417,6 +1429,7 @@ func (v *VimState) applyVisualOp(buf *Buffer, op byte) VimAction {
 	start, end := v.visualBounds(buf)
 	linewise := v.Mode == VimVisualLine
 	v.Mode = VimNormal
+	v.CurrentSeq = nil
 	if linewise || start == end && op == 'd' {
 		return v.applyLineRangeOperator(buf, op, start.Line, end.Line)
 	}
@@ -1918,30 +1931,35 @@ func (b *Buffer) TextObjectRange(inner bool, obj byte) (Pos, Pos, bool) {
 		if len(ln) == 0 {
 			return Pos{}, Pos{}, false
 		}
-		left := -1
-		for i := col; i >= 0; i-- {
-			if ln[i] == obj {
-				left = i
-				break
+		var pairs [][2]int
+		open := -1
+		for i := 0; i < len(ln); i++ {
+			if ln[i] == '\\' && obj != '`' && i+1 < len(ln) {
+				i++
+				continue
 			}
-		}
-		right := -1
-		if left >= 0 {
-			for i := left + 1; i < len(ln); i++ {
-				if ln[i] == obj {
-					right = i
-					break
+			if ln[i] == obj {
+				if open < 0 {
+					open = i
+				} else {
+					pairs = append(pairs, [2]int{open, i})
+					open = -1
 				}
 			}
 		}
-		// If cursor is before first quote on line, find next pair on line like real Vim!
-		if left < 0 || right < 0 || right < col {
-			left = strings.IndexByte(ln[col:], obj)
-			if left >= 0 {
-				left += col
-				relRight := strings.IndexByte(ln[left+1:], obj)
-				if relRight >= 0 {
-					right = left + 1 + relRight
+		left, right := -1, -1
+		for _, p := range pairs {
+			if col >= p[0] && col <= p[1] {
+				left, right = p[0], p[1]
+				break
+			}
+		}
+		// If cursor is not inside a pair, find next pair on line like real Vim.
+		if left < 0 {
+			for _, p := range pairs {
+				if p[0] > col {
+					left, right = p[0], p[1]
+					break
 				}
 			}
 		}

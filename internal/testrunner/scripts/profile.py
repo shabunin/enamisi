@@ -13,14 +13,16 @@ from time import perf_counter_ns
 RESULT, WHAT, FILE = sys.argv[1:4]
 nodes = []  # [parent, name, file, line, value]
 kids = {}  # (parent, key) -> node
+lock = threading.Lock()
 
 
 def child(parent, key, name, file="", line=0):
-    n = kids.get((parent, key))
-    if n is None:
-        n = kids[parent, key] = len(nodes)
-        nodes.append([parent, name, file, line, 0])
-    return n
+    with lock:
+        n = kids.get((parent, key))
+        if n is None:
+            n = kids[parent, key] = len(nodes)
+            nodes.append([parent, name, file, line, 0])
+        return n
 
 
 def profiler():
@@ -33,7 +35,8 @@ def profiler():
         now = perf_counter_ns()
         top = stack[-1]
         if top >= 0:
-            nodes[top][4] += now - last
+            with lock:
+                nodes[top][4] += now - last
         if event == "call":
             code = frame.f_code
             if code.co_filename.startswith("<frozen importlib"):

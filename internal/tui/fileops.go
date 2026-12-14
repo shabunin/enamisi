@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"charm-ide/internal/analysis"
+	"charm-ide/internal/debugger"
 	"charm-ide/internal/editor"
 	"charm-ide/internal/fs"
 	"charm-ide/internal/vcs"
@@ -268,6 +269,28 @@ func (a *App) fileMoved(src, dst string, onDisk bool) {
 	if stops := a.Breakpoints[src]; stops != nil {
 		a.Breakpoints[dst] = stops
 	}
+	if conds := a.BreakpointConds[src]; conds != nil {
+		if a.BreakpointConds == nil {
+			a.BreakpointConds = map[string]map[int]string{}
+		}
+		a.BreakpointConds[dst] = conds
+		for ln, cond := range conds {
+			debugger.SetBreakpointCond(src, ln, "")
+			debugger.SetBreakpointCond(dst, ln, cond)
+		}
+		delete(a.BreakpointConds, src)
+	}
+	if logs := a.BreakpointLogs[src]; logs != nil {
+		if a.BreakpointLogs == nil {
+			a.BreakpointLogs = map[string]map[int]string{}
+		}
+		a.BreakpointLogs[dst] = logs
+		delete(a.BreakpointLogs, src)
+	}
+	if lines, ok := a.bpLines[src]; ok {
+		a.bpLines[dst] = lines
+		delete(a.bpLines, src)
+	}
 	marked := false
 	for i := range a.Bookmarks {
 		if a.Bookmarks[i].FilePath == src {
@@ -431,6 +454,14 @@ func (a *App) fileGone(fp string) {
 		}
 	}
 	delete(a.Breakpoints, fp)
+	if conds := a.BreakpointConds[fp]; conds != nil {
+		for ln := range conds {
+			debugger.SetBreakpointCond(fp, ln, "")
+		}
+		delete(a.BreakpointConds, fp)
+	}
+	delete(a.BreakpointLogs, fp)
+	delete(a.bpLines, fp)
 	if n := len(a.Bookmarks); n > 0 {
 		a.Bookmarks = slices.DeleteFunc(a.Bookmarks, func(b analysis.Bookmark) bool { return b.FilePath == fp })
 		if len(a.Bookmarks) != n {
@@ -450,6 +481,14 @@ func (a *App) forgetFile(fp string) {
 	delete(a.GitSigns, fp)
 	delete(a.GitBlame, fp)
 	delete(a.Breakpoints, fp)
+	if conds := a.BreakpointConds[fp]; conds != nil {
+		for ln := range conds {
+			debugger.SetBreakpointCond(fp, ln, "")
+		}
+		delete(a.BreakpointConds, fp)
+	}
+	delete(a.BreakpointLogs, fp)
+	delete(a.bpLines, fp)
 	delete(a.heavyFiles, fp)
 	delete(a.markLines, fp)
 	delete(a.movedFindings, fp)

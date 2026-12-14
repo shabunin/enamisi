@@ -399,8 +399,8 @@ func attachSession(sock, open string) int {
 			}
 			return 0
 		case frameSwitch:
-			next := string(payload)
-			if err := connect(next, "", sock); err != nil {
+			next, openFile, _ := strings.Cut(string(payload), "\x00")
+			if err := connect(next, openFile, sock); err != nil {
 				leave()
 				fmt.Fprintf(os.Stderr, "charm-ide: the other session does not answer (%v). The one that was left runs on: charm-ide attach comes back to it.\n", err)
 				return 1
@@ -484,13 +484,18 @@ func (s *session) serve(conn net.Conn) {
 	_ = json.Unmarshal(payload, &hello)
 	<-s.ready // a client that came while the editor was starting
 	// One client at a time: the one that comes takes the session from the one that has it.
-	s.release("[detached: the session " + s.info.Name + " was attached from another terminal]")
 	s.mu.Lock()
+	old := s.conn
 	s.conn = conn
 	if hello.From != "" {
 		s.from = hello.From
 	}
 	s.mu.Unlock()
+	if old != nil {
+		_ = old.SetWriteDeadline(time.Now().Add(time.Second))
+		_ = writeFrame(old, frameExit, []byte("[detached: the session "+s.info.Name+" was attached from another terminal]"))
+		_ = old.Close()
+	}
 	s.app.PostAsync(func() {
 		if s.app.StatusMsg == "Detached" || strings.HasPrefix(s.app.StatusMsg, "Going to the session") {
 			s.app.StatusMsg = "Attached to the session " + s.info.Name
@@ -529,16 +534,20 @@ func (s *session) serve(conn net.Conn) {
 	}
 }
 
-// sendTo sends the client on to another session, by its socket, and tells whether there was
-// a client to send.
-func (s *session) sendTo(sock string) bool {
+// sendTo sends the client on to another session, by its socket (and optional file to open),
+// and tells whether there was a client to send.
+func (s *session) sendTo(sock, open string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.conn == nil {
 		return false
 	}
+	payload := sock
+	if open != "" {
+		payload += "\x00" + open
+	}
 	_ = s.conn.SetWriteDeadline(time.Now().Add(time.Second))
-	_ = writeFrame(s.conn, frameSwitch, []byte(sock))
+	_ = writeFrame(s.conn, frameSwitch, []byte(payload))
 	_ = s.conn.Close()
 	s.conn = nil
 	return true
@@ -570,7 +579,7 @@ func (s *session) switchTo(to string, cols, rows int, failed func(why string)) {
 			failed(err.Error())
 			return
 		}
-		target := ""
+		target, openFile := "", ""
 		if to == "-" || to == "last" {
 			s.mu.Lock()
 			target = s.from
@@ -611,11 +620,17 @@ func (s *session) switchTo(to string, cols, rows int, failed func(why string)) {
 				}
 				target = sessionSocket(dir, root)
 				if _, err := askSession(target); err != nil {
+					if fileExists(target) && !refused(err) {
+						failed("the session of that project does not answer: " + err.Error())
+						return
+					}
 					_ = os.Remove(target)
 					if err := startSessionServer(target, root, file, cols, rows); err != nil {
 						failed("not started: " + err.Error())
 						return
 					}
+				} else {
+					openFile = file // already running: ask it to open the file when we attach
 				}
 			}
 		}
@@ -623,7 +638,7 @@ func (s *session) switchTo(to string, cols, rows int, failed func(why string)) {
 			failed("this is the session " + s.info.Name)
 			return
 		}
-		if !s.sendTo(target) {
+		if !s.sendTo(target, openFile) {
 			failed("no terminal is attached")
 		}
 	}()

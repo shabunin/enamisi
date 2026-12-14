@@ -1050,7 +1050,14 @@ func buildJSONTagsEdit(fset *token.FileSet, src string, st *ast.StructType) *Tex
 		if strings.Contains(lines[ln], "`") {
 			continue
 		}
-		lines[ln] = strings.TrimRight(lines[ln], " \t") + fmt.Sprintf(" `json:%q`", toSnakeCase(name))
+		tag := fmt.Sprintf(" `json:%q`", toSnakeCase(name))
+		endPos := fset.Position(fl.Type.End())
+		if endPos.Line-1 == ln && endPos.Column > 0 && endPos.Column-1 <= len(lines[ln]) {
+			col := endPos.Column - 1
+			lines[ln] = lines[ln][:col] + tag + lines[ln][col:]
+		} else {
+			lines[ln] = strings.TrimRight(lines[ln], " \t") + tag
+		}
 		changed = true
 	}
 	if !changed {

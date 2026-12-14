@@ -711,10 +711,10 @@ func (a *App) runRefactoring(kind, arg string) {
 		a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
 		return
 	}
-	sem, src, at, sel := a.sem(), buf.Content(), buf.Cursor, a.selectionOf(buf)
+	sem, fp, src, at, sel := a.sem(), buf.FilePath, buf.Content(), buf.Cursor, a.selectionOf(buf)
 	var res analysis.RefactorResult
 	a.soon("refactor", "Refactoring", func() (err error) {
-		res, err = sem.Refactor(kind, buf.FilePath, src, at.Line, at.Col, sel, arg)
+		res, err = sem.Refactor(kind, fp, src, at.Line, at.Col, sel, arg)
 		return err
 	}, func(err error) {
 		a.finishRefactoring(buf, kind, sel, res, err)

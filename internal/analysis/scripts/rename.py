@@ -120,11 +120,29 @@ class Module(ast.NodeVisitor):
                     if isinstance(s, ast.Constant) and isinstance(s.value, str):
                         self.text_use(s, s.value, self.scopes[0])
 
+    @staticmethod
+    def str_body_offset(line, node):
+        """Byte offset of the first character inside a single-line string literal, or -1."""
+        if node.lineno != node.end_lineno:
+            return -1
+        raw = line[node.col_offset : node.end_col_offset]
+        i = 0
+        while i < len(raw) and raw[i : i + 1] in (b"r", b"R", b"u", b"U", b"b", b"B", b"f", b"F"):
+            i += 1
+        if i >= len(raw) or raw[i : i + 1] not in (b'"', b"'"):
+            return -1
+        q = raw[i : i + 1]
+        i += 3 if raw[i : i + 3] == q * 3 else 1
+        return node.col_offset + i
+
     def text_use(self, node, name, scope):
         """Notes a name that stands in quotes."""
         line = self.lines[node.lineno - 1].encode("utf-8")
-        at = line.find(name.encode("utf-8"), node.col_offset)
-        if name.isidentifier() and node.lineno == node.end_lineno and at >= 0:
+        body = self.str_body_offset(line, node)
+        if body < 0:
+            return
+        at = line.find(name.encode("utf-8"), body, node.end_col_offset)
+        if name.isidentifier() and at >= 0:
             self.add("name", name, node.lineno, at, scope=scope)
 
     def visit_AnnAssign(self, node):
@@ -142,18 +160,34 @@ class Module(ast.NodeVisitor):
             return
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             line = self.lines[node.lineno - 1].encode("utf-8")
-            at = line.find(node.value.encode("utf-8"), node.col_offset)
+            body = self.str_body_offset(line, node)
+            if body < 0 or "\n" in node.value:
+                return
+            at = line.find(node.value.encode("utf-8"), body, node.end_col_offset)
+            if at < 0:
+                return
             try:
                 inner = ast.parse(node.value, mode="eval").body
             except SyntaxError:
                 return
-            if node.lineno != node.end_lineno or at < 0 or "\n" in node.value:
+            inner_tokens = []
+            try:
+                for t in tokenize.generate_tokens(io.StringIO(node.value).readline):
+                    if t.type == tokenize.NAME:
+                        prefix = node.value[: t.start[1]]
+                        inner_tokens.append((node.lineno, at + len(prefix.encode("utf-8")), t.string))
+            except tokenize.TokenError:
                 return
             for n in ast.walk(inner):
                 if hasattr(n, "lineno"):
                     n.lineno, n.col_offset = node.lineno, n.col_offset + at
                     n.end_lineno, n.end_col_offset = node.lineno, n.end_col_offset + at
-            self.visit(inner)
+            saved_tokens = self.tokens
+            self.tokens = inner_tokens
+            try:
+                self.visit(inner)
+            finally:
+                self.tokens = saved_tokens
             return
         if isinstance(node, ast.Subscript):
             self.visit(node.value)
@@ -306,7 +340,9 @@ class Module(ast.NodeVisitor):
 
     def visit_Attribute(self, node):
         self.visit(node.value)
-        line, col, _ = self.token(node.attr, node.value.end_lineno, node.value.end_col_offset)
+        line, col, _ = self.token(
+            node.attr, node.value.end_lineno, node.value.end_col_offset, until=(node.end_lineno, node.end_col_offset)
+        )
         self.add("attribute", node.attr, line, col, node=node.value)
 
     def visit_Call(self, node):

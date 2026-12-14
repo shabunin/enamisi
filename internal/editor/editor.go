@@ -431,6 +431,26 @@ func (b *Buffer) EnsureVisibleWithMargin(viewportHeight, scrollOff int) {
 	if maxOff := (viewportHeight - 1) / 2; scrollOff > maxOff {
 		scrollOff = maxOff
 	}
+	if len(b.Folds) > 0 && len(b.Lines) > 0 {
+		top := b.shown(max(0, min(b.ScrollTop, len(b.Lines)-1)))
+		cur := b.shown(max(0, min(b.Cursor.Line, len(b.Lines)-1)))
+		vis := b.VisibleLines(top, viewportHeight)
+		pos := slices.Index(vis, cur)
+		switch {
+		case pos < 0:
+			if cur < top {
+				top = b.NextVisible(cur, -scrollOff)
+			} else {
+				top = b.NextVisible(cur, -(viewportHeight - 1 - scrollOff))
+			}
+		case pos < scrollOff:
+			top = b.NextVisible(cur, -scrollOff)
+		case pos >= viewportHeight-scrollOff:
+			top = b.NextVisible(cur, -(viewportHeight - 1 - scrollOff))
+		}
+		b.ScrollTop = max(0, top)
+		return
+	}
 	if b.Cursor.Line < b.ScrollTop+scrollOff {
 		b.ScrollTop = b.Cursor.Line - scrollOff
 	}
@@ -853,8 +873,11 @@ func (b *Buffer) ToggleCommentWith(prefix string) string {
 		indent := leadingWhitespace(ln)
 		rest := ln[len(indent):]
 		if allCommented {
-			rest = strings.TrimPrefix(rest, prefix+" ")
-			rest = strings.TrimPrefix(rest, prefix)
+			if strings.HasPrefix(rest, prefix+" ") {
+				rest = strings.TrimPrefix(rest, prefix+" ")
+			} else {
+				rest = strings.TrimPrefix(rest, prefix)
+			}
 			b.Lines[l] = indent + rest
 		} else {
 			b.Lines[l] = indent + prefix + " " + rest
@@ -929,19 +952,17 @@ func (b *Buffer) FindAll(query string) []FindMatch {
 	if query == "" {
 		return nil
 	}
-	lq := strings.ToLower(query)
+	lowerQ := strings.ToLower(query)
 	var matches []FindMatch
 	for li, line := range b.Lines {
-		ll := strings.ToLower(line)
-		if len(ll) != len(line) || len(lq) != len(query) {
+		ll, q := strings.ToLower(line), lowerQ
+		if len(ll) != len(line) || len(q) != len(query) {
 			// Case folding changed byte offsets: match exactly instead of reporting wrong columns.
-			ll, lq = line, query
-		} else {
-			lq = strings.ToLower(query)
+			ll, q = line, query
 		}
 		offset := 0
 		for {
-			idx := strings.Index(ll[offset:], lq)
+			idx := strings.Index(ll[offset:], q)
 			if idx < 0 {
 				break
 			}

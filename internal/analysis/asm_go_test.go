@@ -154,4 +154,14 @@ func TestGoRenameRenamesAssembly(t *testing.T) {
 	if _, err := RenameGo(osFS, dir, nil, map[string]string{goFile: gosrc}, goFile, line, col, "Add", "Plus"); err == nil {
 		t.Error("renamed Add to Plus, which more_amd64.s defines")
 	}
+
+	// Unsaved edits in an open .s buffer must be preserved when renaming from Go.
+	unsavedAsm := strings.Replace(src, "RET", "// unsaved comment\n\tRET", 1)
+	res, err = RenameGo(osFS, dir, nil, map[string]string{goFile: gosrc, asm: unsavedAsm}, goFile, line, col, "Add", "AddValues")
+	if err != nil {
+		t.Fatalf("rename with unsaved .s overlay: %v", err)
+	}
+	if !strings.Contains(res.Files[asm], "TEXT ·AddValues(SB)") || !strings.Contains(res.Files[asm], "// unsaved comment") {
+		t.Errorf("unsaved .s edit lost on rename:\n%s", res.Files[asm])
+	}
 }

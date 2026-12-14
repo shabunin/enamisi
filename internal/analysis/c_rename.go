@@ -364,8 +364,11 @@ func newCChecker(ctx context.Context, r *cRenamer, sources map[string]string) *c
 		return c
 	}
 	cc, _ := platform.ResolveCCompiler()
+	if cc == "" {
+		return c
+	}
 	dir, err := os.MkdirTemp("", "charm-rename-")
-	if cc == "" || err != nil {
+	if err != nil {
 		return c
 	}
 	n := 0

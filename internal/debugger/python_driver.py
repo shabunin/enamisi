@@ -17,7 +17,7 @@ import threading
 import traceback
 import types
 
-SETUP = json.loads(sys.argv[1])
+SETUP = json.loads(os.environ.pop("CHARM_IDE_PY_DEBUG_SETUP"))
 TARGET = os.path.abspath(SETUP["target"])
 FUNCTION = SETUP.get("function") or ""
 ROOT = os.path.abspath(SETUP.get("root") or os.path.dirname(TARGET))

@@ -1,6 +1,7 @@
 package vcs_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -308,5 +309,75 @@ func TestRealGitWorkflowAndHunkStaging(t *testing.T) {
 	commitPatch := vcs.GitShowCommit(repo, logEntries[0].Hash)
 	if len(commitPatch) < 4 {
 		t.Fatalf("expected commit patch lines, got %v", commitPatch)
+	}
+}
+
+func TestRapidSameActionSnapshotsKeepDistinctIDs(t *testing.T) {
+	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
+	tmp := t.TempDir()
+	fp := filepath.Join(tmp, "rapid.go")
+	seen := make(map[string]string)
+	for i := range 10 {
+		body := fmt.Sprintf("package main\nvar v = %d\n", i)
+		snap, err := vcs.RecordSnapshot(fp, "Save", body)
+		if err != nil {
+			t.Fatalf("RecordSnapshot #%d: %v", i, err)
+		}
+		if prev, dup := seen[snap.ID]; dup {
+			t.Fatalf("duplicate snapshot ID %q for %q and %q", snap.ID, prev, body)
+		}
+		seen[snap.ID] = body
+	}
+	for id, want := range seen {
+		got, err := vcs.LoadSnapshotContent(fp, id)
+		if err != nil || got != want {
+			t.Errorf("snapshot %q: got %q (%v), want %q", id, got, err, want)
+		}
+	}
+}
+
+func TestGitRejectsFlagInjection(t *testing.T) {
+	if !vcs.GitAvailable() {
+		t.Skip("git not available")
+	}
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init")
+	run("config", "user.name", "Test")
+	run("config", "user.email", "test@example.com")
+	fp := filepath.Join(repo, "a.txt")
+	_ = os.WriteFile(fp, []byte("v1\n"), 0o644)
+	run("add", "a.txt")
+	run("commit", "-m", "init")
+	// Uncommitted change that `git checkout -f` would destroy.
+	_ = os.WriteFile(fp, []byte("uncommitted\n"), 0o644)
+
+	if _, err := vcs.GitCheckoutBranch(repo, "-f"); err == nil {
+		t.Fatal("expected GitCheckoutBranch(-f) to be rejected")
+	}
+	if got, _ := os.ReadFile(fp); string(got) != "uncommitted\n" {
+		t.Fatalf("uncommitted file was clobbered: %q", string(got))
+	}
+	if _, err := vcs.GitCreateBranch(repo, "--orphan"); err == nil {
+		t.Fatal("expected GitCreateBranch(--orphan) to be rejected")
+	}
+	if _, err := vcs.GitDeleteBranch(repo, "-D"); err == nil {
+		t.Fatal("expected GitDeleteBranch(-D) to be rejected")
+	}
+	if _, err := vcs.GitStashAction(repo, "apply", "--index"); err == nil {
+		t.Fatal("expected GitStashAction with flag ref to be rejected")
+	}
+	outFile := filepath.Join(repo, "pwn.txt")
+	_ = vcs.GitShowCommit(repo, "--output="+outFile)
+	_ = vcs.GitShowStash(repo, "--output="+outFile)
+	if _, err := os.Stat(outFile); err == nil {
+		t.Fatal("flag injection in GitShowCommit/GitShowStash wrote to disk")
 	}
 }

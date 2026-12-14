@@ -149,7 +149,7 @@ func (a *App) RunActiveTarget(targetName string) {
 		a.RunTestMode(testrunner.ModeUnit, targetName)
 		return
 	}
-	args, env := a.RunArgs, a.RunEnv
+	args, env := slices.Clone(a.RunArgs), slices.Clone(a.RunEnv)
 	a.withCommand("run", "Run "+path.Base(a.ActiveFile), func(ctx context.Context, root, file, program string) (debugger.Command, error) {
 		cmd, err := debugger.RunCommand(ctx, root, file, program)
 		return cmd.With(args, env), err
@@ -252,7 +252,7 @@ func (a *App) startDebugger(targetName string, attach int) {
 		a.OpenFile(entryFile)
 	}
 	opts := debugger.Options{Root: a.ProjectRoot, File: entryFile, Target: targetName, Breakpoints: cloneBreakpointMap(a.Breakpoints), Program: a.runProgram}
-	opts.Args, opts.Env, opts.Watches, opts.Catch, opts.Attach = a.RunArgs, a.RunEnv, slices.Clone(a.Watches), a.CatchRaised, attach
+	opts.Args, opts.Env, opts.Watches, opts.Catch, opts.Attach = slices.Clone(a.RunArgs), slices.Clone(a.RunEnv), slices.Clone(a.Watches), a.CatchRaised, attach
 	opts.Logs = map[string]map[int]string{}
 	for file, lines := range a.BreakpointLogs {
 		opts.Logs[file] = maps.Clone(lines)

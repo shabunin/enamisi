@@ -175,7 +175,7 @@ func (a *App) MoveWindowToWorkspace(i int) {
 		}
 		if first := a.activeWindow(); first != nil {
 			first.FilePath, first.Cursor, first.ScrollTop, first.ScrollLeft = moved.FilePath, moved.Cursor, moved.ScrollTop, moved.ScrollLeft
-			a.ActiveFile = moved.FilePath
+			a.showWindow(first)
 		}
 	} else {
 		a.stashWorkspace()
@@ -207,7 +207,7 @@ func (a *App) adoptWindow(like EditorWindow) {
 		a.WM.OpenNextTo(target, ui.WMPane{ID: editorPaneID(win.ID), Kind: "editor", Title: path.Base(like.FilePath), Closable: true})
 	}
 	win.FilePath, win.Cursor, win.ScrollTop, win.ScrollLeft = like.FilePath, like.Cursor, like.ScrollTop, like.ScrollLeft
-	a.FocusWindow(win.ID)
+	a.showWindow(win)
 }
 
 // forgetWorkspaces leaves the editor with the one layout that it works with.

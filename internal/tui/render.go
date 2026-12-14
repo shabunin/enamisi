@@ -759,6 +759,9 @@ func (a *App) renderBottomPanel(r Rect) []string {
 	lines := make([]string, r.H)
 	rightCtrl := a.windowRightControls("bottom", "bottom", "wm-close", "bottom", r.Y, r.X, r.W)
 	lines[0] = ui.BoxTopWithRight(tabBarStr, rightCtrl, r.W, border)
+	if r.H < 2 {
+		return lines
+	}
 
 	innerW := r.W - 2
 	innerH := r.H - 2
@@ -1135,6 +1138,9 @@ func (a *App) renderDebuggerBody(startRow, startCol, width, height int) ([]strin
 		end := minInt(len(bodyRows), off+visBody)
 		return append([]string{out[0]}, bodyRows[off:end]...), ""
 	}
+	if height <= 0 {
+		return nil, ""
+	}
 	if len(out) > height {
 		return out[:height], ""
 	}
@@ -1212,6 +1218,9 @@ func (a *App) renderProfilerBody(startRow, startCol, width, height int) []string
 	} else if activeProf == nil {
 		out = append(out, fmt.Sprintf(" \x1b[1;38;5;214m%s\x1b[0m \x1b[38;5;245m— %s\x1b[0m", profileModeLabel(a.ProfileMode), profileModeDesc(a.ProfileMode)))
 		out = append(out, " \x1b[38;5;244mCommands:\x1b[0m \x1b[38;5;81m:flame\x1b[0m · \x1b[38;5;81m:flame heap\x1b[0m · \x1b[38;5;81m:flame mutex\x1b[0m · \x1b[38;5;81m:flame goroutine\x1b[0m · \x1b[38;5;81m:flame top\x1b[0m")
+		if height <= 0 {
+			return nil
+		}
 		if len(out) > height {
 			return out[:height]
 		}
@@ -1228,6 +1237,9 @@ func (a *App) renderProfilerBody(startRow, startCol, width, height int) []string
 		a.setBottomScrollOffset("profiler", off)
 		end := minInt(len(bodyRows), off+visBody)
 		return append([]string{out[0]}, bodyRows[off:end]...)
+	}
+	if height <= 0 {
+		return nil
 	}
 	if len(out) > height {
 		return out[:height]
@@ -1311,6 +1323,9 @@ func (a *App) renderTestsBody(startRow, startCol, width, height int) []string {
 			out = append(out, fmt.Sprintf(" \x1b[38;5;244mCommand:\x1b[0m \x1b[38;5;81m%s\x1b[0m", cmdStr))
 		}
 		out = append(out, " \x1b[38;5;244mCommands:\x1b[0m \x1b[38;5;81m:test\x1b[0m · \x1b[38;5;81m:bench\x1b[0m · \x1b[38;5;81m:race\x1b[0m · \x1b[38;5;81m:fuzz\x1b[0m · \x1b[38;5;81m:cover\x1b[0m")
+		if height <= 0 {
+			return nil
+		}
 		if len(out) > height {
 			return out[:height]
 		}

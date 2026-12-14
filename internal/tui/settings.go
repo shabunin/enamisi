@@ -263,15 +263,15 @@ func (a *App) gitGutterSeparator(filePath string, lineNum int) string {
 // formatGutter renders the editor gutter honoring Settings.LineNumbers ("absolute", "relative", "hybrid", "off"),
 // real Git diff signs, and the active color theme. Returns (styledGutter, visibleWidth).
 func (a *App) formatGutter(lineIdx, cursorLine int, gutterMark string, isActiveWin, isDebugMode bool) (string, int) {
-	return a.formatGutterCover(lineIdx, cursorLine, gutterMark, isActiveWin, isDebugMode, 0)
+	return a.formatGutterCover(a.ActiveFile, lineIdx, cursorLine, gutterMark, isActiveWin, isDebugMode, 0)
 }
 
 // formatGutterCover is formatGutter with the line number coloured by whether the line ran when
 // the coverage was measured: green if it did, red if not, yellow if a part of it did.
-func (a *App) formatGutterCover(lineIdx, cursorLine int, gutterMark string, isActiveWin, isDebugMode bool, cover testrunner.Cover) (string, int) {
+func (a *App) formatGutterCover(filePath string, lineIdx, cursorLine int, gutterMark string, isActiveWin, isDebugMode bool, cover testrunner.Cover) (string, int) {
 	th := currentTheme()
 	mode := a.Settings.LineNumbers
-	sep := a.gitGutterSeparator(a.ActiveFile, lineIdx+1)
+	sep := a.gitGutterSeparator(filePath, lineIdx+1)
 	if mode == "off" {
 		return fmt.Sprintf("%s %s ", gutterMark, sep), 4
 	}

@@ -241,3 +241,18 @@ func TestBlockAppendWithShortTopLineAndDollarMotions(t *testing.T) {
 	press(b, v, "u")
 	wantLines(t, b, "undo PasteTerminal in V-BLOCK", "abcdef\nghijkl\nmnopqr")
 }
+
+func TestBlockInsertAndChangeWithShortTopLine(t *testing.T) {
+	// Visual-Block c when the top line is shorter than b.Left must insert at b.Left on longer rows.
+	orig := "a\nabcdef\n123456"
+	b, v := blockBuf(orig)
+	press(b, v, "j", "j", "l", "l", "l", "l", ctrlV, "$", "k", "k", "c", "X", "Y", "\x1b")
+	wantLines(t, b, "c with short top line", "a\nabcdXY\n1234XY")
+	press(b, v, "u")
+	wantLines(t, b, "undo c with short top line", orig)
+
+	// Visual-Block I skips short top lines and inserts at b.Left on qualifying rows.
+	b, v = blockBuf(orig)
+	press(b, v, "j", "j", "l", "l", "l", "l", ctrlV, "$", "k", "k", "I", "-", "\x1b")
+	wantLines(t, b, "I with short top line", "a\nabcd-ef\n1234-56")
+}

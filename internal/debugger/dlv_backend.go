@@ -413,8 +413,10 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 		time.Sleep(80 * time.Millisecond)
 	}
 	if client == nil {
-		said := strings.TrimSpace(d.outBuf.String())
 		d.Close()
+		d.outMu.Lock()
+		said := strings.TrimSpace(d.outBuf.String())
+		d.outMu.Unlock()
 		if d.attached {
 			return nil, DebugStep{}, nil, true, fmt.Errorf("process %d: %s", o.Attach, said)
 		}

@@ -361,6 +361,9 @@ func filesStamp(files []*parsedFile) string {
 		b.WriteString(filepath.Base(pf.path))
 		b.WriteByte('=')
 		b.WriteString(pf.stamp)
+		if pf.tok != nil {
+			fmt.Fprintf(&b, "@%d", pf.tok.Base())
+		}
 		b.WriteByte(';')
 	}
 	return b.String()

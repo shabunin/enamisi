@@ -293,3 +293,38 @@ func TestTerminalForAnotherProgram(t *testing.T) {
 	}
 	s.Close()
 }
+
+func TestOnNotifyDoesNotDeadlockSession(t *testing.T) {
+	if !Supported() {
+		t.Skip("no pseudo-terminals here")
+	}
+	got := make(chan string, 1)
+	ready := make(chan *Session, 1)
+	sess, err := Start(Options{
+		Argv:       []string{"sh", "-c", `printf '\033]9;ping\007'`},
+		Cols:       40,
+		Rows:       5,
+		Scrollback: 50,
+		OnNotify: func(text string) {
+			s := <-ready
+			_ = s.State() // would deadlock if OnNotify ran while holding Session.mu
+			select {
+			case got <- text:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready <- sess
+	defer sess.Close()
+	select {
+	case msg := <-got:
+		if msg != "ping" {
+			t.Errorf("notification %q, want ping", msg)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for OnNotify (possible deadlock)")
+	}
+}

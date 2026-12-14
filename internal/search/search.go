@@ -308,6 +308,9 @@ func (m *matcher) spans(line, hay []byte) (out [][2]int) {
 		}
 		return out
 	}
+	if len(m.text) == 0 {
+		return nil
+	}
 	for pos := 0; ; {
 		i := bytes.Index(hay[pos:], m.text)
 		if i < 0 {
@@ -347,6 +350,9 @@ func (m *Match) keep(line []byte) {
 // Replace returns lines with what is looked for replaced. In with, $1 or ${name} stands for a group
 // of a regular expression.
 func Replace(q Query, lines []string, with string) ([]string, error) {
+	if q.Text == "" {
+		return slices.Clone(lines), nil
+	}
 	m, err := q.compile()
 	if err != nil {
 		return nil, err

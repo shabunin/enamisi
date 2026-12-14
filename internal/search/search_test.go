@@ -239,6 +239,8 @@ func TestReplace(t *testing.T) {
 		{Query{Text: "aa"}, "a", []string{"aaaaa"}, []string{"aaa"}},
 		{Query{Text: "їж"}, "x", []string{"ЇЖ їж"}, []string{"x x"}},
 		{Query{Text: "a"}, "b", nil, []string{}},
+		{Query{Text: ""}, "x", []string{"abc", ""}, []string{"abc", ""}},
+		{Query{Text: "", Word: true}, "x", []string{"abc"}, []string{"abc"}},
 	} {
 		got, err := Replace(c.q, c.lines, c.with)
 		if err != nil || !slices.Equal(got, c.want) {

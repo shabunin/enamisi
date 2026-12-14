@@ -81,3 +81,35 @@ func TestFolds(t *testing.T) {
 		t.Error("all opened")
 	}
 }
+
+func TestCloseFoldEnclosingSiblingAndEnsureVisibleWithMargin(t *testing.T) {
+	// CloseFold on a closed sibling block must walk past an earlier sibling to close outer.
+	src := "def outer():\n    if a:\n        x()\n    if b:\n        y()\n"
+	b := NewBuffer("a.py", src)
+	if f, ok := b.CloseFold(3); !ok || f != (Fold{3, 4}) {
+		t.Fatalf("first CloseFold(3) = %v %v, want {3 4}", f, ok)
+	}
+	if f, ok := b.CloseFold(3); !ok || f != (Fold{0, 4}) {
+		t.Fatalf("second CloseFold(3) = %v %v, want enclosing {0 4}", f, ok)
+	}
+
+	// EnsureVisibleWithMargin must use visible rows across closed folds instead of jumping.
+	var sb strings.Builder
+	for i := range 200 {
+		if i >= 6 && i <= 100 {
+			sb.WriteString("    body\n")
+		} else {
+			sb.WriteString("top\n")
+		}
+	}
+	b = NewBuffer("a.py", sb.String())
+	if _, ok := b.CloseFold(5); !ok {
+		t.Fatal("failed to close fold at line 5")
+	}
+	b.ScrollTop = 0
+	b.Cursor = Pos{Line: 101, Col: 0} // screen row 6 (below fold 5..100)
+	b.EnsureVisibleWithMargin(20, 3)
+	if b.ScrollTop != 0 {
+		t.Fatalf("EnsureVisibleWithMargin jumped across closed fold: ScrollTop=%d, want 0", b.ScrollTop)
+	}
+}

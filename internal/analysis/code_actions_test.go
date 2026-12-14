@@ -124,3 +124,18 @@ func TestQuickActionsFitWhatTheNameIs(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONTagsBeforeTrailingComment(t *testing.T) {
+	osfs := fs.NewOSFS()
+	src := "package demo\n\ntype User struct {\n\tFirstName string // user name\n}\n"
+	ctx := analysis.AnalyzeCodeActions(osfs, "/tmp/demo.go", src, 2, 6, 0, 0, 0, 0, false, nil, nil, nil)
+	for _, a := range ctx.Actions {
+		if strings.HasPrefix(a.ID, "gen-json-tags:") && a.Edit != nil {
+			if !strings.Contains(a.Edit.NewText, "`json:\"first_name\"` // user name") {
+				t.Fatalf("JSON tag was placed inside trailing comment:\n%s", a.Edit.NewText)
+			}
+			return
+		}
+	}
+	t.Fatal("gen-json-tags action not offered")
+}

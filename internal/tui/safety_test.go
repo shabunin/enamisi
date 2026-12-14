@@ -584,3 +584,73 @@ func TestTheTestsKeepToTheirOwnSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestPrintWithoutDebuggerDoesNotPanic(t *testing.T) {
+	app, root := project(t, map[string]string{"a.go": "package main\nfunc main() { x := 1; _ = x }\n"})
+	app.OpenFile(filepath.Join(root, "a.go"))
+	ex(app, "print x")
+	if app.PanicCount() != 0 {
+		t.Fatalf(":print without debugger panicked: %s", app.StatusMsg)
+	}
+	ex(app, "p main")
+	if app.PanicCount() != 0 {
+		t.Fatalf(":p on indexed symbol without debugger panicked: %s", app.StatusMsg)
+	}
+}
+
+func TestReopeningUnsavedNewBufferPreservesEdits(t *testing.T) {
+	app, root := project(t, map[string]string{"a.go": "package main\n"})
+	a := filepath.Join(root, "a.go")
+	app.OpenFile(a)
+
+	// Create an unsaved new file and edit it.
+	ex(app, "e fresh.go")
+	keys(app, "G", "o")
+	typeText(app, "var keepMe = 42")
+	keys(app, "\x1b")
+	fresh := filepath.Join(root, "fresh.go")
+	want := app.Buffers[fresh].Content()
+	if !strings.Contains(want, "keepMe") {
+		t.Fatalf("unexpected fresh.go content: %q", want)
+	}
+
+	// Switch away, then reopen with :e, :tabe, and :vs — edits must stay intact and tabs not duplicated.
+	app.OpenFile(a)
+	for _, cmd := range []string{"e fresh.go", "tabe fresh.go", "vs fresh.go"} {
+		ex(app, cmd)
+		if got := app.Buffers[fresh].Content(); got != want {
+			t.Fatalf(":%s wiped unsaved new buffer: got %q, want %q", cmd, got, want)
+		}
+		count := 0
+		for _, tab := range app.OpenTabs {
+			if tab == fresh {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf(":%s duplicated fresh.go in OpenTabs (%d times): %v", cmd, count, app.OpenTabs)
+		}
+		app.OpenFile(a)
+	}
+}
+
+func TestSaveAsKeepsOriginalBufferDirty(t *testing.T) {
+	app, root := project(t, map[string]string{"a.txt": "original\n"})
+	a := filepath.Join(root, "a.txt")
+	b := filepath.Join(root, "b.txt")
+	app.OpenFile(a)
+	keys(app, "A", " edited", "\x1b")
+	if !app.Buffers[a].Dirty {
+		t.Fatal("expected a.txt to be dirty before :saveas")
+	}
+	ex(app, "saveas b.txt")
+	if disk(t, b) != "original edited\n" {
+		t.Fatalf("b.txt was not written: %q", disk(t, b))
+	}
+	if disk(t, a) != "original\n" {
+		t.Fatalf("a.txt on disk changed unexpectedly: %q", disk(t, a))
+	}
+	if !app.Buffers[a].Dirty {
+		t.Fatal(":saveas cleared Dirty on the original modified buffer a.txt")
+	}
+}

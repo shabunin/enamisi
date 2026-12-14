@@ -701,7 +701,7 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 
 		gutterMark := a.composeGutterMark(buf.FilePath, lineNum, debugActiveLine, diagByLine)
 
-		gutter, gutterW := a.formatGutterCover(lineIdx, winCursor.Line, gutterMark, isActiveWin, isDebugMode, a.coverOf(buf, lineNum))
+		gutter, gutterW := a.formatGutterCover(buf.FilePath, lineIdx, winCursor.Line, gutterMark, isActiveWin, isDebugMode, a.coverOf(buf, lineNum))
 		if hintLbl, ok := a.lineHintFor(win.ID, lineIdx); ok {
 			gutter = a.formatLineHintGutter(buf.FilePath, lineNum, gutterMark, hintLbl, false)
 		}

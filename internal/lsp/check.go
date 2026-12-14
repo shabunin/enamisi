@@ -91,9 +91,16 @@ func (c *Client) Fixes(ctx context.Context, files Files, path string, found []Di
 		Diagnostics []spot         `json:"diagnostics"`
 	}
 	endLine := max(len(lines)-1, 0)
+	endCol := 0
+	if len(lines) > 0 {
+		endCol = len(lines[endLine])
+		if c.utf16 {
+			endCol = byteToUTF16Col(lines[endLine], endCol)
+		}
+	}
 	err := c.call(ctx, files, "textDocument/codeAction", map[string]any{
 		"textDocument": map[string]any{"uri": toURI(path)},
-		"range":        Range{End: Position{Line: endLine}},
+		"range":        Range{End: Position{Line: endLine, Col: endCol}},
 		"context":      map[string]any{"diagnostics": wires, "only": []string{"quickfix"}}}, &actions)
 	if err != nil {
 		return nil, err

@@ -181,7 +181,9 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 	for _, arg := range o.Args { // gdb starts the program with a shell
 		runArgs += ShellQuote(arg) + " "
 	}
-	launch := fmt.Sprintf(`-interpreter-exec console "run %s< %s > %s 2>&1"`, runArgs, os.DevNull, outFile)
+	consoleRun := fmt.Sprintf("run %s< %s > %s 2>&1", runArgs, ShellQuote(os.DevNull), ShellQuote(outFile))
+	escRun := strings.ReplaceAll(strings.ReplaceAll(consoleRun, `\`, `\\`), `"`, `\"`)
+	launch := fmt.Sprintf(`-interpreter-exec console "%s"`, escRun)
 	if o.TTY != "" {
 		_, _ = g.sendCmd("-inferior-tty-set " + o.TTY)
 		if runArgs != "" {
@@ -220,7 +222,8 @@ func (g *gdbBackend) SetBreakpoint(filePath string, line int, cond string) error
 			return errors.New(strings.TrimSuffix(strings.TrimSpace(parseMIFields(r)["msg"]), "."))
 		}
 		if strings.HasPrefix(r, "^done") && strings.Contains(r, "bkpt={") {
-			f := parseMIFields(r)
+			top, _, _ := strings.Cut(r, ",locations=[")
+			f := parseMIFields(top)
 			num, nerr := strconv.Atoi(f["number"])
 			if at, _ := strconv.Atoi(f["line"]); nerr == nil && at > 0 && at != line {
 				// gdb puts it where the next code is, which is not where the user asked for it.
@@ -409,29 +412,37 @@ func (g *gdbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *DebugS
 
 func (g *gdbBackend) sendConsoleCmd(mi string) ([]string, error) {
 	g.seq++
+	defer g.running.Store(false)
 	if _, err := io.WriteString(g.stdin, mi+"\n"); err != nil {
 		return nil, err
 	}
 	var all []string
 	sawRunning := false
 	sawStopped := false
+	sawPrompt := false
 	for g.scanner.Scan() {
 		ln := g.scanner.Text()
 		g.notice(ln)
 		trimmed := strings.TrimSpace(ln)
 		if strings.HasPrefix(trimmed, "^running") || strings.HasPrefix(trimmed, "*running") {
 			sawRunning = true
+			g.running.Store(true)
 		}
 		if strings.HasPrefix(trimmed, "*stopped") || strings.HasPrefix(trimmed, "^error") {
 			sawStopped = true
+			g.running.Store(false)
 		}
 		if trimmed == "(gdb)" {
 			if !sawRunning || sawStopped {
+				sawPrompt = true
 				break
 			}
 			continue
 		}
 		all = append(all, ln)
+	}
+	if !sawPrompt {
+		return all, errors.New("gdb has ended")
 	}
 	return all, nil
 }
@@ -490,7 +501,7 @@ var (
 	reAsmStart = regexp.MustCompile(`(?m)^\s*_start\s*:`)
 	reMIThread = regexp.MustCompile(`id="(\d+)",target-id="((?:[^"\\]|\\.)*)",(?:details="[^"]*",)?(?:name="[^"]*",)?frame=\{(` + miTuple + `)\}`)
 	reMIField  = regexp.MustCompile(`([a-zA-Z0-9_-]+)="((?:[^"\\]|\\.)*)"`)
-	reMIFrame  = regexp.MustCompile(`frame=\{([^}]*)\}`)
+	reMIFrame  = regexp.MustCompile(`frame=\{(` + miTuple + `)\}`)
 	reMIVar    = regexp.MustCompile(`\{name="((?:[^"\\]|\\.)*)"(,arg="1")?(?:,type="((?:[^"\\]|\\.)*)")?(?:,value="((?:[^"\\]|\\.)*)")?\}`)
 	reMIRegVal = regexp.MustCompile(`\{number="(\d+)",value="((?:[^"\\]|\\.)*)"\}`)
 	reQuoted   = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"`)
@@ -867,9 +878,11 @@ func (g *gdbBackend) Close() {
 				time.Sleep(10 * time.Millisecond)
 			}
 		}
+		waited := false
 		if !g.running.Load() {
 			_, _ = io.WriteString(g.stdin, "-target-detach\n-gdb-exit\n")
 			done := make(chan struct{})
+			waited = true
 			go func() { _ = g.cmd.Wait(); close(done) }()
 			select {
 			case <-done:
@@ -880,6 +893,9 @@ func (g *gdbBackend) Close() {
 			}
 		}
 		_ = g.cmd.Process.Kill()
+		if !waited {
+			_ = g.cmd.Wait()
+		}
 		_ = g.stdin.Close()
 		_ = os.Remove(g.outFile)
 		return

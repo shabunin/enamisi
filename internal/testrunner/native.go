@@ -377,7 +377,7 @@ func cCover(ctx context.Context, req Request) *SuiteReport {
 					rep.mark(file, l.Number, l.Count > 0)
 				}
 				for _, fn := range f.Functions {
-					c := CoverFunc{FilePath: f.File, FuncName: fn.Name, Line: fn.StartLine}
+					c := CoverFunc{FilePath: file, FuncName: fn.Name, Line: fn.StartLine}
 					for _, l := range f.Lines {
 						if l.Function == fn.Name {
 							c.Statements++

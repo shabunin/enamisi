@@ -425,3 +425,47 @@ func BenchmarkSessionKey(b *testing.B) {
 	b.ReportMetric(p(direct, 0.99), "direct-p99-µs")
 	b.ReportMetric(0, "ns/op")
 }
+
+func TestConcurrentClientAttachDetachesPrevious(t *testing.T) {
+	s, sock, _ := testSession(t)
+	const n = 8
+	clients := make([]*testClient, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			clients[i] = attachTest(t, sock, 80, 24, "")
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	// Exactly one client may stay attached; every superseded client must receive frameExit.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		exited := 0
+		for _, c := range clients {
+			c.mu.Lock()
+			if c.exit != nil || c.err != nil {
+				exited++
+			}
+			c.mu.Unlock()
+		}
+		if exited == n-1 && s.attached() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	exited := 0
+	for _, c := range clients {
+		c.mu.Lock()
+		if c.exit != nil || c.err != nil {
+			exited++
+		}
+		c.mu.Unlock()
+	}
+	t.Fatalf("expected %d detached clients and 1 attached, got %d detached (attached=%v)", n-1, exited, s.attached())
+}

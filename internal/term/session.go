@@ -38,9 +38,10 @@ type Session struct {
 	slave   *os.File // kept open for programs run by something else
 	started time.Time
 
-	mu     sync.Mutex
-	screen *Screen
-	copies []string // clipboard contents set during the current write
+	mu      sync.Mutex
+	screen  *Screen
+	copies  []string // clipboard contents set during the current write
+	notices []string // desktop notifications sent during the current write
 
 	input   inputQueue
 	done    chan struct{} // closed once the program has ended and its output has been read
@@ -102,7 +103,9 @@ func open(o Options) (*Session, *os.File, error) {
 		}
 	}
 	if o.OnNotify != nil {
-		s.screen.notify = o.OnNotify
+		s.screen.notify = func(text string) {
+			s.notices = append(s.notices, text)
+		}
 	}
 	_ = platform.SetPTYSize(master, s.screen.cols, s.screen.rows)
 	return s, slave, nil
@@ -141,8 +144,8 @@ func (s *Session) run() {
 			if n > 0 {
 				s.mu.Lock()
 				s.screen.Write(buf[:n])
-				replies, copies := s.screen.replies, s.copies
-				s.screen.replies, s.copies = nil, nil
+				replies, copies, notices := s.screen.replies, s.copies, s.notices
+				s.screen.replies, s.copies, s.notices = nil, nil, nil
 				s.mu.Unlock()
 				if len(replies) > 0 {
 					s.input.put(replies)
@@ -150,6 +153,11 @@ func (s *Session) run() {
 				for _, text := range copies {
 					if s.opts.OnCopy != nil {
 						s.opts.OnCopy(text)
+					}
+				}
+				for _, text := range notices {
+					if s.opts.OnNotify != nil {
+						s.opts.OnNotify(text)
 					}
 				}
 				if s.opts.OnChange != nil {

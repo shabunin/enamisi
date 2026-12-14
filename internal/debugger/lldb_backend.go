@@ -41,9 +41,11 @@ var lldbAnswerTime = 20 * time.Second
 
 type lldbBackend struct {
 	closing  atomic.Bool
+	launched atomic.Bool
 	pid      atomic.Int64 // of the program, while it lives: it is signalled to pause it
 	cmd      *exec.Cmd
 	stdin    io.WriteCloser
+	answers  *os.File
 	scanner  *bufio.Scanner
 	lang     analysis.Lang
 	outFile  string
@@ -114,6 +116,7 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 	l := &lldbBackend{
 		cmd:     cmd,
 		stdin:   stdin,
+		answers: answers,
 		scanner: sc,
 		lang:    lang,
 		outFile: outFile,
@@ -145,11 +148,15 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 	}
 
 	entrySym := targetName
-	if entrySym == "" {
+	if lang == analysis.LangGo && (entrySym == "" || entrySym == "main") {
+		entrySym = "main.main"
+	} else if entrySym == "" {
 		if lang == analysis.LangASM {
-			entrySym = "_start"
-		} else if lang == analysis.LangGo {
-			entrySym = "main.main"
+			if src, err := os.ReadFile(entryFile); err == nil && reAsmStart.Match(src) {
+				entrySym = "_start"
+			} else {
+				entrySym = "main"
+			}
 		} else {
 			entrySym = "main"
 		}
@@ -163,9 +170,10 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 	if isGoTest && targetName != "" {
 		bodyLine = findGoFuncFirstBodyLine(entryFile, targetName)
 	}
+	stopAtEntry := lang == analysis.LangASM && entrySym == "_start"
 	if bodyLine > 0 {
 		_ = l.SetBreakpoint(entryFile, bodyLine, "")
-	} else {
+	} else if !stopAtEntry {
 		_, _ = l.runCmd(atEntry)
 	}
 	for fp, lines := range o.Breakpoints {
@@ -187,6 +195,9 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 		in, out = o.TTY, o.TTY
 	}
 	launchCmd := fmt.Sprintf("process launch --stdin %q --stdout %q --stderr %q", in, out, out)
+	if stopAtEntry {
+		launchCmd = fmt.Sprintf("process launch --stop-at-entry --stdin %q --stdout %q --stderr %q", in, out, out)
+	}
 	var programArgs []string
 	if isGoTest && targetName != "" && targetName != "main" {
 		programArgs = []string{fmt.Sprintf("-test.run=^%s$", targetName)}
@@ -198,7 +209,7 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 		}
 	}
 	runLines, err := l.runCmd(launchCmd)
-	if err == nil && l.pid.Load() == 0 {
+	if err == nil && !l.launched.Load() {
 		err = errors.New("the program was not started")
 		if said := lldbError(runLines); said != "" {
 			err = errors.New(said)
@@ -412,6 +423,7 @@ func (l *lldbBackend) runCmd(command string) ([]string, error) {
 		}
 		if m := reLLDBLaunched.FindStringSubmatch(ln); m != nil {
 			pid, _ := strconv.ParseInt(m[1], 10, 64)
+			l.launched.Store(true)
 			l.pid.Store(pid)
 		} else if reLLDBExited.MatchString(ln) {
 			l.pid.Store(0)
@@ -751,6 +763,9 @@ func (l *lldbBackend) Close() {
 	_ = l.stdin.Close()
 	_ = l.cmd.Process.Kill()
 	_ = l.cmd.Wait()
+	if l.answers != nil {
+		_ = l.answers.Close()
+	}
 	_ = os.Remove(l.binFile)
 	_ = os.Remove(l.binFile + ".o")
 	_ = os.Remove(l.outFile)

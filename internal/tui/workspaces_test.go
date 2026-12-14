@@ -313,6 +313,34 @@ func TestLayoutIsSavedInTheProject(t *testing.T) {
 	}
 }
 
+func TestMoveWindowPreservesCursorAndStdlibExecutes(t *testing.T) {
+	long := strings.Repeat("line\n", 120)
+	app, root := fileProject(t, map[string]string{"a.txt": long, "b.txt": "beta\n"}, "a.txt")
+	at := func(name string) string { return filepath.Join(root, name) }
+	app.OpenFile(at("a.txt"))
+	app.SplitWindow(SplitVertical, "")
+	// Win 1 stays at line 5; Win 2 (active) moves to line 80.
+	app.ActiveBuffer().Cursor.Line = 80
+	app.ActiveBuffer().ScrollTop = 60
+	app.syncActiveWindowFromBuffer()
+
+	app.MoveWindowToWorkspace(1) // creates workspace 2
+	app.SwitchWorkspace(1)
+	if got := app.ActiveBuffer().Cursor.Line; got != 80 {
+		t.Fatalf("MoveWindowToWorkspace(new) lost cursor: got line %d, want 80", got)
+	}
+
+	// :stdlib palette item must open its file.
+	app.executePaletteItem(PaletteItem{ID: "stdlib:fmt", FilePath: at("b.txt")})
+	if app.ActiveFile != at("b.txt") {
+		t.Fatalf("stdlib palette item did not open file: active=%q", app.ActiveFile)
+	}
+
+	// ForgetLayout must not panic with nil FS.
+	empty := &App{}
+	empty.ForgetLayout()
+}
+
 // n2s tells how a tree is tiled: the layouts of its containers and the shares of what is in them.
 func n2s(n *ui.WMNode) string {
 	if n.Leaf() {

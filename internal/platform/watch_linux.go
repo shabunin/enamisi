@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -102,6 +103,16 @@ func Watch(root string, skip func(dir string) bool, notify func(paths []string))
 				dir, ok := dirs[ev.Wd]
 				if ev.Mask&syscall.IN_IGNORED != 0 {
 					delete(dirs, ev.Wd)
+				} else if ok && ev.Mask&syscall.IN_MOVE_SELF != 0 && dir != root {
+					if _, err := os.Lstat(dir); err != nil {
+						prefix := dir + string(filepath.Separator)
+						for wd, d := range dirs {
+							if d == dir || strings.HasPrefix(d, prefix) {
+								_, _ = syscall.InotifyRmWatch(fd, uint32(wd))
+								delete(dirs, wd)
+							}
+						}
+					}
 				}
 				mu.Unlock()
 				if ev.Mask&syscall.IN_Q_OVERFLOW != 0 {

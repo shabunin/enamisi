@@ -426,3 +426,60 @@ func TestContentFollowsTheLines(t *testing.T) {
 		}
 	}
 }
+
+func TestQuoteTextObjectsDotRepeatAndFindAll(t *testing.T) {
+	// Quote text object on closing quote selects that string; between strings selects the next string, not code between them.
+	b := NewBuffer("a.go", `"foo" + "bar"`)
+	v := NewVimState()
+	b.Cursor = Pos{Line: 0, Col: 4} // closing quote of "foo"
+	press(b, v, "d", "i", `"`)
+	if got := b.Content(); got != `"" + "bar"` {
+		t.Fatalf("di\" on closing quote: got %q", got)
+	}
+	b = NewBuffer("a.go", `"foo" + "bar"`)
+	v = NewVimState()
+	b.Cursor = Pos{Line: 0, Col: 6} // '+' between the two strings
+	press(b, v, "d", "i", `"`)
+	if got := b.Content(); got != `"foo" + ""` {
+		t.Fatalf("di\" between strings: got %q", got)
+	}
+	// vi" on empty "" must not select or delete the delimiters.
+	b = NewBuffer("a.go", `""`)
+	v = NewVimState()
+	b.Cursor = Pos{Line: 0, Col: 0}
+	press(b, v, "v", "i", `"`, "d")
+	if got := b.Content(); got != `""` && got != `"` {
+		t.Fatalf("vi\"d on empty quotes: got %q", got)
+	}
+	b = NewBuffer("a.go", `""`)
+	v = NewVimState()
+	b.Cursor = Pos{Line: 0, Col: 0}
+	press(b, v, "v", "i", `"`)
+	if b.Anchor != nil && b.Cursor == (Pos{0, 0}) && *b.Anchor == (Pos{0, 1}) {
+		t.Fatal("vi\" on empty quotes selected both quotes")
+	}
+
+	// Visual-Block insert must not corrupt a prior Normal-mode dot-repeat edit.
+	b = NewBuffer("a.go", "aaa bbb\nccc ddd\neee fff")
+	v = NewVimState()
+	press(b, v, "c", "w", "Z", "\x1b") // LastEditSeq = cw + "Z"
+	press(b, v, "j", "\x16", "j", "I", "X", "\x1b")
+	press(b, v, "w", ".") // should replay cw -> "Z", not "X"
+	if !strings.Contains(b.Lines[1], "Z") || strings.Contains(b.Lines[1], "Xccc X") {
+		t.Fatalf("dot repeat corrupted after Visual-Block insert: %q", b.Content())
+	}
+
+	// Nested comment uncommenting removes only one level.
+	b = NewBuffer("a.go", "// // inner")
+	b.ToggleCommentWith("//")
+	if got := b.Content(); got != "// inner" {
+		t.Fatalf("ToggleCommentWith nested: got %q, want %q", got, "// inner")
+	}
+
+	// FindAll with UTF-8 case-folding length change (İ U+0130 -> i\u0307) must not clobber query across lines.
+	b = NewBuffer("a.txt", "a\ni\u0307\n\u0130")
+	ms := b.FindAll("\u0130")
+	if len(ms) != 1 || ms[0].Line != 2 || ms[0].Col != 0 || ms[0].Length != len("\u0130") {
+		t.Fatalf("FindAll(İ) = %+v, want single exact match on line 2", ms)
+	}
+}

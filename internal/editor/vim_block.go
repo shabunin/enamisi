@@ -162,10 +162,14 @@ func (v *VimState) blockKey(buf *Buffer, raw string) (VimAction, bool) {
 		return v.blockTake(buf, b, 'c'), true
 	case "I": // a line that ends before the block is passed over
 		v.leaveBlock(buf, b)
-		return v.blockInsertAt(buf, b, b.Left, false, false, b.rows(buf, func(line string, from, to int) bool { return from < len(line) })), true
+		lines := b.matchingRows(buf, func(line string, from, to int) bool { return from < len(line) })
+		if len(lines) == 0 {
+			return VimAction{Status: "Every line of the block ends before it"}, true
+		}
+		return v.blockInsertAt(buf, lines[0], b.Left, false, false, lines[1:]), true
 	case "A": // and for this, made longer
 		v.leaveBlock(buf, b)
-		return v.blockInsertAt(buf, b, b.Right, b.ToEOL, !b.ToEOL, b.rows(buf, func(string, int, int) bool { return true })), true
+		return v.blockInsertAt(buf, b.Top, b.Right, b.ToEOL, !b.ToEOL, b.rows(buf, func(string, int, int) bool { return true })), true
 	case "r":
 		v.PendingChar = 'r'
 		return VimAction{Status: v.PendingSummary()}, true
@@ -177,6 +181,7 @@ func (v *VimState) blockKey(buf *Buffer, raw string) (VimAction, bool) {
 		return v.blockMap(buf, b, unicode.ToUpper, "Uppercased"), true
 	case ">", "<":
 		v.leaveBlock(buf, b)
+		v.CurrentSeq = nil
 		return v.applyLineRangeOperator(buf, raw[0], b.Top, b.Bottom), true
 	case "J":
 		v.leaveBlock(buf, b)
@@ -214,7 +219,7 @@ func (v *VimState) blockTake(buf *Buffer, b Block, op byte) VimAction {
 		buf.PushUndo()
 	}
 	pieces := make([]string, 0, b.Bottom-b.Top+1)
-	had := b.rows(buf, func(_ string, from, to int) bool { return to > from }) // the lines c writes on
+	had := b.matchingRows(buf, func(_ string, from, to int) bool { return to > from }) // the lines c writes on
 	for l := b.Top; l <= b.Bottom; l++ {
 		line := buf.Lines[l]
 		from, to := b.Span(line)
@@ -233,7 +238,12 @@ func (v *VimState) blockTake(buf *Buffer, b Block, op byte) VimAction {
 		return VimAction{CopiedText: clip, Status: fmt.Sprintf("Yanked a block of %d line(s)", lines)}
 	case 'c':
 		buf.Dirty = true
-		act := v.blockInsertAt(buf, b, b.Left, false, false, had)
+		top := b.Top
+		var rest []int
+		if len(had) > 0 {
+			top, rest = had[0], had[1:]
+		}
+		act := v.blockInsertAt(buf, top, b.Left, false, false, rest)
 		buf.coalescingInsert = true // what is typed next is the same change
 		act.Modified, act.CopiedText = true, clip
 		return act
@@ -245,20 +255,26 @@ func (v *VimState) blockTake(buf *Buffer, b Block, op byte) VimAction {
 
 // blockInsertAt begins INSERT mode on the first line of a block, at a column or at the end of
 // the line. What is typed there until Esc is put on the other lines by FinishBlockInsert.
-func (v *VimState) blockInsertAt(buf *Buffer, b Block, cell int, eol, pad bool, rows []int) VimAction {
-	line := buf.Lines[b.Top]
+func (v *VimState) blockInsertAt(buf *Buffer, top int, cell int, eol, pad bool, rows []int) VimAction {
+	line := buf.Lines[top]
 	at := len(line)
 	if !eol {
-		var reached int
-		at, reached = byteAtCell(line, cell)
-		if !pad {
-			cell = reached // the column of the end of a first line that is short
+		at, _ = byteAtCell(line, cell)
+	}
+	buf.Cursor = Pos{Line: top, Col: at}
+	v.Mode = VimInsert
+	v.blockIns = &blockInsert{top: top, rows: rows, cell: cell, eol: eol, pad: pad, line: line, at: at, lines: len(buf.Lines)}
+	return VimAction{Status: fmt.Sprintf("-- INSERT -- (%d lines)", len(rows)+1)}
+}
+
+// matchingRows returns every line of the block (including Top) that fn says yes to.
+func (b Block) matchingRows(buf *Buffer, fn func(line string, from, to int) bool) (rows []int) {
+	for l := b.Top; l <= b.Bottom && l < len(buf.Lines); l++ {
+		if from, to := b.Span(buf.Lines[l]); fn(buf.Lines[l], from, to) {
+			rows = append(rows, l)
 		}
 	}
-	buf.Cursor = Pos{Line: b.Top, Col: at}
-	v.Mode = VimInsert
-	v.blockIns = &blockInsert{top: b.Top, rows: rows, cell: cell, eol: eol, pad: pad, line: line, at: at, lines: len(buf.Lines)}
-	return VimAction{Status: fmt.Sprintf("-- INSERT -- (%d lines)", len(rows)+1)}
+	return rows
 }
 
 // rows returns the lines of the block after its first that fn says yes to, given the line and

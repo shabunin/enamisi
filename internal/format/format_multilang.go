@@ -201,7 +201,11 @@ func formatAsm(src string, syn analysis.AsmSyntax) Result {
 		}
 		if inComment || strings.HasPrefix(trimmed, "/*") {
 			out = append(out, strings.TrimRight(raw, " \t"))
-			inComment = !strings.Contains(trimmed[strings.LastIndex(trimmed, "/*")+1:], "*/")
+			if idx := strings.LastIndex(trimmed, "/*"); idx >= 0 {
+				inComment = !strings.Contains(trimmed[idx+2:], "*/")
+			} else {
+				inComment = !strings.Contains(trimmed, "*/")
+			}
 			continue
 		}
 		// Full-line comments, and lines of the preprocessor

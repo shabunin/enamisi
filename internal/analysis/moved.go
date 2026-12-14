@@ -248,7 +248,7 @@ func (m *moves) cInclude(fp, old, name string, quoted bool, dirs []string) (spel
 		search = append(search, own)
 	}
 	for _, d := range dirs {
-		if d != here && d != own { // its own folder is in the list as it is now
+		if !quoted || d != here && d != own { // for "..." its own folder is already first in search
 			search = append(search, d)
 		}
 	}
@@ -520,15 +520,22 @@ func (m *moves) pyFile(fp string, lines []string) {
 			if t := strings.TrimLeft(ln, " \t"); strings.HasPrefix(t, "#") {
 				continue
 			}
-			now := ln
-			for { // matches may share the character between them
-				next := re.ReplaceAllString(now, "${1}"+r.now+"${2}")
-				if next == now {
+			var out strings.Builder
+			pos := 0
+			for pos < len(ln) {
+				loc := re.FindStringSubmatchIndex(ln[pos:])
+				if loc == nil {
+					out.WriteString(ln[pos:])
 					break
 				}
-				now = next
+				// Advance past the matched name itself so shared delimiters (e.g. foo+foo)
+				// are still seen on the next step without re-matching r.now (e.g. foo -> foo.bar).
+				wasStart, wasEnd := pos+loc[3], pos+loc[4]
+				out.WriteString(ln[pos:wasStart])
+				out.WriteString(r.now)
+				pos = wasEnd
 			}
-			m.rewrite(fp, lines, i, now)
+			m.rewrite(fp, lines, i, out.String())
 		}
 	}
 }

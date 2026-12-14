@@ -81,7 +81,11 @@ func (a *App) layoutNow() savedLayout {
 			sn.Pane, sn.Focused = n.Pane.Kind, n == focused
 			if id, ok := parseEditorPaneID(n.Pane.ID); ok {
 				if win := ws.wins[id]; win != nil {
-					sn.File = filepath.ToSlash(strings.TrimPrefix(win.FilePath, a.ProjectRoot+"/"))
+					if rel, err := filepath.Rel(a.ProjectRoot, win.FilePath); err == nil && filepath.IsLocal(rel) {
+						sn.File = filepath.ToSlash(rel)
+					} else {
+						sn.File = filepath.ToSlash(strings.TrimPrefix(win.FilePath, a.ProjectRoot+"/"))
+					}
 					sn.Line, sn.Col, sn.Top = win.Cursor.Line+1, win.Cursor.Col, win.ScrollTop
 				}
 			}
@@ -169,6 +173,10 @@ func (a *App) LoadLayout(say bool) bool {
 
 // ForgetLayout removes the layout that is written in the project.
 func (a *App) ForgetLayout() {
+	if a.ProjectRoot == "" || a.FS == nil || !a.FS.IsOS() {
+		a.StatusMsg = "No project layout to remove"
+		return
+	}
 	if !a.FS.Exists(a.layoutPath()) {
 		a.StatusMsg = "No layout is saved in this project"
 		return

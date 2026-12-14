@@ -8,6 +8,7 @@ import (
 
 	"charm-ide/internal/editor"
 	"charm-ide/internal/fs"
+	"charm-ide/internal/vcs"
 )
 
 // The name of a file is what tells the rows of the project panel apart: a path that does not
@@ -83,4 +84,46 @@ func TestLeaderMenuShowsEveryKey(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestOneRowPanesAndGitShrinkDoNotPanic(t *testing.T) {
+	app := narrowApp(t, 120, 36)
+	app.OutputLines = []string{"line 1", "line 2"}
+	for _, tab := range []string{"output", "debugger", "profiler", "tests", "problems", "terminal"} {
+		app.BottomTab = tab
+		lines := app.renderBottomPanel(Rect{X: 0, Y: 1, W: 80, H: 1})
+		if len(lines) != 1 {
+			t.Errorf("bottom tab %q with H=1: got %d lines", tab, len(lines))
+		}
+	}
+
+	app.Git.Status = vcs.GitRepoStatus{
+		GitInstalled: true,
+		InRepo:       true,
+		RepoRoot:     app.ProjectRoot,
+		Files: []vcs.GitFileStatus{
+			{RelPath: "a.go", AbsPath: filepath.Join(app.ProjectRoot, "a.go"), Unstaged: true},
+			{RelPath: "b.go", AbsPath: filepath.Join(app.ProjectRoot, "b.go"), Unstaged: true},
+		},
+	}
+	if lines := app.renderGitSidebar(Rect{X: 0, Y: 1, W: 80, H: 1}); len(lines) != 1 {
+		t.Errorf("git sidebar with H=1: got %d lines", len(lines))
+	}
+
+	// Simulate external change shrinking Git status files while Git.Idx pointed at the last item.
+	app.SidebarTab = "git"
+	app.Focus = "git"
+	app.Git.Tab = gitTabChanges
+	app.Git.Idx = 1
+	shrunk := app.Git.Status
+	shrunk.Files = shrunk.Files[:1]
+	app.applyWorkspaceScan(workspaceResult{
+		index:   app.Index,
+		targets: app.RunTargets,
+		git:     &shrunk,
+	})
+	if app.Git.Idx != 0 {
+		t.Fatalf("expected Git.Idx clamped to 0 after shrink, got %d", app.Git.Idx)
+	}
+	app.refreshGitPreview()
 }

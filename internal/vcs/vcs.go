@@ -263,7 +263,7 @@ func gitHeadFileContent(projectRoot, filePath string) (content string, inRepo bo
 	}
 
 	rel, err := filepath.Rel(repoRoot, filePath)
-	if err != nil || strings.HasPrefix(rel, "..") {
+	if err != nil || !filepath.IsLocal(rel) {
 		return "", true, false
 	}
 	relSlash := filepath.ToSlash(rel)
@@ -450,7 +450,11 @@ func RecordSnapshot(filePath, action, content string) (HistorySnapshot, error) {
 	}
 
 	now := time.Now()
-	id := fmt.Sprintf("%d_%s", now.UnixMilli(), sanitizeAction(action))
+	baseID := fmt.Sprintf("%d_%s", now.UnixNano(), sanitizeAction(action))
+	id := baseID
+	for suffix := 1; slices.ContainsFunc(existing, func(s HistorySnapshot) bool { return s.ID == id }); suffix++ {
+		id = fmt.Sprintf("%s_%d", baseID, suffix)
+	}
 	snap := HistorySnapshot{
 		ID:        id,
 		FilePath:  filePath,
@@ -593,7 +597,7 @@ func mayComeBack(file string) bool {
 		return false
 	}
 	rel, err := filepath.Rel(root, file)
-	if err != nil || strings.HasPrefix(rel, "..") {
+	if err != nil || !filepath.IsLocal(rel) {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
