@@ -282,6 +282,8 @@ type App struct {
 	goDiagSeq       uint64
 	cSeq            uint64            // counts the questions about C files
 	clangNews       map[string]uint64 // counts, for each file, what clangd has said of it
+	moved           *movedNames       // the lines that name the old place of what :mv moved last
+	movedSeq        uint64            // counts the moves: what is found for an earlier one is dropped
 	Find            findState
 	found           []PaletteItem // places that g] and g[ go to
 	foundIdx        int           // where they went last, or -1

@@ -56,6 +56,15 @@ it is). Rename and Delete type `:mv old new` or `:rm file` for you to read and r
 `:mv` and `:rm` can be typed as well, and take a folder too. A folder that they leave empty is
 removed.
 
+**After `:mv`** the lines of other files that still name the old place are listed, each as it is
+and as it would be: a `#include` of C, an `import` or `from … import` of Python (and the name
+where the text uses it in full, as in `pkg.util.helper()`), and in Go the imports of a package
+whose folder was moved. `Enter` rewrites them all, `Esc` leaves them, a line of the list goes to
+its place, and `:moved` shows the list again. Lines are read, no compiler is asked: an
+`#include` is looked for as the compiler does (beside the file, then in the `-I` folders), a
+Python name from the project folder or its `src/`. Names of one import that go on over several
+lines are not taken apart; the line is told instead.
+
 **Find and replace in files** (`Space /`, `Space R`, or `:grep text`) leaves out what `.gitignore` does,
 and looks at unsaved files as they are in the editor. Small letters also find capital ones. `Tab` goes to the next field, such as which files to look in (`*.go, !*_test.go`),
 and then to the list, where `c`, `w` and `x` switch case, whole words and regular expressions. `Enter`

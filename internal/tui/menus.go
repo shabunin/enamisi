@@ -64,7 +64,7 @@ func (a *App) openFileMenu(fp string, tab bool) {
 		}})
 	}
 	items = append(items,
-		menuItem{"Edit", "Rename or move…", "Types :mv — change the new name, then Enter", func() {
+		menuItem{"Edit", "Rename or move…", "Types :mv — change the new name, then Enter. What names the old one is shown after", func() {
 			a.openCommandLine("mv " + word + " " + word)
 		}},
 		menuItem{"Edit", "Delete…", "Types :rm — Enter deletes the file, Esc leaves it", func() {

@@ -1172,6 +1172,7 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "saveas <file>", InsertText: "saveas ", Description: "Save under a new name", Category: "File"},
 		{Cmd: "mv [file] <new name>", InsertText: "mv ", Description: "Rename or move a file or a folder", Category: "File"},
 		{Cmd: "rm <file>", InsertText: "rm ", Description: "Delete a file or a folder of the project", Category: "File"},
+		{Cmd: "moved", InsertText: "moved", Description: "Show the lines that still name the old place of what :mv moved", Category: "File"},
 		{Cmd: "e!", InsertText: "e!", Description: "Discard edits and reload from disk", Category: "File"},
 		{Cmd: "qa!", InsertText: "qa!", Description: "Quit without saving", Category: "File"},
 		{Cmd: "<line#>", InsertText: "", Description: "Jump to line (e.g. :11, :$)", Category: "Nav"},

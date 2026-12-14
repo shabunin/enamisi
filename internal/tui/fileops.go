@@ -56,9 +56,10 @@ func quoteArg(p string) string {
 
 // moveFile implements `:mv [file] <new name>`: it gives a file another name or place. Without
 // a file it is that of the editor. A buffer of the file stays as it is, with what is not saved
-// and what can be undone, under the new name. Nothing else is changed: what names the file,
-// such as an #include or an import in Python, is not rewritten. A folder is moved the same way,
-// with all that is open of it. A folder that the move leaves empty is removed.
+// and what can be undone, under the new name. A folder is moved the same way, with all that is
+// open of it. A folder that the move leaves empty is removed. What names the old place in
+// other files, such as an #include or an import in Python, is then shown with what it would
+// be, and rewritten if that is asked for.
 func (a *App) moveFile(arg string, force bool) {
 	args := splitArgs(arg)
 	var src, dst string
@@ -114,6 +115,7 @@ func (a *App) moveFile(arg string, force bool) {
 	}
 	a.showInExplorer(dst)
 	a.StatusMsg = "Moved to " + a.relPath(dst) + emptied // the line is short: the new name is what is news
+	a.namesOfMoved(a.relPath(dst), []analysis.Move{{From: src, To: dst}}, nil)
 }
 
 // inProject tells whether a path is below the folder of the project, and not that folder.
@@ -223,6 +225,13 @@ func (a *App) moveFolder(src, dst string) {
 		a.showInExplorer(a.ActiveFile)
 	}
 	a.StatusMsg = "Moved to " + a.relPath(dst) + "/" + emptied
+	var files []analysis.Move
+	for _, fp := range a.Files {
+		if rest, ok := strings.CutPrefix(fp, dst+"/"); ok {
+			files = append(files, analysis.Move{From: src + "/" + rest, To: fp})
+		}
+	}
+	a.namesOfMoved(a.relPath(dst)+"/", files, []analysis.Move{{From: src, To: dst}})
 }
 
 // fileMoved makes all that was known of a file by its name known by its new one.
