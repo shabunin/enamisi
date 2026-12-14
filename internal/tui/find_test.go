@@ -256,3 +256,19 @@ func TestFoundText(t *testing.T) {
 		}
 	}
 }
+
+// A :s that finds nothing changes nothing, and what could be redone still can be.
+func TestSubstituteThatFindsNothingKeepsRedo(t *testing.T) {
+	app, root := terminalApp(t, map[string]string{"a.txt": "one\n"})
+	app.OpenFile(filepath.Join(root, "a.txt"))
+	buf := app.ActiveBuffer()
+	app.executeExCommand("s/one/two/")
+	buf.Undo()
+	app.executeExCommand("s/nothing/x/")
+	if !strings.Contains(app.StatusMsg, "Pattern not found") {
+		t.Errorf("status %q", app.StatusMsg)
+	}
+	if !buf.Redo() || buf.Lines[0] != "two" {
+		t.Errorf("redo after a :s that found nothing: %q", buf.Lines[0])
+	}
+}

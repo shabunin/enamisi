@@ -69,9 +69,9 @@ parsed:
 		target = args[0]
 	}
 	root, file := resolveTarget(target)
-	cwd, _ := os.Getwd()
 	if !asSession && !direct && os.Getenv(sessionEnv) == "" {
-		asSession = config.Load(cwd).Config.Sessions
+		// The settings of the project that is opened, wherever it is opened from.
+		asSession = config.Load(root).Config.Sessions
 	}
 	if asSession && !direct {
 		if os.Getenv(sessionEnv) != "" {

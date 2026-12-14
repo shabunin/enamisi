@@ -75,10 +75,12 @@ func (b *Buffer) FoldRange(line int) (Fold, bool) {
 
 // foldOver is the place among the folds of the one that hides a line or begins at it.
 func (b *Buffer) foldOver(line int) (int, bool) {
-	for i, f := range b.Folds {
-		if line >= f.Start && line <= f.End {
-			return i, true
-		}
+	// The folds are in order and apart: the one that may hide the line is the last that begins
+	// at it or before. Asked for each line on the screen at each key, a scan of all the folds
+	// of a file closed with zM took 0.3 ms a key in 5000 of them.
+	after, _ := slices.BinarySearchFunc(b.Folds, line+1, func(f Fold, at int) int { return f.Start - at })
+	if i := after - 1; i >= 0 && line <= b.Folds[i].End {
+		return i, true
 	}
 	return 0, false
 }
@@ -131,7 +133,9 @@ func (b *Buffer) CloseFold(line int) (Fold, bool) {
 }
 
 func (b *Buffer) close(f Fold) Fold {
-	b.Folds = slices.DeleteFunc(b.Folds, func(in Fold) bool { return in.Start >= f.Start && in.End <= f.End })
+	// The folds inside it are part of it now. One that it runs into was made of the blocks of
+	// the text before an edit, which are not those of now: it is opened.
+	b.Folds = slices.DeleteFunc(b.Folds, func(in Fold) bool { return in.Start <= f.End && in.End >= f.Start })
 	b.Folds = append(b.Folds, f)
 	slices.SortFunc(b.Folds, func(x, y Fold) int { return x.Start - y.Start })
 	b.foldLines = slices.Clone(b.Lines)
@@ -252,7 +256,16 @@ func (b *Buffer) KeepFolds() {
 				kept = append(kept, Fold{start, end})
 			}
 		}
-		b.Folds = kept
+		// Lines are followed by their text, which may put folds out of order or on each other:
+		// in order again, a fold that runs into the one before it is opened.
+		slices.SortFunc(kept, func(x, y Fold) int { return x.Start - y.Start })
+		apart := kept[:0]
+		for _, f := range kept {
+			if n := len(apart); n == 0 || f.Start > apart[n-1].End {
+				apart = append(apart, f)
+			}
+		}
+		b.Folds = apart
 		b.foldLines = Follow(b.foldLines, b.Lines)
 	}
 	if b.Hidden(b.Cursor.Line) {

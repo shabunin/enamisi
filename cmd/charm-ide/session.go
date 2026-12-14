@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"charm-ide/internal/tui"
 )
@@ -116,18 +117,39 @@ func sessionName(root string) string {
 		}
 		return r
 	}, filepath.Base(root))
-	if len(name) > 40 {
-		name = name[:40]
-	}
-	return name
+	return cutName(name, 40)
 }
 
+// cutName shortens a name to at most n bytes, never in the middle of a character.
+func cutName(name string, n int) string {
+	if len(name) <= n {
+		return name
+	}
+	for n > 0 && !utf8.RuneStart(name[n]) {
+		n--
+	}
+	return name[:n]
+}
+
+// maxSocketPath is the longest path a Unix socket may have: sun_path holds 108 bytes on Linux
+// and 104 on macOS and the BSDs, its last for the NUL.
+const maxSocketPath = 103
+
 // sessionSocket is the socket of the session of a project. Two projects may have folders of
-// one name: the whole path tells them apart.
+// one name: the whole path tells them apart. Where the folder of the sockets is deep, the name
+// is shortened, or left out, so that the path still fits.
 func sessionSocket(dir, root string) string {
 	h := fnv.New32a()
 	h.Write([]byte(root))
-	return filepath.Join(dir, fmt.Sprintf("%s-%08x.sock", sessionName(root), h.Sum32()))
+	tail := fmt.Sprintf("%08x.sock", h.Sum32())
+	name := sessionName(root)
+	if room := maxSocketPath - len(filepath.Join(dir, tail)) - 1; len(name) > room {
+		name = cutName(name, max(room, 0))
+	}
+	if name == "" {
+		return filepath.Join(dir, tail)
+	}
+	return filepath.Join(dir, name+"-"+tail)
 }
 
 // askSession asks the session of a socket what it is.

@@ -271,7 +271,7 @@ func (a *App) handlePaneKey(raw string) {
 	switch {
 	case raw == keyLeaveTerminal:
 		a.leaveTerminal()
-		a.leftTerminalAt = time.Now()
+		a.leftTerminalAt, a.leftTerminalTab = time.Now(), a.BottomTab
 	case raw == "\x1b" && !(p.live() && p.escGoesToProgram()):
 		a.leaveTerminal()
 	case !p.live():
@@ -295,11 +295,17 @@ func (a *App) handlePaneKey(raw string) {
 // handleLeaveTerminalKey handles Ctrl+\ outside the terminal: pressed twice quickly inside it, it
 // reaches the program; pressed elsewhere, it goes to the terminal.
 func (a *App) handleLeaveTerminalKey() {
-	a.FocusPanel("terminal")
-	if time.Since(a.leftTerminalAt) < sendLeaveKeyWithin && a.shellPane.live() {
-		a.shellPane.sess.Key(keyLeaveTerminal)
+	again := time.Since(a.leftTerminalAt) < sendLeaveKeyWithin
+	// Pressed twice from the program of Output, the key goes back there and to that program.
+	if again && a.leftTerminalTab == "output" {
+		a.FocusPanel("output")
+	} else {
+		a.FocusPanel("terminal")
 	}
-	a.leftTerminalAt = time.Time{}
+	if p := a.bottomPane(); again && p.live() {
+		p.sess.Key(keyLeaveTerminal)
+	}
+	a.leftTerminalAt, a.leftTerminalTab = time.Time{}, ""
 }
 
 func (a *App) leaveTerminal() {

@@ -191,22 +191,23 @@ type App struct {
 	RenameQuery   string
 
 	// Debugger, Tests, Profiler, Embedded Terminal, Output
-	Breakpoints    map[string]map[int]bool
-	Debug          *debugger.DebugSession
-	TestMode       testrunner.TestMode
-	TestReport     *testrunner.SuiteReport
-	TestReports    map[testrunner.TestMode]*testrunner.SuiteReport
-	ProfileMode    testrunner.ProfileMode
-	FlameProfile   *testrunner.FlameProfile
-	FlameProfiles  map[testrunner.ProfileMode]*testrunner.FlameProfile
-	shellPane      *termPane // the Terminal tab
-	runPane        *termPane // what runs in the Output tab
-	debugPane      *termPane // the terminal of the program being debugged, also in the Output tab
-	runProgram     string    // the target of the C project that the user runs and debugs
-	runKind        string    // the kind of its background job
-	leftTerminalAt time.Time
-	AutoStartShell bool // start the shell as soon as the Terminal tab shows
-	OutputLines    []string
+	Breakpoints     map[string]map[int]bool
+	Debug           *debugger.DebugSession
+	TestMode        testrunner.TestMode
+	TestReport      *testrunner.SuiteReport
+	TestReports     map[testrunner.TestMode]*testrunner.SuiteReport
+	ProfileMode     testrunner.ProfileMode
+	FlameProfile    *testrunner.FlameProfile
+	FlameProfiles   map[testrunner.ProfileMode]*testrunner.FlameProfile
+	shellPane       *termPane // the Terminal tab
+	runPane         *termPane // what runs in the Output tab
+	debugPane       *termPane // the terminal of the program being debugged, also in the Output tab
+	runProgram      string    // the target of the C project that the user runs and debugs
+	runKind         string    // the kind of its background job
+	leftTerminalAt  time.Time
+	leftTerminalTab string // the tab of the bottom panel that Ctrl+\ left: terminal or output
+	AutoStartShell  bool   // start the shell as soon as the Terminal tab shows
+	OutputLines     []string
 
 	// Persistent user & project settings + :settings modal state
 	Settings            config.Config

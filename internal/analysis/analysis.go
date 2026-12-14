@@ -897,12 +897,7 @@ func hoverSymbolIn(lang Lang, word string, idx *ProjectIndex) *Symbol {
 	return nil
 }
 
-// FindDefinition locates the primary workspace definition for a symbol name.
-func FindDefinition(word string, idx *ProjectIndex) *Symbol {
-	return findDefinitionFrom(word, "", "", idx)
-}
-
-// findDefinitionFrom is FindDefinition for a name used in a file. Where several declarations
+// findDefinitionFrom finds the declaration of a name used in a file. Where several declarations
 // have the name and no type checker says which is meant, it is, in this order: the one a
 // Python file imports it from, the one of the file itself, one of its directory in its
 // language, one in its language, the first. The first of the project was taken whatever the

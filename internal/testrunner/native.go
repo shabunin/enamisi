@@ -150,6 +150,10 @@ func projectTests(ctx context.Context, req Request) *SuiteReport {
 	}
 	b, readErr := os.ReadFile(results)
 	if readErr != nil || xml.Unmarshal(b, &doc) != nil || len(doc.Cases) == 0 {
+		if err == nil && req.Filter != "" {
+			// The project has tests, none of this name: not a reason to build the file alone.
+			return note("No test of the project is named %s", req.Filter)
+		}
 		if err == nil {
 			return nil // it has no tests
 		}
@@ -246,12 +250,8 @@ func compilerWith(ctx context.Context, flag string) string {
 
 func cWith(req Request, cc string, extra ...string) func(tmp, bin string) ([][]string, error) {
 	return func(_, bin string) ([][]string, error) {
-		args, err := debugger.CBuildArgs(req.File, bin, extra...)
-		if err != nil {
-			return nil, err
-		}
-		args[0] = cc
-		return [][]string{args}, nil
+		// The compiler found to have the sanitizer, alone: CC may be more words (ccache gcc).
+		return [][]string{debugger.CBuildArgsWith([]string{cc}, req.File, bin, extra...)}, nil
 	}
 }
 

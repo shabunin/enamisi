@@ -2,6 +2,8 @@ package editor
 
 import (
 	"fmt"
+	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -111,5 +113,56 @@ func TestCloseFoldEnclosingSiblingAndEnsureVisibleWithMargin(t *testing.T) {
 	b.EnsureVisibleWithMargin(20, 3)
 	if b.ScrollTop != 0 {
 		t.Fatalf("EnsureVisibleWithMargin jumped across closed fold: ScrollTop=%d, want 0", b.ScrollTop)
+	}
+}
+
+// Through closes, opens and edits the folds stay in order and apart, so that the fold over a
+// line, looked for by halves, is the one a look through all of them finds.
+func TestFoldsStayInOrderThroughEdits(t *testing.T) {
+	r := rand.New(rand.NewSource(7))
+	var sb strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&sb, "def f%d():\n    if a:\n        x()\n    y()\n", i%7)
+	}
+	b := NewBuffer("a.py", sb.String())
+	for step := range 3000 {
+		line := r.Intn(len(b.Lines))
+		op := r.Intn(6)
+		before := slices.Clone(b.Folds)
+		switch op {
+		case 0, 1:
+			b.CloseFold(line)
+		case 2:
+			b.OpenFold(line)
+		case 3:
+			b.CloseAllFolds()
+		case 4: // lines of the same text, cut out or put in elsewhere
+			if r.Intn(2) == 0 && len(b.Lines) > 20 {
+				b.Lines = slices.Delete(b.Lines, line, line+1)
+			} else {
+				b.Lines = slices.Insert(b.Lines, line, b.Lines[r.Intn(len(b.Lines))])
+			}
+			b.Cursor = Pos{Line: min(b.Cursor.Line, len(b.Lines)-1)}
+			b.KeepFolds()
+		case 5:
+			b.KeepFolds()
+		}
+		for i := 1; i < len(b.Folds); i++ {
+			if b.Folds[i].Start <= b.Folds[i-1].End {
+				t.Fatalf("step %d op %d line %d: folds %v and %v are out of order or overlap (before %v)", step, op, line, b.Folds[i-1], b.Folds[i], before)
+			}
+		}
+		for l := range b.Lines {
+			want, wantOK := -1, false
+			for i, f := range b.Folds {
+				if l >= f.Start && l <= f.End {
+					want, wantOK = i, true
+					break
+				}
+			}
+			if got, ok := b.foldOver(l); ok != wantOK || ok && got != want {
+				t.Fatalf("step %d: foldOver(%d) = %d %v, want %d %v (folds %v)", step, l, got, ok, want, wantOK, b.Folds)
+			}
+		}
 	}
 }

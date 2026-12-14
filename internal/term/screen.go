@@ -1279,6 +1279,10 @@ func styledCells(cells []cell, cursorX, selFrom, selTo int) string {
 			cursorX--
 		}
 	}
+	if selFrom <= selTo && selFrom < len(cells) {
+		// The blank cells after the text that are selected are shown so.
+		shown = cells[:max(min(selTo+1, len(cells)), len(shown))]
+	}
 	var sb strings.Builder
 	var cur style
 	for x, c := range shown {
@@ -1289,16 +1293,16 @@ func styledCells(cells []cell, cursorX, selFrom, selTo int) string {
 		if (x == cursorX) != (x >= selFrom && x <= selTo) {
 			st.attr ^= attrReverse
 		}
-		ch := c.ch
+		ch, pad := c.ch, false
 		if ch == 0 || st.attr&attrHidden != 0 {
-			ch = ' '
-			if c.width == 2 {
-				sb.WriteByte(' ')
-			}
+			ch, pad = ' ', c.width == 2 // the two columns of a wide character, both blank
 		}
 		if st != cur {
 			writeSGR(&sb, st)
 			cur = st
+		}
+		if pad {
+			sb.WriteByte(' ')
 		}
 		sb.WriteRune(ch)
 	}

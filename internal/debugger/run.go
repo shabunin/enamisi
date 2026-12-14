@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"charm-ide/internal/analysis"
@@ -281,16 +282,25 @@ func AsmBuildSteps(file, out string) ([][]string, error) {
 // CBuildArgs returns the compiler command for a C program. As make does, it honors CC, CPPFLAGS, CFLAGS,
 // LDFLAGS and LDLIBS. Local headers bring in the source files next to them.
 func CBuildArgs(file, out string, extra ...string) ([]string, error) {
-	cc := os.Getenv("CC")
-	if cc == "" {
-		cc, _ = platform.ResolveCCompiler()
+	cc := cbuild.SplitWords(os.Getenv("CC")) // it may be more than one word: ccache gcc
+	if len(cc) == 0 {
+		if found, _ := platform.ResolveCCompiler(); found != "" {
+			cc = []string{found}
+		}
 	}
-	if cc == "" {
+	if len(cc) == 0 {
 		return nil, fmt.Errorf("no C compiler is installed — %s", platform.InstallHint())
 	}
-	args := append(strings.Fields(cc), "-g")
-	args = append(args, strings.Fields(os.Getenv("CPPFLAGS"))...)
-	if flags := strings.Fields(os.Getenv("CFLAGS")); len(flags) > 0 {
+	return CBuildArgsWith(cc, file, out, extra...), nil
+}
+
+// CBuildArgsWith is CBuildArgs with the command of the compiler given, as for a compiler that
+// has a sanitizer that the one of $CC may not have.
+func CBuildArgsWith(cc []string, file, out string, extra ...string) []string {
+	env := func(name string) []string { return cbuild.SplitWords(os.Getenv(name)) }
+	args := append(slices.Clone(cc), "-g")
+	args = append(args, env("CPPFLAGS")...)
+	if flags := env("CFLAGS"); len(flags) > 0 {
 		args = append(args, flags...)
 	} else {
 		args = append(args, "-Wall", "-Wextra")
@@ -298,9 +308,9 @@ func CBuildArgs(file, out string, extra ...string) ([]string, error) {
 	args = append(args, extra...)
 	sources := CSources(file)
 	args = append(args, sources...)
-	args = append(args, strings.Fields(os.Getenv("LDFLAGS"))...)
+	args = append(args, env("LDFLAGS")...)
 	args = append(args, "-o", out)
-	args = append(args, strings.Fields(os.Getenv("LDLIBS"))...)
+	args = append(args, env("LDLIBS")...)
 	for _, src := range sources {
 		for lib, header := range map[string]string{"-lm": "<math.h>", "-pthread": "<pthread.h>"} {
 			if b, err := os.ReadFile(src); err == nil && strings.Contains(string(b), header) && !contains(args, lib) {
@@ -308,7 +318,7 @@ func CBuildArgs(file, out string, extra ...string) ([]string, error) {
 			}
 		}
 	}
-	return args, nil
+	return args
 }
 
 func contains(list []string, s string) bool {

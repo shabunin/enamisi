@@ -391,3 +391,24 @@ func TestBreakpointWhereNothingRunsIsRefused(t *testing.T) {
 	}
 	press(app, "x")
 }
+
+// Ctrl+\ twice from a program that runs in Output goes back to Output and to that program: here
+// it is SIGQUIT, which ends sleep. It is not given to the shell of the Terminal tab.
+func TestLeaveKeyTwiceReachesTheProgramOfOutput(t *testing.T) {
+	app, _ := terminalApp(t, map[string]string{"a.txt": "\n"})
+	app.executeExCommand(`!echo started; exec sleep 100`)
+	until(t, app, "output", terminalShows(app, "started"))
+	app.FocusPanel("output")
+	press(app, keyLeaveTerminal)
+	if app.Focus != "editor" {
+		t.Fatalf(`Ctrl+\ left the focus in %q`, app.Focus)
+	}
+	press(app, keyLeaveTerminal)
+	if app.Focus != "bottom" || app.BottomTab != "output" {
+		t.Fatalf(`Ctrl+\ twice went to %q, tab %q`, app.Focus, app.BottomTab)
+	}
+	until(t, app, "the program to quit", func() bool { return app.runPane == nil })
+	if app.shellPane.live() {
+		t.Error("a shell was started for the key")
+	}
+}

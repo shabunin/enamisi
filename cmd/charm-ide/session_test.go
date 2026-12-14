@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"charm-ide/internal/fs"
 	"charm-ide/internal/tui"
@@ -334,6 +335,20 @@ func TestSessionOfAFolderIsFound(t *testing.T) {
 	}
 	if x, y := sessionSocket("/d", "/a/app"), sessionSocket("/d", "/b/app"); x == y || !strings.HasPrefix(filepath.Base(x), "app-") {
 		t.Errorf("the sockets of two projects of one name: %s, %s", x, y)
+	}
+	// A name of letters of two bytes each is cut between letters, not inside one.
+	if name := sessionName("/p/" + strings.Repeat("ж", 30)); len(name) != 40 || !utf8.ValidString(name) {
+		t.Errorf("sessionName of a long folder = %q (%d bytes)", name, len(name))
+	}
+	// A deep folder of sockets: the path still fits in sun_path, and still tells projects apart.
+	deep := "/" + strings.Repeat("d", 70)
+	x, y := sessionSocket(deep, "/a/"+strings.Repeat("п", 40)), sessionSocket(deep, "/b/"+strings.Repeat("п", 40))
+	if len(x) > maxSocketPath || x == y || !utf8.ValidString(x) || !strings.HasPrefix(filepath.Base(x), "п") {
+		t.Errorf("sockets in a deep folder: %s (%d bytes), %s", x, len(x), y)
+	}
+	deeper := "/" + strings.Repeat("d", 95)
+	if z := sessionSocket(deeper, "/a/app"); filepath.Dir(z) != deeper || !strings.HasSuffix(z, ".sock") || strings.Contains(filepath.Base(z), "app") {
+		t.Errorf("socket in a folder with no room for the name: %s", z)
 	}
 }
 

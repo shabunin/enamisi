@@ -9,6 +9,7 @@ import (
 	"charm-ide/internal/testrunner"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -304,12 +305,18 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		}
 		oldStr, newStr := parts[0], parts[1]
 		globalFlag := len(parts) >= 3 && strings.Contains(parts[2], "g")
-		buf.PushUndo()
 		replaced := 0
 		startL, endL := buf.Cursor.Line, buf.Cursor.Line
 		if allLines {
 			startL, endL = 0, len(buf.Lines)-1
 		}
+		// Nothing to replace leaves the undo history as it was: a snapshot pushed and taken back
+		// would have forgotten what could be redone.
+		if !slices.ContainsFunc(buf.Lines[startL:endL+1], func(ln string) bool { return strings.Contains(ln, oldStr) }) {
+			a.StatusMsg = fmt.Sprintf("Pattern not found: %s", oldStr)
+			return
+		}
+		buf.PushUndo()
 		for i := startL; i <= endL; i++ {
 			if globalFlag {
 				c := strings.Count(buf.Lines[i], oldStr)
@@ -322,16 +329,10 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 				replaced++
 			}
 		}
-		if replaced > 0 {
-			buf.Dirty = true
-			buf.Clamp()
-			a.reanalyzeActive()
-			a.StatusMsg = fmt.Sprintf("Replaced %d occurrence(s) of %q -> %q", replaced, oldStr, newStr)
-		} else {
-			buf.Undo()
-			buf.RedoStack = nil
-			a.StatusMsg = fmt.Sprintf("Pattern not found: %s", oldStr)
-		}
+		buf.Dirty = true
+		buf.Clamp()
+		a.reanalyzeActive()
+		a.StatusMsg = fmt.Sprintf("Replaced %d occurrence(s) of %q -> %q", replaced, oldStr, newStr)
 		return
 	}
 

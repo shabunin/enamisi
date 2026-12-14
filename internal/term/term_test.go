@@ -134,6 +134,19 @@ func TestSelection(t *testing.T) {
 	if got := s.rowsAt(0, false, &Selection{X0: 1, Y0: 2, X1: 1, Y1: 2})[2]; got != "e\x1b[0;7mn\x1b[0md" {
 		t.Errorf("%q", got)
 	}
+	// The blanks after the text of a selected line are shown selected too.
+	if got := s.rowsAt(0, false, &Selection{X0: 2, Y0: 2, X1: 4, Y1: 2})[2]; got != "en\x1b[0;7md  \x1b[0m" {
+		t.Errorf("selection past the text: %q", got)
+	}
+}
+
+// A hidden wide character is two blank columns, both in its style.
+func TestHiddenWideCharacter(t *testing.T) {
+	s := newScreen(10, 1, 0)
+	s.Write([]byte("a\x1b[8;41m世\x1b[0mb"))
+	if got := s.rowsAt(0, false, nil)[0]; got != "a\x1b[0;41m  \x1b[0mb" {
+		t.Errorf("%q", got)
+	}
 }
 
 func TestScreenSurvivesGarbage(t *testing.T) {
