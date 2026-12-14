@@ -40,47 +40,48 @@ func main() {
 		case "help", "--help", "-h":
 			printCLIHelp()
 			return
+		case "sessions":
+			os.Exit(listSessionsCLI())
+		case "attach":
+			os.Exit(attachCLI(os.Args[2:]))
+		case sessionServerArg:
+			os.Exit(runSessionServer(os.Args[2:]))
 		}
 	}
 
-	// Started by make, the IDE is not a part of that build.
-	for _, k := range []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"} {
-		_ = os.Unsetenv(k)
-	}
-
-	if exe, err := os.Executable(); err == nil {
-		analysis.WorkerProgram = exe // for the checks that this program is started anew for
-	}
-
-	osfs := fs.NewOSFS()
-	cwd, _ := os.Getwd()
-
-	target := "."
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "stdlib", "goroot":
-			target = filepath.Join(analysis.GoRootSrcDir(osfs), "fmt")
+	// -s starts the editor as a session, which :detach leaves running, and the setting
+	// "sessions" does so at every start. --direct starts it as a program of this terminal.
+	args, asSession, direct := os.Args[1:], false, false
+	for len(args) > 0 {
+		switch args[0] {
+		case "-s", "--session":
+			asSession = true
+		case "--direct":
+			direct = true
 		default:
-			target = os.Args[1]
+			goto parsed
 		}
+		args = args[1:]
 	}
-
-	resolved := osfs.ResolvePath(cwd, target)
-	openFile := ""
-	if osfs.Exists(resolved) && !osfs.IsDir(resolved) {
-		openFile = resolved
-		home, _ := os.UserHomeDir()
-		resolved = projectOf(filepath.Dir(resolved), home, os.TempDir())
+parsed:
+	target := "."
+	if len(args) > 0 {
+		target = args[0]
 	}
-	newFile := ""
-	if !osfs.Exists(resolved) {
-		if !osfs.IsDir(filepath.Dir(resolved)) {
-			fmt.Fprintf(os.Stderr, "charm-ide: %s: no such file or directory\n", target)
+	root, file := resolveTarget(target)
+	cwd, _ := os.Getwd()
+	if !asSession && !direct && os.Getenv(sessionEnv) == "" {
+		asSession = config.Load(cwd).Config.Sessions
+	}
+	if asSession && !direct {
+		if os.Getenv(sessionEnv) != "" {
+			fmt.Fprintln(os.Stderr, "charm-ide: this is a terminal of a session already: started here, another would be shown inside it. Add --direct to start one that is not a session.")
 			os.Exit(1)
 		}
-		newFile = resolved
-		home, _ := os.UserHomeDir()
-		resolved = projectOf(filepath.Dir(resolved), home, os.TempDir())
+		if code, started := openSession(root, file); started {
+			os.Exit(code)
+		}
+		// No session could be started: the editor is of use without one.
 	}
 
 	cols, rows := terminalSize()
@@ -88,57 +89,33 @@ func main() {
 	var cleanupOnce sync.Once
 	cleanup := func() {
 		cleanupOnce.Do(func() {
-			_, _ = os.Stdout.WriteString("\x1b[?2004l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l")
+			_, _ = os.Stdout.WriteString(leaveScreen)
 			restore()
 			platform.CleanupTemp()
 		})
 	}
 	defer cleanup()
 
-	// Enter alternate screen buffer, enable SGR button-event mouse tracking + bracketed paste mode, and hide cursor cleanly
-	_, _ = os.Stdout.WriteString("\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?25l")
+	_, _ = os.Stdout.WriteString(enterScreen)
 
 	callbacks := tui.OutputCallbacks{
 		Write: func(ansi string) {
 			_, _ = os.Stdout.WriteString(ansi)
 		},
 		CopyClip: func(text string) {
-			if text == "" {
-				return
+			if text != "" {
+				_, _ = os.Stdout.WriteString(clipboardSequence(text))
 			}
-			encoded := base64.StdEncoding.EncodeToString([]byte(text))
-			_, _ = os.Stdout.WriteString("\x1b]52;c;" + encoded + "\x07")
 		},
 	}
-	var app *tui.App
-	if file := openFile + newFile; file != "" {
-		app = tui.NewProjectApp(osfs, cols, rows, callbacks, resolved, file)
-	} else {
-		app = tui.NewApp(osfs, cols, rows, callbacks, resolved)
-	}
-	app.AutoStartShell = true
-	app.UseClangd()
-	app.UseJedi()
-	app.StartStatusTicker()
+	app, stop := startApp(cols, rows, callbacks, root, file)
 	defer func() {
-		app.StopStatusTicker()
-		app.CancelBgJobs()
-		app.CloseTerminals()
-		analysis.StopClangd()
-		analysis.StopGopls()
-		analysis.StopGoWorkers()
-		analysis.StopJedi()
-		if app.Debug != nil {
-			app.Debug.Close()
-		}
+		stop()
 		if app.FatalMsg != "" {
 			cleanup()
 			fmt.Fprintln(os.Stderr, app.FatalMsg)
 		}
 	}()
-	app.IndexDocsAtFirstStart()
-	go vcs.PruneLocalHistory(time.Now()) // the history of files that are long gone
-	app.Render()
 
 	// Listen for terminal resize events and graceful shutdown signals across Unix & Windows
 	stopSignals := watchResizeAndSignals(func(c, r int) {
@@ -160,16 +137,6 @@ func main() {
 	})
 	defer stopSignals()
 
-	runLoop(app)
-}
-
-const (
-	escTimeout   = 30 * time.Millisecond // how long a lone Esc may still become an escape sequence
-	pasteTimeout = 3 * time.Second       // how long a paste may stall before it is taken as complete
-)
-
-// runLoop feeds terminal input and background events to the app until it exits.
-func runLoop(app *tui.App) {
 	stdinCh := make(chan []byte, 64)
 	go func() {
 		defer close(stdinCh)
@@ -184,7 +151,88 @@ func runLoop(app *tui.App) {
 			}
 		}
 	}()
+	runLoop(app, stdinCh)
+}
 
+const (
+	// enterScreen takes the other screen of the terminal, asks for the mouse with its buttons held
+	// and for pastes in brackets, and hides the cursor. leaveScreen gives all of it back.
+	enterScreen = "\x1b[?1049h\x1b[?1002h\x1b[?1006h\x1b[?2004h\x1b[?25l"
+	leaveScreen = "\x1b[?2004l\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l"
+)
+
+// clipboardSequence is what has the terminal take a text into the clipboard.
+func clipboardSequence(text string) string {
+	return "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07"
+}
+
+// resolveTarget finds the project of what the editor is started on, and the file to open in
+// it, if one is named: one that is there, or one that is to be made.
+func resolveTarget(target string) (root, file string) {
+	osfs := fs.NewOSFS()
+	cwd, _ := os.Getwd()
+	if target == "stdlib" || target == "goroot" {
+		target = filepath.Join(analysis.GoRootSrcDir(osfs), "fmt")
+	}
+	resolved := osfs.ResolvePath(cwd, target)
+	home, _ := os.UserHomeDir()
+	if osfs.Exists(resolved) && !osfs.IsDir(resolved) {
+		return projectOf(filepath.Dir(resolved), home, os.TempDir()), resolved
+	}
+	if !osfs.Exists(resolved) {
+		if !osfs.IsDir(filepath.Dir(resolved)) {
+			fmt.Fprintf(os.Stderr, "charm-ide: %s: no such file or directory\n", target)
+			os.Exit(1)
+		}
+		return projectOf(filepath.Dir(resolved), home, os.TempDir()), resolved
+	}
+	return resolved, ""
+}
+
+// startApp makes the editor of a project and starts what works for it. stop ends all of that.
+func startApp(cols, rows int, callbacks tui.OutputCallbacks, root, file string) (app *tui.App, stop func()) {
+	// Started by make, the IDE is not a part of that build.
+	for _, k := range []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES"} {
+		_ = os.Unsetenv(k)
+	}
+	if exe, err := os.Executable(); err == nil {
+		analysis.WorkerProgram = exe // for the checks that this program is started anew for
+	}
+	osfs := fs.NewOSFS()
+	if file != "" {
+		app = tui.NewProjectApp(osfs, cols, rows, callbacks, root, file)
+	} else {
+		app = tui.NewApp(osfs, cols, rows, callbacks, root)
+	}
+	app.AutoStartShell = true
+	app.UseClangd()
+	app.UseJedi()
+	app.StartStatusTicker()
+	app.IndexDocsAtFirstStart()
+	go vcs.PruneLocalHistory(time.Now()) // the history of files that are long gone
+	app.Render()
+	return app, func() {
+		app.StopStatusTicker()
+		app.CancelBgJobs()
+		app.CloseTerminals()
+		analysis.StopClangd()
+		analysis.StopGopls()
+		analysis.StopGoWorkers()
+		analysis.StopJedi()
+		if app.Debug != nil {
+			app.Debug.Close()
+		}
+	}
+}
+
+const (
+	escTimeout   = 30 * time.Millisecond // how long a lone Esc may still become an escape sequence
+	pasteTimeout = 3 * time.Second       // how long a paste may stall before it is taken as complete
+)
+
+// runLoop feeds terminal input and background events to the app until it exits. Input that
+// ends is a terminal that is gone.
+func runLoop(app *tui.App, stdinCh <-chan []byte) {
 	handle := func(tokens []string) {
 		for _, raw := range tokens {
 			if !app.InIDE {
@@ -333,6 +381,9 @@ func printCLIHelp() {
 
 Usage:
   charm-ide [path]                Open directory or file
+  charm-ide -s [path]             The same as a session: :detach leaves it running
+  charm-ide attach [name]         Come back to a session (of this project, if not named)
+  charm-ide sessions              List the sessions that are running
   charm-ide stdlib                Browse Go standard library (GOROOT/src)
   charm-ide config [subcmd]       Manage settings (%s)
     show | path | init | reset    Inspect or reset config.json

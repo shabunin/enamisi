@@ -256,6 +256,32 @@ build and start the program that the file belongs to, and `:target` chooses anot
 **Git** (`Space G`): stage files or single hunks, commit, branches, log, stashes, push and pull.
 Slow operations run in the background.
 
+## Sessions: detach and attach
+
+The editor can run as a session, with no terminal of its own, so that no tmux is needed to
+leave it running:
+
+```
+charm-ide -s [path]      start the session of a project, or come back to it
+charm-ide attach [name]  come back to a session: of this folder's project, or the one named
+charm-ide sessions       list them: name, attached or not, pid, since when, project
+```
+
+In the editor `:detach` gives the terminal back and leaves everything running: the files with
+what is not saved, the shells with what runs in them, the debugger. Closing the terminal, or
+losing an ssh connection, does the same. `:q` on the last file ends the session, as it ends
+the editor. There is one session to a project and one terminal to a session: a second one
+that attaches takes it over, and `charm-ide -s file` in a project whose session runs opens
+the file there. `charm-ide config set sessions true` makes every start a session;
+`--direct` starts once without one.
+
+The editor draws its own screen, so a session keeps no copy of a screen: a terminal that
+attaches is drawn anew, at its own size. A key costs the same through a session (0.31 to
+0.33 ms either way, measured). A session that is detached still runs its language servers:
+`charm-ide sessions` shows what is left running. The socket is in a folder of yours alone
+(`$XDG_RUNTIME_DIR/charm-ide`), as who can write to it types into your shells. Not on Windows
+yet.
+
 ## Your files are safe
 
 - Saving replaces a file atomically, and a failed save is always reported.

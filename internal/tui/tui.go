@@ -28,6 +28,9 @@ import (
 type OutputCallbacks struct {
 	Write    func(ansi string)
 	CopyClip func(text string)
+	// Detach lets the terminal go and leaves the editor running, if it runs as a session.
+	// It tells whether a terminal was let go.
+	Detach func() bool
 }
 
 // OverlayMode identifies the active floating popup/modal.

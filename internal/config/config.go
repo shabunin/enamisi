@@ -63,6 +63,7 @@ type Config struct {
 	// bits: "auto", if the terminal says it draws them; "on"; "off", the nearest of the 256.
 	TrueColor      string `json:"true_color"`
 	AutoSaveOnRun  bool   `json:"auto_save_on_run"`
+	Sessions       bool   `json:"sessions"`
 	PreferDebugger string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
 
 	FuzzSeconds int `json:"fuzz_seconds"` // how long :fuzz runs
@@ -428,6 +429,7 @@ func Specs() []SettingSpec {
 		{Key: "unused_functions", Label: "Unused Functions", Category: "Toolchain", Type: "bool", Description: "Tell of the Go functions that no program of the project can reach (deadcode)"},
 		{Key: "vulnerabilities", Label: "Vulnerabilities", Category: "Toolchain", Type: "bool", Description: "Tell of known vulnerabilities that Go code reaches in its dependencies, if govulncheck is installed; asks vuln.go.dev"},
 		{Key: "auto_save_on_run", Label: "Auto-Save on Run", Category: "Toolchain", Type: "bool", Description: "Save buffer before Run, Debug, or Test"},
+		{Key: "sessions", Label: "Start as a Session", Category: "Toolchain", Type: "bool", Description: "Keep the editor running in the background: :detach leaves it, charm-ide attach comes back (as charm-ide -s does once)"},
 		{Key: "gopls", Label: "gopls", Category: "Toolchain", Type: "enum", Options: ValidGoplsModes, Description: "More Go findings from gopls, if installed: save (runs for a check, keeps no memory); live (stays running, answers sooner); off"},
 		{Key: "prefer_debugger", Label: "Debugger", Category: "Toolchain", Type: "enum", Options: ValidDebuggers, Description: "auto, dlv, gdb, or lldb"},
 		{Key: "fuzz_seconds", Label: "Fuzzing Time", Category: "Toolchain", Type: "int", Min: 1, Max: maxFuzzSeconds, Step: 5, Description: "Seconds that :fuzz looks for failing inputs"},
@@ -449,7 +451,7 @@ func CanonicalKey(raw string) (key string, negated bool) {
 			"format_on_save", "fos", "show_code_lenses", "lenses", "highlight_occurrences",
 			"highlight_current_line", "cursorline", "cul", "trim_trailing_whitespace",
 			"ensure_final_newline", "show_sidebar", "show_bottom_panel",
-			"live_diagnostics", "auto_save_on_run", "semantic_highlight", "inlay_hints", "code_inspections", "style_inspections", "auto_complete",
+			"live_diagnostics", "auto_save_on_run", "sessions", "semantic_highlight", "inlay_hints", "code_inspections", "style_inspections", "auto_complete",
 			"unhandled_errors", "unused_functions", "vulnerabilities":
 			negated = true
 			k = base
@@ -552,6 +554,8 @@ func (c *Config) GetString(key string) (string, bool) {
 		return strconv.FormatBool(c.LiveDiagnostics), true
 	case "auto_save_on_run":
 		return strconv.FormatBool(c.AutoSaveOnRun), true
+	case "sessions":
+		return strconv.FormatBool(c.Sessions), true
 	case "gopls":
 		return c.Gopls, true
 	case "problem_underline":
@@ -770,6 +774,12 @@ func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
 			return key, "", err
 		}
 		c.LiveDiagnostics = b
+	case "sessions":
+		b, err := parseBoolVal(c.Sessions)
+		if err != nil {
+			return key, "", err
+		}
+		c.Sessions = b
 	case "auto_save_on_run":
 		b, err := parseBoolVal(c.AutoSaveOnRun)
 		if err != nil {
