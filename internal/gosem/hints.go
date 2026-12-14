@@ -22,12 +22,15 @@ type Signature struct {
 }
 
 // SignatureHelp describes the innermost call around the cursor and which argument is being
-// written. It does not wait for packages that are still loading.
+// written. It waits for the packages it needs, and is for the background.
 func (s *Snapshot) SignatureHelp(file string, line, col int) (*Signature, error) {
 	file = filepath.Clean(file)
 	src := s.Source(file)
 	off := offsetOf(src, line, col)
-	view, err := s.view(viewReq{kind: viewCursor, file: file, offset: off}, false)
+	// It waits for a check of the package that is going on. Asked not to wait it had no answer
+	// whenever the file was being checked, which for a large file is whenever typing pauses:
+	// the moment a signature is looked at.
+	view, err := s.view(viewReq{kind: viewCursor, file: file, offset: off}, true)
 	if err != nil {
 		return nil, err
 	}
