@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm-ide/internal/editor"
 	"charm-ide/internal/ui"
 )
 
@@ -250,7 +251,7 @@ func (a *App) tabStrip(n *ui.WMNode, r Rect, endCol int) string {
 		labels[i] = a.paneLabel(leaf)
 		width += ui.VisibleWidth(labels[i]) + 3 // a space each side, and one between
 	}
-	if width > endCol-(r.X+2)+2 {
+	if width > endCol-(r.X+2)+1 { // and a cell is left before the buttons
 		for i, leaf := range leaves {
 			labels[i] = a.shortPaneLabel(leaf, labels[i])
 		}
@@ -333,4 +334,122 @@ func (a *App) ownTitle(r Rect, kind, focusPayload string, focused bool, endCol i
 		Hinted: hinted, HintBadge: hint, IdleStyle: "\x1b[38;5;248m",
 	}}, " ", a.addHitbox)
 	return bar
+}
+
+// Every file that is open has an editor pane of its own. The panes of the files opened from
+// one window are a tabbed group, which draws their names as tabs in its border; a split makes
+// another group beside it.
+
+// editorGroup is the tabbed group of an editor pane, made of the pane if it is in none.
+func (a *App) editorGroup(n *ui.WMNode) *ui.WMNode {
+	if g := groupOf(n); g != n {
+		return g
+	}
+	return a.WM.Wrap(n, ui.WMLayoutTabbed)
+}
+
+// windowShowing is an editor window of this workspace that shows fp: one in the group of the
+// window that is worked in, or else any.
+func (a *App) windowShowing(fp string, near *EditorWindow) *EditorWindow {
+	var group *ui.WMNode
+	if n := a.WM.FindByPaneID(editorPaneID(near.ID)); n != nil {
+		group = groupOf(n)
+	}
+	var found *EditorWindow
+	for _, w := range a.allWindows() {
+		if w.FilePath != fp {
+			continue
+		}
+		if n := a.WM.FindByPaneID(editorPaneID(w.ID)); n != nil && group != nil && groupOf(n) == group {
+			return w
+		}
+		if found == nil || w.ID < found.ID {
+			found = w
+		}
+	}
+	return found
+}
+
+// openFilePane opens fp in a new pane, as a tab beside the window that is worked in.
+func (a *App) openFilePane(beside *EditorWindow, fp string, buf *editor.Buffer) *EditorWindow {
+	node := a.WM.FindByPaneID(editorPaneID(beside.ID))
+	if node == nil {
+		return a.OpenEditorWindow(fp)
+	}
+	win := &EditorWindow{ID: a.allocWinID(), FilePath: fp, Cursor: buf.Cursor, ScrollTop: buf.ScrollTop, ScrollLeft: buf.ScrollLeft}
+	a.EditorWins[win.ID] = win
+	if !a.WM.IsFloating(node) {
+		a.editorGroup(node)
+	}
+	a.WM.OpenNextTo(node, ui.WMPane{ID: editorPaneID(win.ID), Kind: "editor", Title: path.Base(fp), Closable: true})
+	a.showWindow(win)
+	return win
+}
+
+// editorTabs are the panes of the group of the window that is worked in, when it has more than
+// one: the tabs that gt and gT go through.
+func (a *App) editorTabs() []*ui.WMNode {
+	a.ensureWM()
+	n := a.WM.FindByPaneID(editorPaneID(a.ActiveWinID))
+	if n == nil || groupOf(n) == n {
+		return nil
+	}
+	var out []*ui.WMNode
+	for _, c := range n.Parent.Nodes {
+		if leaf := ui.DescendLeaf(c); leaf != nil && leaf.Leaf() && leaf.Pane.Kind == "editor" {
+			out = append(out, leaf)
+		}
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
+}
+
+// closeEditorPane closes the pane of an editor window, and the file with it when no other
+// window shows it. A file with changes that are not saved is not closed so, unless force says
+// that they are to be lost.
+func (a *App) closeEditorPane(id int, force bool) bool {
+	win := a.findWindow(id)
+	if win == nil {
+		return false
+	}
+	a.syncActiveWindowFromBuffer()
+	fp := win.FilePath
+	shownElsewhere := slices.ContainsFunc(a.windowsEverywhere(), func(w *EditorWindow) bool { return w.ID != id && w.FilePath == fp })
+	buf := a.Buffers[fp]
+	if !shownElsewhere && buf != nil && buf.Dirty && buf.LoadErr == "" && !force {
+		a.StatusMsg = fmt.Sprintf("%s has unsaved changes — :w saves, :q! closes it and loses them", path.Base(fp))
+		return false
+	}
+	if !a.CloseWindowByID(id) {
+		return false
+	}
+	// The file goes with its last pane, unless no window is left to be worked in: then it
+	// stays, the file that Space l E opens again.
+	if !shownElsewhere && fp != "" && a.activeWindow() != nil && a.ActiveFile != fp {
+		a.forgetTab(fp)
+		a.fileRenamedInWorkspaces(fp, "")
+		a.StatusMsg = fmt.Sprintf("Closed %s (%d open)", path.Base(fp), len(a.OpenTabs))
+	}
+	return true
+}
+
+// goToEditorTab goes to a tab of the group of editors: by count from the one worked in, or to
+// tab number count when it is given explicitly, as Ngt does.
+func (a *App) goToEditorTab(tabs []*ui.WMNode, count int, explicit bool) {
+	cur := slices.IndexFunc(tabs, func(n *ui.WMNode) bool { return n.Pane.ID == editorPaneID(a.ActiveWinID) })
+	var target int
+	if explicit {
+		target = clampInt(count-1, 0, len(tabs)-1)
+	} else {
+		if count == 0 {
+			count = 1
+		}
+		target = ((cur+count)%len(tabs) + len(tabs)) % len(tabs)
+	}
+	if id, ok := parseEditorPaneID(tabs[target].Pane.ID); ok {
+		a.FocusWindow(id)
+	}
+	a.StatusMsg = fmt.Sprintf("Tab %d/%d · %s", target+1, len(tabs), a.paneLabel(tabs[target]))
 }

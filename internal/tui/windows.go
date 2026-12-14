@@ -262,13 +262,19 @@ func (a *App) SplitWindow(dir SplitDir, targetArg string) {
 	if dir == SplitHorizontal {
 		wmDir = ui.WMLayoutSplitV // Vim/Helix horizontal split = top/bottom rows = splitv
 	}
-	curNode := a.WM.FindByPaneID(editorPaneID(curWin.ID))
-	a.WM.OpenSplit(curNode, wmDir, ui.WMPane{
+	// The split is of the group of tabs, and the new window is a group of its own beside it.
+	var curNode *ui.WMNode
+	if n := a.WM.FindByPaneID(editorPaneID(curWin.ID)); n != nil {
+		curNode = groupOf(n)
+	}
+	if n := a.WM.OpenSplit(curNode, wmDir, ui.WMPane{
 		ID:       editorPaneID(newWin.ID),
 		Kind:     "editor",
 		Title:    path.Base(newFile),
 		Closable: true,
-	}, 0.5)
+	}, 0.5); n != nil && !a.WM.IsFloating(n) {
+		a.WM.Wrap(n, ui.WMLayoutTabbed)
+	}
 
 	a.ActiveWinID = newWin.ID
 	a.ActiveFile = newWin.FilePath
@@ -621,12 +627,15 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 	}
 	rightBadge := a.windowRightControls("editor", maxPayload, "win-close", strconv.Itoa(win.ID), r.Y, r.X, r.W)
 
-	maxEdTitleW := maxInt(1, r.W-5-ui.VisibleWidth(rightBadge))
-	edTitleEnd := r.X + 2 + minInt(ui.VisibleWidth(fileTitle), maxEdTitleW) - 1
-	if edTitleEnd >= r.X+2 {
-		a.addHitbox(r.Y, r.X+2, edTitleEnd, focusKind, focusPayload, 0)
-	}
-	lines[0] = ui.BoxTopWithRight(fileTitle, rightBadge, r.W, border)
+	title := a.paneTitle(r, r.X+r.W-3-ui.VisibleWidth(rightBadge), func() string {
+		maxEdTitleW := maxInt(1, r.W-5-ui.VisibleWidth(rightBadge))
+		edTitleEnd := r.X + 2 + minInt(ui.VisibleWidth(fileTitle), maxEdTitleW) - 1
+		if edTitleEnd >= r.X+2 {
+			a.addHitbox(r.Y, r.X+2, edTitleEnd, focusKind, focusPayload, 0)
+		}
+		return fileTitle
+	})
+	lines[0] = ui.BoxTopWithRight(title, rightBadge, r.W, border)
 
 	innerW := r.W - 2
 	visH := r.H - 2

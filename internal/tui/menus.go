@@ -42,8 +42,9 @@ func (a *App) openMenu(summary string, items []menuItem) {
 }
 
 // openFileMenu shows what can be done with a file. Renaming and deleting type their command
-// into the command line, where it is read, changed and run with Enter, or left with Esc.
-func (a *App) openFileMenu(fp string, tab bool) {
+// into the command line, where it is read, changed and run with Enter, or left with Esc. Of
+// the tab of an editor window, it can close that window.
+func (a *App) openFileMenu(fp string, tabOf int) {
 	rel := a.relPath(fp)
 	word := quoteArg(rel)
 	dir := ""
@@ -57,11 +58,8 @@ func (a *App) openFileMenu(fp string, tab bool) {
 			a.StatusMsg = "Opened " + rel + " in a new window"
 		}},
 	}
-	if tab {
-		items = append(items, menuItem{"Edit", "Close", "", func() {
-			a.OpenFile(fp)
-			a.closeTab(false)
-		}})
+	if tabOf != 0 {
+		items = append(items, menuItem{"Edit", "Close", "", func() { a.closeEditorPane(tabOf, false) }})
 	}
 	items = append(items,
 		menuItem{"Edit", "Rename or move…", "Types :mv — change the new name, then Enter. What names the old one is shown after", func() {
@@ -235,11 +233,16 @@ func (a *App) copyText(text string) {
 func (a *App) menuOf(hb Hitbox) bool {
 	switch hb.Kind {
 	case "explorer":
-		a.openFileMenu(hb.Payload, false)
+		a.openFileMenu(hb.Payload, 0)
 	case "explorer-dir":
 		a.openDirMenu(hb.Payload)
-	case "tab":
-		a.openFileMenu(hb.Payload, true)
+	case "wm-focus":
+		// The tab of an editor: the menu of its file, which closes that pane.
+		win := a.findWindowByPaneID(hb.Payload)
+		if win == nil || win.FilePath == "" {
+			return false
+		}
+		a.openFileMenu(win.FilePath, win.ID)
 	case "git-select", "git-toggle-stage", "git-discard", "git-checkout":
 		return a.openGitMenu(hb.Line)
 	case "outline", "problem", "goto":

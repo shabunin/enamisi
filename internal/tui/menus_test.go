@@ -115,7 +115,7 @@ func TestRightButtonOnAFileAndOnTheOutline(t *testing.T) {
 	}
 
 	// A tab has Close as well.
-	menu("1:main.go", 3)
+	menu("main.go", 3)
 	if app.CodeActionCtx.Summary != "file main.go" {
 		t.Fatalf("the menu of a tab is of %q", app.CodeActionCtx.Summary)
 	}

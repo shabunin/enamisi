@@ -240,31 +240,8 @@ func (a *App) renderHeaderBar() string {
 		rightWidth += VisibleWidth(bt.label) + 1
 	}
 
-	// Numbered open file tabs (1:main.go, 2:calculator.go...) via unified scrollable ui.RenderTabBar
-	maxTabsCol := a.Cols - rightWidth - 2
-	tabItems := make([]ui.TabItem, 0, len(a.OpenTabs))
-	for idx, fp := range a.OpenTabs {
-		name := fmt.Sprintf("%d:%s", idx+1, path.Base(fp))
-		if buf, ok := a.Buffers[fp]; ok && buf.Dirty {
-			name += "●"
-		}
-		_, hinted := a.uiHintFor("tab", fp)
-		tabItems = append(tabItems, ui.TabItem{
-			ID:          fp,
-			Label:       name,
-			Kind:        "tab",
-			Active:      fp == a.ActiveFile,
-			Focused:     a.Focus == "editor",
-			Hinted:      hinted,
-			ActiveStyle: th.TabActive,
-			IdleStyle:   th.TabInactive,
-		})
-	}
-	if tabStr, nextCol := ui.RenderTabBar(0, col, maxTabsCol, tabItems, " ", a.addHitbox); tabStr != "" {
-		b.WriteString(tabStr)
-		col = nextCol
-	}
-
+	// The files are not listed here: each has a pane, whose tab is in the border of its group,
+	// and Space b lists them all.
 	pad := a.Cols - col - rightWidth
 	if pad > 0 {
 		b.WriteString(strings.Repeat(" ", pad))

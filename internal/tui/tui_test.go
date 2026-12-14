@@ -328,8 +328,8 @@ func TestPureModalEngineTabsCountsRegistersAndCommandMenu(t *testing.T) {
 		t.Fatalf("expected pure modal NORMAL mode on startup, got %+v", app.Vim)
 	}
 	frame := tui.StripANSI(app.RenderFrame())
-	if !strings.Contains(frame, "NORMAL") || !strings.Contains(frame, ": Cmd") || !strings.Contains(frame, "1:main.go") {
-		t.Fatalf("expected NORMAL, : Cmd, and numbered tab 1:main.go in initial TUI frame")
+	if !strings.Contains(frame, "NORMAL") || !strings.Contains(frame, ": Cmd") || !strings.Contains(frame, "main.go") {
+		t.Fatalf("expected NORMAL, : Cmd, and the tab of main.go in initial TUI frame")
 	}
 	lowerFrame := strings.ToLower(frame)
 	if strings.Contains(lowerFrame, "vim") {
@@ -1200,15 +1200,26 @@ func TestHelixSplitWindowsAndBuffers(t *testing.T) {
 		t.Fatalf("expected gn to switch active window buffer away from %q", beforeFile)
 	}
 
-	// 7. `:q` closes ONLY the active split window (3 -> 2) while keeping ALL buffers open!
+	// 7. `:q` closes ONLY the active split window (3 -> 2), and its file when no other
+	// window shows it: every open file has a pane.
 	bufsBeforeQ := len(app.OpenTabs)
+	closing, shownElsewhere := app.ActiveFile, 0
+	for _, w := range app.EditorWins {
+		if w.ID != app.ActiveWinID && w.FilePath == closing {
+			shownElsewhere++
+		}
+	}
 	typeStr(":q\r")
 	_ = app.RenderFrame()
 	if app.WindowCount() != 2 {
 		t.Fatalf("expected :q to close active split (3 -> 2), got %d", app.WindowCount())
 	}
-	if len(app.OpenTabs) != bufsBeforeQ {
-		t.Fatalf("expected :q closing split window to keep open buffers intact (%d -> %d)", bufsBeforeQ, len(app.OpenTabs))
+	if want := bufsBeforeQ - 1; shownElsewhere > 0 {
+		if len(app.OpenTabs) != bufsBeforeQ {
+			t.Fatalf("expected :q to keep a file that another window shows (%d -> %d)", bufsBeforeQ, len(app.OpenTabs))
+		}
+	} else if len(app.OpenTabs) != want {
+		t.Fatalf("expected :q to close the file of its last pane (%d -> %d)", bufsBeforeQ, len(app.OpenTabs))
 	}
 
 	// 8. `Space w` -> `t` -> `Esc` swaps split orientation and `:only` collapses back to 1 window

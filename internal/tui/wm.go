@@ -47,12 +47,12 @@ func (a *App) ensureWM() {
 	if win.FilePath != "" {
 		edTitle = path.Base(win.FilePath)
 	}
-	edLeaf := tree.AddLeafDirect(top, ui.WMPane{
+	edLeaf := tree.AddLeafDirect(tree.NewContainer(top, ui.WMLayoutTabbed, 0.78), ui.WMPane{
 		ID:       editorPaneID(win.ID),
 		Kind:     "editor",
 		Title:    edTitle,
 		Closable: true,
-	}, 0.78)
+	}, 1) // the group that the files opened from it join
 	if a.BottomVisible {
 		a.addGroup(tree, tree.Root, bottomTabOrder, 0.36)
 	}
@@ -139,6 +139,9 @@ func (a *App) OpenEditorWindow(fp string) *EditorWindow {
 		}
 	} else {
 		node = a.WM.Open(pane)
+	}
+	if node != nil && groupOf(node) == node && !a.WM.IsFloating(node) {
+		a.WM.Wrap(node, ui.WMLayoutTabbed) // the group that the files opened from it join
 	}
 	a.ActiveWinID = win.ID
 	a.ActiveFile = fp
@@ -480,7 +483,7 @@ func (a *App) WMClosePane(paneID string) bool {
 		return true
 	case "editor":
 		if id, ok := parseEditorPaneID(target.Pane.ID); ok {
-			return a.CloseWindowByID(id)
+			return a.closeEditorPane(id, false)
 		}
 	}
 	return false

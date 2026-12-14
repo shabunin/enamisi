@@ -279,7 +279,7 @@ func TestLayoutIsSavedInTheProject(t *testing.T) {
 	}
 
 	// Another editor on the project opens with it; started on a file, it shows that file
-	// in the window that is worked in.
+	// in a pane of its own, a tab beside the window that is worked in.
 	fresh := NewApp(app.FS, 110, 34, OutputCallbacks{Write: func(string) {}}, root)
 	t.Cleanup(fresh.CloseTerminals)
 	if got := shape(fresh); got != was {
@@ -287,7 +287,7 @@ func TestLayoutIsSavedInTheProject(t *testing.T) {
 	}
 	named := NewProjectApp(app.FS, 110, 34, OutputCallbacks{Write: func(string) {}}, root, at("sub/c.txt"))
 	t.Cleanup(named.CloseTerminals)
-	if named.workspaceCount() != 2 || named.ActiveFile != at("sub/c.txt") || len(named.allWindows()) != 2 {
+	if named.workspaceCount() != 2 || named.ActiveFile != at("sub/c.txt") || len(named.allWindows()) != 3 {
 		t.Fatalf("an editor started on a file: %d workspaces, %q, %d windows", named.workspaceCount(), named.ActiveFile, len(named.allWindows()))
 	}
 

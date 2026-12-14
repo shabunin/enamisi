@@ -186,7 +186,7 @@ func TestToolsOpenInAnEmptyWorkspace(t *testing.T) {
 	app.OpenEditorWindow(filepath.Join(root, "a.txt"))
 	app.RenderFrame()
 	ed := app.WM.FindByPaneID(editorPaneID(app.ActiveWinID))
-	if ed == nil || ed.Parent.Layout == ui.WMLayoutTabbed || !ed.Visible || ed.Rect.Y >= app.WM.FindByPaneID("terminal").Rect.Y {
+	if term := app.WM.FindByPaneID("terminal"); ed == nil || groupOf(ed) == groupOf(term) || !ed.Visible || ed.Rect.Y >= term.Rect.Y {
 		t.Fatal("the editor is not opened above the tools, out of their group")
 	}
 }
@@ -199,4 +199,128 @@ func (a *App) hitboxOf(kind, payload string) (Hitbox, bool) {
 		}
 	}
 	return Hitbox{}, false
+}
+
+// editorFiles are the files of the editor panes of a group, in the order of their tabs.
+func editorFiles(app *App, group *ui.WMNode) []string {
+	var out []string
+	for _, c := range group.Nodes {
+		if w := app.findWindowByPaneID(c.Pane.ID); c.Leaf() && w != nil {
+			out = append(out, filepath.Base(w.FilePath))
+		}
+	}
+	return out
+}
+
+func TestEveryFileHasAPaneAsATab(t *testing.T) {
+	app, root := fileProject(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"}, "a.txt")
+	at := func(name string) string { return filepath.Join(root, name) }
+	app.RenderFrame()
+	app.OpenFile(at("b.txt"))
+	app.OpenFile(at("c.txt"))
+	app.RenderFrame()
+	group := app.WM.FindByPaneID(editorPaneID(app.ActiveWinID)).Parent
+	if got := editorFiles(app, group); group.Layout != ui.WMLayoutTabbed || !slices.Equal(got, []string{"a.txt", "b.txt", "c.txt"}) {
+		t.Fatalf("the files are not tabs of one group: %v %v", group.Layout, got)
+	}
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		if _, ok := app.hitboxOf("wm-focus", editorPaneID(app.windowShowing(at(name), app.activeWindow()).ID)); !ok {
+			t.Errorf("no tab of %s to click", name)
+		}
+	}
+
+	// A file that has a pane is shown in it: no other is opened.
+	app.OpenFile(at("a.txt"))
+	if app.WindowCount() != 3 || filepath.Base(app.ActiveFile) != "a.txt" {
+		t.Fatalf("opening a.txt again: %d windows, %s", app.WindowCount(), app.ActiveFile)
+	}
+	app.RenderFrame()
+	if !app.WM.FindByPaneID(editorPaneID(app.ActiveWinID)).Visible {
+		t.Fatal("the pane of a.txt is not brought to the front")
+	}
+
+	// gt and gT go through the tabs; 3gt goes to the third.
+	app.NextTab(1, false)
+	if filepath.Base(app.ActiveFile) != "b.txt" {
+		t.Fatalf("gt went to %s", app.ActiveFile)
+	}
+	app.PrevTab(1)
+	app.PrevTab(1)
+	if filepath.Base(app.ActiveFile) != "c.txt" {
+		t.Fatalf("gT twice from b.txt went to %s", app.ActiveFile)
+	}
+	app.NextTab(2, true)
+	if filepath.Base(app.ActiveFile) != "b.txt" {
+		t.Fatalf("2gt went to %s", app.ActiveFile)
+	}
+
+	// A click on a tab shows its file.
+	app.RenderFrame()
+	hb, _ := app.hitboxOf("wm-focus", editorPaneID(app.windowShowing(at("c.txt"), app.activeWindow()).ID))
+	app.HandleMouse("click", hb.ColStart, hb.Row, false)
+	if filepath.Base(app.ActiveFile) != "c.txt" || app.Focus != "editor" {
+		t.Fatalf("a click on the tab of c.txt shows %s, focus %q", app.ActiveFile, app.Focus)
+	}
+}
+
+func TestClosingAPaneClosesItsFile(t *testing.T) {
+	app, root := fileProject(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n"}, "a.txt")
+	at := func(name string) string { return filepath.Join(root, name) }
+	app.RenderFrame()
+	app.OpenFile(at("b.txt"))
+	app.ActiveBuffer().InsertText("x")
+
+	// Not with changes that are not saved...
+	if app.closeEditorPane(app.ActiveWinID, false) || app.WindowCount() != 2 || app.Buffers[at("b.txt")] == nil {
+		t.Fatalf("a pane with unsaved changes was closed: %s", app.StatusMsg)
+	}
+	// ...unless that is what is asked.
+	app.executeExCommand("q!")
+	app.RenderFrame()
+	if app.WindowCount() != 1 || app.Buffers[at("b.txt")] != nil || slices.Contains(app.OpenTabs, at("b.txt")) {
+		t.Fatalf(":q! left %d windows, open %v", app.WindowCount(), app.OpenTabs)
+	}
+	if filepath.Base(app.ActiveFile) != "a.txt" || app.ActiveBuffer() == nil {
+		t.Fatalf("the file worked in after is %q", app.ActiveFile)
+	}
+
+	// A file that another pane shows stays open.
+	app.SplitWindow(SplitVertical, "")
+	app.CloseActiveWindow()
+	if app.Buffers[at("a.txt")] == nil {
+		t.Fatal("closing one of two panes of a file closed the file")
+	}
+
+	// :bd closes the panes of the file.
+	app.OpenFile(at("b.txt"))
+	app.executeExCommand("bd")
+	app.RenderFrame()
+	if app.WindowCount() != 1 || slices.Contains(app.OpenTabs, at("b.txt")) || filepath.Base(app.ActiveFile) != "a.txt" {
+		t.Fatalf(":bd left %d windows, open %v, worked in %s", app.WindowCount(), app.OpenTabs, app.ActiveFile)
+	}
+}
+
+func TestASplitIsAGroupOfItsOwn(t *testing.T) {
+	app, root := fileProject(t, map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"}, "a.txt")
+	at := func(name string) string { return filepath.Join(root, name) }
+	app.RenderFrame()
+	app.OpenFile(at("b.txt"))
+	first := app.WM.FindByPaneID(editorPaneID(app.ActiveWinID)).Parent
+	app.SplitWindow(SplitVertical, "")
+	app.OpenFile(at("c.txt"))
+	app.RenderFrame()
+	second := app.WM.FindByPaneID(editorPaneID(app.ActiveWinID)).Parent
+	if second == first || second.Layout != ui.WMLayoutTabbed {
+		t.Fatalf("the split is not a group of its own: %v", second.Layout)
+	}
+	if got := editorFiles(app, first); !slices.Equal(got, []string{"a.txt", "b.txt"}) {
+		t.Errorf("the first group has %v", got)
+	}
+	if got := editorFiles(app, second); !slices.Equal(got, []string{"b.txt", "c.txt"}) {
+		t.Errorf("the split has %v", got)
+	}
+	// Both groups are shown, side by side.
+	if a, b := ui.DescendLeaf(first), ui.DescendLeaf(second); !a.Visible || !b.Visible || a.Rect.X == b.Rect.X {
+		t.Error("the groups are not side by side")
+	}
 }

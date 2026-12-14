@@ -267,6 +267,13 @@ a panel to the front; `[` and `]` go through the tabs of a tool. In window mode 
 `H` `J` `K` `L` move the panel out of its group, so that Terminal and Output, say, show side by
 side; `q` closes it alone, and `Space l` opens it again in its group.
 
+Every open file has an editor pane of its own too. A file is opened as a tab of the group of
+the window that is worked in, or brought to the front where a pane shows it already; `gt` and
+`gT` go through the tabs of the group, `3gt` to the third. A split (`:vsplit`, `Space w v`) is
+a group of its own beside it, so files can be compared side by side. Closing a pane (`:q`, its
+`×`, the menu of its tab) closes its file when no other pane shows it, and refuses while the
+file has unsaved changes: `:w` saves, `:q!` loses them. `Space b` lists all the open files.
+
 A workspace is a layout of its own: its panes, how they are tiled, which files its windows
 show and where. The open files, the terminals and the debugger are the same in all of them, so
 one workspace may be the code beside its tests and another the terminal alone. With more than

@@ -610,20 +610,29 @@ func (a *App) ensureTab(fp string) *editor.Buffer {
 	return buf
 }
 
-// OpenFile opens fp in the active editor window (reopening one if all editor windows were closed) and focuses the editor.
+// OpenFile shows fp and focuses the editor. Every file has a pane of its own: the one that
+// shows it already is brought to the front, or else a new one is opened as a tab beside the
+// window that is worked in. The first file of a workspace with none opens a window for it.
 func (a *App) OpenFile(fp string) {
 	a.syncActiveWindowFromBuffer()
 	buf := a.ensureTab(fp)
-	a.ActiveFile = fp
-	win := a.activeWindow()
-	if win == nil {
-		win = a.OpenEditorWindow(fp)
-	}
-	if win != nil {
+	switch win := a.activeWindow(); {
+	case win == nil:
+		a.OpenEditorWindow(fp)
+	case win.FilePath == fp || win.FilePath == "":
 		win.FilePath = fp
 		win.Cursor = buf.Cursor
 		win.ScrollTop = buf.ScrollTop
+	default:
+		said := a.StatusMsg
+		if other := a.windowShowing(fp, win); other != nil {
+			a.showWindow(other)
+		} else {
+			a.openFilePane(win, fp, buf)
+		}
+		a.StatusMsg = said
 	}
+	a.ActiveFile = fp
 	a.Focus = "editor"
 	a.showInExplorer(fp) // the project panel shows where the open file is
 	a.reanalyzeActive()
@@ -651,6 +660,10 @@ func (a *App) ActiveTabIndex() int {
 
 // NextTab implements gt (next tab) and [N]gt (jump directly to 1-based tab #N).
 func (a *App) NextTab(count int, explicitCount bool) {
+	if tabs := a.editorTabs(); tabs != nil {
+		a.goToEditorTab(tabs, count, explicitCount)
+		return
+	}
 	if len(a.OpenTabs) == 0 {
 		return
 	}
@@ -675,6 +688,10 @@ func (a *App) NextTab(count int, explicitCount bool) {
 
 // PrevTab implements gT and [N]gT (previous tab).
 func (a *App) PrevTab(count int) {
+	if tabs := a.editorTabs(); tabs != nil {
+		a.goToEditorTab(tabs, -maxInt(1, count), false)
+		return
+	}
 	if len(a.OpenTabs) == 0 {
 		return
 	}

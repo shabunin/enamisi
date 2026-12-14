@@ -571,7 +571,7 @@ func (a *App) executeHitbox(hb Hitbox) {
 		}
 	case "win-close":
 		if id, err := strconv.Atoi(hb.Payload); err == nil {
-			a.CloseWindowByID(id)
+			a.closeEditorPane(id, false)
 		}
 	case "wm-focus":
 		a.ensureWM()

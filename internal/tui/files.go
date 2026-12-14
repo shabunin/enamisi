@@ -365,7 +365,7 @@ func (a *App) tryExit(force bool) bool {
 func (a *App) quit(force bool) {
 	switch {
 	case a.WindowCount() > 1:
-		a.CloseActiveWindow()
+		a.closeEditorPane(a.ActiveWinID, force)
 	case len(a.OpenTabs) > 1:
 		a.closeTab(force)
 	default:
@@ -387,6 +387,13 @@ func (a *App) closeTab(force bool) {
 		a.StatusMsg = fmt.Sprintf("%s has unsaved changes — :w saves, add ! to discard", path.Base(closedPath))
 		return
 	}
+	// The panes of the file close with it, but for the last one, which shows another file.
+	a.syncActiveWindowFromBuffer()
+	for _, w := range a.allWindows() {
+		if w.FilePath == closedPath && a.WindowCount() > 1 {
+			a.CloseWindowByID(w.ID)
+		}
+	}
 	a.forgetTab(closedPath)
 	if idx >= len(a.OpenTabs) {
 		idx = len(a.OpenTabs) - 1
@@ -400,9 +407,13 @@ func (a *App) closeTab(force bool) {
 			w.ScrollTop = 0
 		}
 	}
-	// OpenFile syncs the active window into ActiveFile's buffer first; point it at a live one.
-	a.ActiveFile = replacement
-	a.OpenFile(replacement)
+	if win := a.activeWindow(); win != nil && win.FilePath != replacement {
+		a.showWindow(win) // a pane of another file is worked in now
+	} else {
+		// OpenFile syncs the active window into ActiveFile's buffer first; point it at a live one.
+		a.ActiveFile = replacement
+		a.OpenFile(replacement)
+	}
 	a.StatusMsg = fmt.Sprintf("Closed buffer %s (%d open)", path.Base(closedPath), len(a.OpenTabs))
 }
 
