@@ -344,6 +344,14 @@ func scanCSymbols(filePath, src string) []Symbol {
 	return out
 }
 
+// pyMatch matches a line against a pattern, if the line may match it at all.
+func pyMatch(may bool, re *regexp.Regexp, line string) []string {
+	if !may {
+		return nil
+	}
+	return re.FindStringSubmatch(line)
+}
+
 func extractPythonSymbols(filePath, src string) []Symbol {
 	lines := strings.Split(src, "\n")
 	var out []Symbol
@@ -360,7 +368,12 @@ func extractPythonSymbols(filePath, src string) []Symbol {
 			currentClass = ""
 			classIndent = -1
 		}
-		if m := rePyClass.FindStringSubmatch(line); len(m) >= 3 {
+		// Most lines are neither a class nor a function, which their first word tells. They were
+		// all matched against both patterns, twice for each look at the file: 120 ms of the
+		// background in a file of 100,000 lines each time typing paused, and its garbage.
+		isClass := strings.HasPrefix(trimmed, "class")
+		isDef := strings.HasPrefix(trimmed, "def") || strings.HasPrefix(trimmed, "async")
+		if m := pyMatch(isClass, rePyClass, line); len(m) >= 3 {
 			currentClass = m[2]
 			classIndent = len(m[1])
 			doc := pythonDocstringOrComment(lines, i)
@@ -379,7 +392,7 @@ func extractPythonSymbols(filePath, src string) []Symbol {
 			})
 			continue
 		}
-		if m := rePyDef.FindStringSubmatch(line); len(m) >= 4 {
+		if m := pyMatch(isDef, rePyDef, line); len(m) >= 4 {
 			kind := SymFunc
 			recv := ""
 			if currentClass != "" && len(m[1]) > classIndent {
@@ -404,7 +417,7 @@ func extractPythonSymbols(filePath, src string) []Symbol {
 			continue
 		}
 		if indent == 0 {
-			if m := rePyConst.FindStringSubmatch(line); len(m) == 3 {
+			if m := pyMatch(line[0] >= 'A' && line[0] <= 'Z', rePyConst, line); len(m) == 3 {
 				out = append(out, Symbol{
 					Name:      m[1],
 					Kind:      SymConst,
