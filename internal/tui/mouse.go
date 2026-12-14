@@ -70,6 +70,10 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		}
 		return
 	}
+	if kind == "menu" {
+		a.menuAt(col, row)
+		return
+	}
 	if kind == "wheel-up" || kind == "wheel-down" {
 		delta := -3
 		if kind == "wheel-down" {
@@ -291,6 +295,68 @@ func (a *App) handleEditorBodyClick(targetRect Rect, col, row int, shiftKey bool
 		}
 		a.mouseDrag = mouseDragState{Active: true, Mode: "select", Rect: targetRect, From: buf.Cursor, LastCol: col, LastRow: row}
 	}
+}
+
+// menuAt is the right button on the text: the actions for what is under the mouse, as Enter
+// gives them for what is under the cursor. On what is selected they are the actions for the
+// selection, which stays; anywhere else the cursor goes there first.
+func (a *App) menuAt(col, row int) {
+	if a.Overlay == OverlayCodeActions {
+		a.Overlay = OverlayNone
+		a.StatusMsg = "Closed Quick Actions"
+		a.Render()
+		return
+	}
+	if a.Overlay != OverlayNone || a.isDebugMode() {
+		return // DEBUG mode changes no text
+	}
+	pane, ok := a.editorPaneAt(col, row)
+	if !ok {
+		return
+	}
+	buf := a.ActiveBuffer()
+	if buf == nil {
+		return
+	}
+	at, gutter, ok := a.editorCell(buf, pane, col, row)
+	if !ok || gutter {
+		a.Render() // the pane may have been given the focus
+		return
+	}
+	before := func(p, q editor.Pos) bool { return p.Line < q.Line || p.Line == q.Line && p.Col < q.Col }
+	if from, to, selected := buf.SelectionBounds(); !selected || before(at, from) || before(to, at) {
+		a.clearVisualSelection(buf)
+		buf.Cursor = at
+		buf.Clamp()
+	}
+	a.syncActiveWindowFromBuffer()
+	a.OpenCodeActions()
+	a.Render()
+}
+
+// editorPaneAt finds the editor pane whose text a cell is in, and gives it the focus.
+func (a *App) editorPaneAt(col, row int) (pane Rect, ok bool) {
+	if a.ZenMode {
+		pane = a.Layout.EditorRect
+		return pane, pane.Contains(col, row)
+	}
+	if a.WM == nil || row <= 0 || row >= a.Rows-1 {
+		return pane, false
+	}
+	node := a.WM.HitTest(col, row)
+	if node == nil || !node.Leaf() || node.Pane.Kind != "editor" {
+		return pane, false
+	}
+	win := a.findWindowByPaneID(node.Pane.ID)
+	if win == nil || row <= win.Rect.Y || row >= win.Rect.Y+win.Rect.H-1 {
+		return pane, false // its frame
+	}
+	if win.ID != a.ActiveWinID {
+		a.FocusWindow(win.ID)
+	} else {
+		a.WM.Focus(node)
+	}
+	return win.Rect, true
 }
 
 // doubleClick is how soon a second click on a cell has to come to take the word there.

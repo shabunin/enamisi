@@ -375,6 +375,8 @@ func mouseKind(button int, press bool) (kind string, shift, ok bool) {
 		return "wheel-up", shift, true
 	case button&64 != 0:
 		return "wheel-down", shift, true
+	case button&3 == 2 && press && !motion:
+		return "menu", shift, true // the right button
 	case button&3 != 0:
 		return "", false, false
 	case !press:

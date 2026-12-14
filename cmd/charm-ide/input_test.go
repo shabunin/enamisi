@@ -54,3 +54,33 @@ func TestUnterminatedPasteFlushes(t *testing.T) {
 		t.Fatalf("flush = %q", got)
 	}
 }
+
+// The buttons of the mouse, as a terminal reports them: the left one pressed, moved and let go,
+// the wheel, and the right one pressed. The rest is not for the IDE.
+func TestMouseKind(t *testing.T) {
+	for _, c := range []struct {
+		seq   string
+		kind  string
+		shift bool
+		ok    bool
+	}{
+		{"\x1b[<0;10;5M", "click", false, true},
+		{"\x1b[<4;10;5M", "click", true, true},
+		{"\x1b[<32;10;5M", "drag", false, true},
+		{"\x1b[<0;10;5m", "release", false, true},
+		{"\x1b[<64;10;5M", "wheel-up", false, true},
+		{"\x1b[<65;10;5M", "wheel-down", false, true},
+		{"\x1b[<2;10;5M", "menu", false, true},
+		{"\x1b[<2;10;5m", "", false, false},  // the right button let go
+		{"\x1b[<34;10;5M", "", false, false}, // moved with it held
+		{"\x1b[<1;10;5M", "", false, false},  // the middle one
+	} {
+		button, col, row, press, ok := parseSGRMouse(c.seq)
+		if !ok || col != 9 || row != 4 {
+			t.Fatalf("%q is read as cell %d,%d, %v", c.seq, col, row, ok)
+		}
+		if kind, shift, ok := mouseKind(button, press); kind != c.kind || shift != c.shift || ok != c.ok {
+			t.Errorf("%q is %q, shift %v, %v; want %q, shift %v, %v", c.seq, kind, shift, ok, c.kind, c.shift, c.ok)
+		}
+	}
+}

@@ -168,6 +168,70 @@ func TestMouseSelectsText(t *testing.T) {
 	}
 }
 
+// The right button gives the actions for what it is pressed on, as Enter does for what the
+// cursor is on. It used to do nothing.
+func TestRightButtonOpensTheActionsThere(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	src := "package main\n\nfunc helper() int { return 1 }\n\nfunc main() {\n\tprintln(helper())\n}\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fp, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 100, 30, OutputCallbacks{Write: func(string) {}}, root)
+	defer app.CloseTerminals()
+	app.OpenFile(fp)
+	buf := app.ActiveBuffer()
+
+	col, row := cellOf(t, app, "helper())")
+	app.HandleMouse("menu", col+2, row, false)
+	if app.Overlay != OverlayCodeActions || buf.Cursor != (editor.Pos{Line: 5, Col: 11}) {
+		t.Fatalf("the right button on helper: overlay %v, the cursor at %+v, %q", app.Overlay, buf.Cursor, app.StatusMsg)
+	}
+	if !strings.Contains(app.CodeActionCtx.Summary, "helper") {
+		t.Errorf("the actions are for %q", app.CodeActionCtx.Summary)
+	}
+	// Pressed again it shuts them.
+	app.HandleMouse("menu", col+2, row, false)
+	if app.Overlay != OverlayNone {
+		t.Fatalf("a second press left overlay %v", app.Overlay)
+	}
+
+	// On what is selected the selection stays, and the actions are for it.
+	app.HandleMouse("click", col, row, false)
+	app.HandleMouse("drag", col+7, row, false)
+	app.HandleMouse("release", col+7, row, false)
+	app.HandleMouse("menu", col+3, row, false)
+	if from, to, ok := buf.SelectionBounds(); !ok || from.Col != 9 || to.Col != 16 || app.Overlay != OverlayCodeActions {
+		t.Fatalf("the right button on a selection: %+v to %+v, %v, overlay %v", from, to, ok, app.Overlay)
+	}
+	if !strings.Contains(app.CodeActionCtx.Summary, `"helper()"`) {
+		t.Errorf("the actions on a selection are for %q", app.CodeActionCtx.Summary)
+	}
+	app.HandleKey("\x1b")
+
+	// Beside it the selection goes, and the cursor is where the button was pressed.
+	col, row = cellOf(t, app, "func helper")
+	app.HandleMouse("menu", col+6, row, false)
+	if buf.Anchor != nil || buf.Cursor != (editor.Pos{Line: 2, Col: 6}) || app.Vim.Mode != editor.VimNormal {
+		t.Errorf("the right button beside a selection: selection %v, the cursor at %+v, %s mode", buf.Anchor != nil, buf.Cursor, app.Vim.Mode)
+	}
+	app.HandleKey("\x1b")
+
+	// On the frame of the pane, in the gutter and outside the text nothing opens.
+	at := buf.Cursor
+	for _, cell := range [][2]int{{col - 6, row}, {col, 1}, {2, row}, {col, app.Rows - 1}} {
+		if app.HandleMouse("menu", cell[0], cell[1], false); app.Overlay != OverlayNone || buf.Cursor != at {
+			t.Errorf("the right button at %v: overlay %v, the cursor at %+v", cell, app.Overlay, buf.Cursor)
+		}
+	}
+	if app.panicCount != 0 {
+		t.Fatalf("internal error: %s", app.StatusMsg)
+	}
+}
+
 // A VISUAL selection has the character under the cursor in it, for every command that works on
 // a selection. The actions took it one character short, and a piece of syntax selected with +
 // was a character longer for d and y than what was named.
