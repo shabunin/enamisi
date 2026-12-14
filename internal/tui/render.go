@@ -150,6 +150,8 @@ func (a *App) RenderFrame() string {
 	// 5. Transient Overlays (Command Menu, Pickers, Settings, Vimperator Hints) drawn cleanly on top
 	if a.Overlay != OverlayNone {
 		out.WriteString(a.renderOverlay())
+	} else if a.gitPromptWindowed() {
+		out.WriteString(a.renderGitPromptWindow())
 	} else if a.HelixLeader != "" {
 		out.WriteString(a.renderHelixHintWindow())
 	} else if a.Vim != nil && a.Vim.PendingReg {
@@ -165,29 +167,34 @@ func (a *App) RenderFrame() string {
 func (a *App) Render() {
 	a.keepFolds()
 	a.keepBreakpoints()
-	hasOverlay := a.Overlay != OverlayNone || a.HelixLeader != "" || (a.Vim != nil && a.Vim.PendingReg)
+	hasOverlay := a.Overlay != OverlayNone || a.HelixLeader != "" || (a.Vim != nil && a.Vim.PendingReg) || a.gitPromptWindowed()
 	if !a.ZenMode && !hasOverlay {
 		a.Hitboxes = a.Hitboxes[:0]
 		a.hidePanes()
 		a.wmFloatHitboxStart = -1
 		cur := a.composeTiledCanvas()
 
-		var payload string
-		if !a.prevHadOverlay && a.prevCanvasValid && a.prevCanvas != nil && a.prevCanvas.Cols == a.Cols && a.prevCanvas.Rows == a.Rows {
-			payload = cur.RenderDiffANSI(a.prevCanvas)
-		} else {
-			payload = cur.RenderANSI()
+		// The Git panel may have been drawn narrower than it was, and have no room for its
+		// prompt any more: the frame is then drawn again below, with the prompt in a window.
+		if !a.gitPromptWindowed() {
+			var payload string
+			if !a.prevHadOverlay && a.prevCanvasValid && a.prevCanvas != nil && a.prevCanvas.Cols == a.Cols && a.prevCanvas.Rows == a.Rows {
+				payload = cur.RenderDiffANSI(a.prevCanvas)
+			} else {
+				payload = cur.RenderANSI()
+			}
+			a.prevHadOverlay = false
+			if a.prevCanvas == nil {
+				a.prevCanvas = ui.NewCanvas(a.Cols, a.Rows)
+			}
+			a.canvas, a.prevCanvas = a.prevCanvas, a.canvas
+			a.prevCanvasValid = true
+			if payload != "" {
+				a.write("\x1b[?2026h" + payload + "\x1b[?2026l")
+			}
+			return
 		}
-		a.prevHadOverlay = false
-		if a.prevCanvas == nil {
-			a.prevCanvas = ui.NewCanvas(a.Cols, a.Rows)
-		}
-		a.canvas, a.prevCanvas = a.prevCanvas, a.canvas
-		a.prevCanvasValid = true
-		if payload != "" {
-			a.write("\x1b[?2026h" + payload + "\x1b[?2026l")
-		}
-		return
+		hasOverlay = true
 	}
 
 	a.prevCanvasValid = false

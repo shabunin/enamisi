@@ -35,6 +35,7 @@ type GitPanelState struct {
 	PromptMode         string // "", "commit", "amend", "branch", "stash", "discard", "delete-branch", "drop-stash"
 	PromptInput        string
 	PromptTarget       string // branch or stash a yes/no prompt is about
+	PanelW             int    // how wide the panel was drawn last
 	LastNotice         string
 	LastError          string
 	DividerRow         int // screen row of DIFF divider (for independent mouse wheel scrolling)
@@ -1092,10 +1093,14 @@ func (a *App) handleGitPromptKey(raw string) {
 		a.Git.PromptInput = ""
 		return
 	case "\x7f", "\b":
-		if len(a.Git.PromptInput) > 0 {
-			runes := []rune(a.Git.PromptInput)
-			a.Git.PromptInput = string(runes[:len(runes)-1])
-		}
+		a.Git.PromptInput = dropLastRune(a.Git.PromptInput)
+		return
+	case "\x15": // Ctrl+U
+		a.Git.PromptInput = ""
+		return
+	case "\x17": // Ctrl+W
+		kept := strings.TrimRight(a.Git.PromptInput, " ")
+		a.Git.PromptInput = kept[:strings.LastIndexByte(kept, ' ')+1]
 		return
 	case "\r", "\n":
 		a.gitConfirmPrompt()
@@ -1335,6 +1340,7 @@ func (a *App) gitSectionSpecs(compact bool) []ui.SectionHeaderSpec {
 // using collapsible stacked accordion sections (▾ CHANGES, ▸ BRANCHES, ▸ COMMITS, ▸ STASHES)
 // built from the unified internal/ui component library.
 func (a *App) renderGitSidebar(r Rect) []string {
+	a.Git.PanelW = r.W
 	th := currentTheme()
 	border := th.BorderInactive
 	if a.Focus == "git" {
@@ -1391,7 +1397,7 @@ func (a *App) renderGitSidebar(r Rect) []string {
 
 	// Reserve bottom 1 row for inline prompt / error / notice banner when active
 	footerRows := 0
-	if a.Git.PromptMode != "" || a.Git.LastError != "" || a.Git.LastNotice != "" {
+	if a.gitPromptInPanel() || a.Git.LastError != "" || a.Git.LastNotice != "" {
 		footerRows = 1
 	}
 	availH := (r.H - 1) - row - footerRows
@@ -1815,7 +1821,7 @@ func (a *App) renderGitDiffRows(startX, startY, w, h int) []string {
 }
 
 func (a *App) renderGitSidebarFooter(r Rect, row, innerW int) string {
-	if a.Git.PromptMode != "" {
+	if a.gitPromptInPanel() {
 		okBtn := ui.Badge("✓", ui.VariantSuccess)
 		noBtn := "\x1b[48;5;237;38;5;203m ✕ \x1b[0m"
 		if a.gitPromptIsConfirm() {
