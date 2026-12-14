@@ -182,7 +182,11 @@ func BenchmarkTypingBySize(b *testing.B) {
 	slowAnalysis, slowGoCheck, analysisPause = 8*time.Millisecond, 5*time.Millisecond, 150*time.Millisecond
 	defer func() { slowAnalysis, slowGoCheck, analysisPause = wasA, wasG, wasP }()
 	for _, kind := range []string{"txt", "go", "c", "py"} {
-		for _, lines := range []int{1000, 10000, 100000} {
+		sizes := []int{1000, 10000, 100000}
+		if kind == "go" {
+			sizes = []int{1000, 3000, 6000, 10000, 100000} // around where a file becomes heavy
+		}
+		for _, lines := range sizes {
 			b.Run(fmt.Sprintf("%s/%d", kind, lines), func(b *testing.B) {
 				app, key := openForTyping(b, kind, lines)
 				// The first keys find out how heavy the file is, as in a session.
@@ -196,6 +200,15 @@ func BenchmarkTypingBySize(b *testing.B) {
 					took = append(took, key(i))
 				}
 				b.StopTimer()
+				// A key that adds a line moves what is known of the lines below it.
+				var newline []time.Duration
+				for i := 0; i < 15; i++ {
+					start := time.Now()
+					app.HandleKey("\r")
+					newline = append(newline, time.Since(start))
+					key(i)
+				}
+				slices.Sort(newline)
 				// When typing pauses, what was put off is done: how long a key typed just then
 				// would wait, and how long a command that needs the answers at once.
 				var firstPause, pause, command time.Duration
@@ -240,6 +253,7 @@ func BenchmarkTypingBySize(b *testing.B) {
 				b.ReportMetric(us(took[len(took)/2]), "p50-µs")
 				b.ReportMetric(us(took[len(took)*99/100]), "p99-µs")
 				b.ReportMetric(us(took[len(took)-1]), "max-µs")
+				b.ReportMetric(us(newline[len(newline)/2]), "newline-µs")
 				b.ReportMetric(us(first), "first-µs")
 				b.ReportMetric(us(firstPause), "pause1-µs")
 				b.ReportMetric(us(pause), "pause-µs")

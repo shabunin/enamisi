@@ -278,7 +278,12 @@ type App struct {
 	foundIdx        int           // where they went last, or -1
 	slowGoDirs      map[string]bool
 	heavyFiles      map[string]bool // files whose analysis is too slow to do at each key
-	analysisPending string          // the heavy file that changed and is not analyzed yet
+	// markLines are the lines of a file as they were when what is known of its lines was
+	// worked out or last moved: its problems, its outline, what can be run in it and what Git
+	// says of its lines. They are never written to.
+	markLines       map[string][]string
+	movedFindings   map[string]movedFindings
+	analysisPending string // the heavy file that changed and is not analyzed yet
 	analysisSeq     uint64
 	keyEdited       bool   // the last key changed a heavy file
 	gitBusy         string // Git operation in progress
@@ -783,6 +788,22 @@ var (
 	analysisPause = 150 * time.Millisecond
 )
 
+// slowFor is how long the analysis of a file may take at a key. What it costs a key grows with
+// the file up to this, and is some 0.4 ms above it. A Go file has 3 ms, not 8: a key in one of
+// 3,000 to 6,000 lines took 2.2 to 3 ms. What a Go file waits for is worked out in the
+// background when typing pauses, so that waiting costs no key anything. That of the others is
+// worked out at once then, and a key typed at that moment waits for it: for them a lower limit
+// would only move the cost from one key to another.
+//
+// What is known of the lines moves with them meanwhile (moveFindings), so that waiting shows
+// only in what is new: a function just typed is in the outline when typing pauses.
+func slowFor(fp string) time.Duration {
+	if analysis.DetectLang(fp) == analysis.LangGo {
+		return slowAnalysis * 3 / 8
+	}
+	return slowAnalysis
+}
+
 // reanalyzeActive looks again at the file being edited, after a change to it: for its problems,
 // its outline, what can be run in it and what Git says of its lines. Where that takes longer
 // than a key should, it waits until typing pauses, and until then the old answers stay.
@@ -793,12 +814,13 @@ func (a *App) reanalyzeActive() {
 	}
 	fp := buf.FilePath
 	if a.heavyFiles[fp] {
+		a.moveFindings(fp, buf, false) // what was found stays with its lines until then
 		a.putOffAnalysis(fp)
 		return
 	}
 	start := time.Now()
 	a.reanalyze(buf)
-	if time.Since(start) > slowAnalysis {
+	if time.Since(start) > slowFor(fp) {
 		if a.heavyFiles == nil {
 			a.heavyFiles = make(map[string]bool)
 		}
@@ -821,6 +843,110 @@ func (a *App) putOffAnalysis(fp string) {
 			}
 		})
 	})
+}
+
+// movedFindings tells which outline and which run targets of a file moveFindings wrote itself,
+// by their first elements: an analysis puts others in their place.
+type movedFindings struct {
+	syms    *analysis.Symbol
+	targets *analysis.RunTarget
+}
+
+// marksAreOf notes for which lines the marks of a file were worked out. The slice must not be
+// written to again. With nil there is nothing to move: no analysis of the file is waited for.
+func (a *App) marksAreOf(fp string, lines []string) {
+	if lines == nil {
+		delete(a.markLines, fp)
+		return
+	}
+	if a.markLines == nil {
+		a.markLines = make(map[string][]string)
+	}
+	a.markLines[fp] = lines
+}
+
+// moveFindings moves what is known of the lines of a file to where those lines are now, while the
+// analysis that would find it again is waited for: a problem, a function of the outline, a
+// changed line was shown one line off for as long as typing went on after a new line above it.
+// What was on a line that is gone is gone with it. Only an edit that changes the number of
+// lines moves anything: a key that changes a line where it is costs nothing here, and one that
+// adds or removes lines costs a look at each line and each mark, not an analysis.
+func (a *App) moveFindings(fp string, buf *editor.Buffer, onlyProblems bool) {
+	before := a.markLines[fp]
+	if before == nil || len(before) == len(buf.Lines) {
+		return
+	}
+	now := buf.LinesRead()
+	if now == nil {
+		now = slices.Clone(buf.Lines)
+	}
+	a.markLines[fp] = now
+	moved := editor.Moved(before, now)
+	at := func(line int) (int, bool) { // lines of marks are counted from 1
+		to, there := moved(line - 1)
+		return to + 1, there
+	}
+	// Each is written anew: what is there now may be shared with what remembers the analysis.
+	if diags := a.Diagnostics[fp]; len(diags) > 0 {
+		kept := make([]analysis.Diagnostic, 0, len(diags))
+		for _, d := range diags {
+			if to, there := at(d.Line); there {
+				d.Line = to
+				kept = append(kept, d)
+			}
+		}
+		a.Diagnostics[fp] = kept
+	}
+	if onlyProblems {
+		return
+	}
+	// The outline and what can be run are long in a long file. Once they are written anew here
+	// they are nobody else's, and are moved where they are from then on.
+	own := a.movedFindings[fp]
+	if targets := a.RunTargets[fp]; len(targets) > 0 {
+		kept := targets[:0]
+		if &targets[0] != own.targets {
+			kept = make([]analysis.RunTarget, 0, len(targets))
+		}
+		for _, t := range targets {
+			if to, there := at(t.Line); there {
+				t.Line = to
+				kept = append(kept, t)
+			}
+		}
+		if a.RunTargets[fp], own.targets = kept, nil; len(kept) > 0 {
+			own.targets = &kept[0]
+		}
+	}
+	if a.Index != nil && len(a.Index.ByFile[fp]) > 0 {
+		syms := a.Index.ByFile[fp]
+		kept := syms[:0]
+		if &syms[0] != own.syms {
+			kept = make([]analysis.Symbol, 0, len(syms))
+		}
+		for _, s := range syms {
+			if to, there := at(s.Line); there {
+				s.Line = to
+				kept = append(kept, s)
+			}
+		}
+		if a.Index.ByFile[fp], own.syms = kept, nil; len(kept) > 0 {
+			own.syms = &kept[0]
+		}
+	}
+	if a.movedFindings == nil {
+		a.movedFindings = make(map[string]movedFindings)
+	}
+	a.movedFindings[fp] = own
+	if signs := a.GitSigns[fp]; len(signs) > 0 {
+		kept := make(map[int]vcs.GutterSign, len(signs))
+		for line, sign := range signs {
+			if to, there := at(line); there {
+				kept[to] = sign
+			}
+		}
+		a.GitSigns[fp] = kept
+	}
 }
 
 // readOff is what is read off the text of a file alone, and can be worked out on any goroutine:
@@ -860,7 +986,7 @@ func (a *App) settleWhenPaused(fp string, seq uint64) {
 			a.analysisPending = ""
 			start := time.Now()
 			a.reanalyzeWith(cur, done)
-			if took+time.Since(start) < slowAnalysis/2 {
+			if took+time.Since(start) < slowFor(fp)/2 {
 				delete(a.heavyFiles, fp)
 			}
 			a.Render()
@@ -879,7 +1005,7 @@ func (a *App) settleAnalysis() {
 	}
 	start := time.Now()
 	a.reanalyze(buf)
-	if time.Since(start) < slowAnalysis/2 {
+	if time.Since(start) < slowFor(fp)/2 {
 		delete(a.heavyFiles, fp)
 	}
 }
@@ -909,9 +1035,15 @@ func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
 			a.Index.ByFile[fp] = nil
 		}
 		a.refreshGitSigns(fp)
+		a.marksAreOf(fp, nil) // all of them are of the text as it is, at each key
 		return
 	}
 	src := buf.Content()
+	// The problems of a file are often not worked out again at this key: a Go package that is
+	// slow to check, C and Python, are checked in the background. Until the answer is there
+	// they stay with their lines. The rest is worked out below, of the lines as they are.
+	a.moveFindings(fp, buf, true)
+	a.marksAreOf(fp, buf.LinesRead())
 	if lang == analysis.LangASM {
 		analysis.AsmSyntaxOf(fp, src) // for colors and comments
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -525,5 +526,132 @@ func TestTextOfNoLanguageIsNotJoinedAtAKey(t *testing.T) {
 	app.HandleKey("\x1b")
 	if buf := typeIn(code); !buf.ContentJoined() || errorsOf(app, code) == 0 {
 		t.Fatalf("a Go file was not analyzed at a key: %d errors", errorsOf(app, code))
+	}
+}
+
+// What is known of the lines of a file stays with them while a newer analysis is waited for:
+// with a new line above, the problems, the outline, what can be run and the changed lines are
+// one line further down at once, not when typing has paused.
+func TestFindingsMoveWithTheirLines(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	committed := "package main\n\nfunc helper() int {\n\treturn 1\n}\n\nfunc main() {\n\t_ = helper()\n}\n"
+	if err := os.WriteFile(fp, []byte(committed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("git %v: %v (%s)", args, err, out)
+		}
+	}
+	// Line 8 is changed since the commit, and has an error.
+	if err := os.WriteFile(fp, []byte(strings.Replace(committed, "_ = helper()", "_ = helper() + missing", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+	buf := app.ActiveBuffer()
+	found := func() string {
+		var all []string
+		for _, d := range app.Diagnostics[fp] {
+			if d.Severity == analysis.SevError {
+				all = append(all, fmt.Sprintf("error %d", d.Line))
+			}
+		}
+		for _, r := range app.RunTargets[fp] {
+			all = append(all, fmt.Sprintf("run %s %d", r.Name, r.Line))
+		}
+		for _, s := range app.Index.ByFile[fp] {
+			all = append(all, fmt.Sprintf("%s %d", s.Name, s.Line))
+		}
+		for line, sign := range app.GitSigns[fp] {
+			all = append(all, fmt.Sprintf("sign %d at %d", sign, line))
+		}
+		slices.Sort(all)
+		return strings.Join(all, ", ")
+	}
+	const at8 = "error 8, helper 3, main 7, run main 7, sign 2 at 8"
+	if !pumpUntil(app, func() bool { return found() == at8 }) {
+		t.Fatalf("at first: %s", found())
+	}
+
+	heavy(t)
+	app.heavyFiles = map[string]bool{fp: true} // as a key that took too long leaves it
+	buf.Cursor = editor.Pos{Line: 5}
+	app.HandleKey("O") // a new line 6, above main
+	if app.analysisPending != fp {
+		t.Fatal("the analysis was not put off")
+	}
+	if got, want := found(), "error 9, helper 3, main 8, run main 8, sign 2 at 9"; got != want {
+		t.Fatalf("with a new line above:\n got %s\nwant %s", got, want)
+	}
+	app.HandleKey("x") // a key that changes a line where it is moves nothing
+	if got, want := found(), "error 9, helper 3, main 8, run main 8, sign 2 at 9"; got != want {
+		t.Fatalf("after a letter: %s", got)
+	}
+	app.HandleKey("\x7f")
+	app.HandleKey("\x7f") // the new line is joined to the one before: as it was
+	if len(buf.Lines) != 10 || app.analysisPending != fp {
+		t.Fatalf("%d lines, analysis pending for %q", len(buf.Lines), app.analysisPending)
+	}
+	if got := found(); got != at8 {
+		t.Fatalf("with the line taken back:\n got %s\nwant %s", got, at8)
+	}
+	// The analysis, when it comes, finds the same.
+	app.HandleKey("\x1b")
+	app.settleAnalysis()
+	if !pumpUntil(app, func() bool { return found() == at8 }) {
+		t.Fatalf("after the analysis: %s", found())
+	}
+}
+
+// The problems of a Go package that is checked in the background stay with their lines until
+// the check answers: an error was underlined one line off while one typed new lines above it.
+func TestProblemsOfASlowPackageMoveWithTheirLines(t *testing.T) {
+	was := slowGoCheck
+	slowGoCheck = 0
+	t.Cleanup(func() { slowGoCheck = was })
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	if err := os.WriteFile(fp, []byte("package main\n\nfunc main() {\n\t_ = missing\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	app.OpenFile(fp)
+	errorAt := func() int {
+		for _, d := range app.Diagnostics[fp] {
+			if d.Severity == analysis.SevError {
+				return d.Line
+			}
+		}
+		return 0
+	}
+	if !pumpUntil(app, func() bool { return errorAt() == 4 && app.slowGoDirs[root] }) {
+		t.Fatalf("at first: an error at line %d, the package slow: %v", errorAt(), app.slowGoDirs[root])
+	}
+	app.ActiveBuffer().Cursor = editor.Pos{Line: 1}
+	app.HandleKey("O")
+	if got := errorAt(); got != 5 {
+		t.Fatalf("with a new line above, before the check answers: the error is at line %d", got)
+	}
+	for _, r := range "// a note" {
+		app.HandleKey(string(r))
+	}
+	app.HandleKey("\r")
+	if got := errorAt(); got != 6 {
+		t.Fatalf("with two new lines above: the error is at line %d", got)
+	}
+	time.Sleep(2 * goCheckDebounce)
+	if !pumpUntil(app, func() bool { return errorAt() == 6 }) || app.panicCount != 0 {
+		t.Fatalf("after the check: the error is at line %d", errorAt())
 	}
 }

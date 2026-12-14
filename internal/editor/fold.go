@@ -255,6 +255,12 @@ func (b *Buffer) KeepFolds() {
 // from 0. What is the same at the start and at the end of the file did not change; of what is
 // between, a line is where its text is now, if that is in one place, or else as far in as it was.
 func MovedLine(i int, before, now []string) (int, bool) {
+	return Moved(before, now)(i)
+}
+
+// Moved is MovedLine for many lines of one edit: what is the same at the start and at the end
+// of the file is looked for once.
+func Moved(before, now []string) func(i int) (int, bool) {
 	head := 0
 	for head < len(before) && head < len(now) && before[head] == now[head] {
 		head++
@@ -264,22 +270,24 @@ func MovedLine(i int, before, now []string) (int, bool) {
 		tail++
 	}
 	removed, added := len(before)-head-tail, len(now)-head-tail
-	switch {
-	case i < head || i >= len(before):
-		return i, i < len(now)
-	case i >= head+removed:
-		return i + added - removed, true
-	case added == 0:
-		return 0, false
-	}
-	text, at, places := strings.TrimSpace(before[i]), 0, 0
-	for j := head; j < head+added && text != ""; j++ {
-		if strings.TrimSpace(now[j]) == text {
-			at, places = j, places+1
+	return func(i int) (int, bool) {
+		switch {
+		case i < head || i >= len(before):
+			return i, i < len(now)
+		case i >= head+removed:
+			return i + added - removed, true
+		case added == 0:
+			return 0, false
 		}
+		text, at, places := strings.TrimSpace(before[i]), 0, 0
+		for j := head; j < head+added && text != ""; j++ {
+			if strings.TrimSpace(now[j]) == text {
+				at, places = j, places+1
+			}
+		}
+		if places == 1 {
+			return at, true
+		}
+		return head + min(i-head, added-1), true
 	}
-	if places == 1 {
-		return at, true
-	}
-	return head + min(i-head, added-1), true
 }

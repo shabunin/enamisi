@@ -202,6 +202,16 @@ func (b *Buffer) ContentJoined() bool {
 	return b.joinedOf != nil && slices.Equal(b.Lines, b.joinedOf)
 }
 
+// LinesRead returns the lines as they are now in a slice that is never written to again, if
+// Content has joined them as they are now, and nil if not. It costs nothing: it is the copy
+// that Content keeps to tell whether the lines changed.
+func (b *Buffer) LinesRead() []string {
+	if b.ContentJoined() {
+		return b.joinedOf
+	}
+	return nil
+}
+
 // Clamp keeps cursor inside valid buffer bounds and aligned to a UTF-8 rune boundary.
 func (b *Buffer) Clamp() {
 	if len(b.Lines) == 0 {
