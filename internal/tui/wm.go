@@ -25,8 +25,9 @@ func parseEditorPaneID(paneID string) (int, bool) {
 	return id, true
 }
 
-// ensureWM initializes the unified tiling window manager tree covering Sidebar,
-// Editor split windows, Bottom drawer, and Background Tasks pane.
+// ensureWM makes the layout that the editor starts with, if there is none: the Project and Git
+// panels in a tabbed group at the left, the editor beside them, and the tools in a tabbed group
+// under both.
 func (a *App) ensureWM() {
 	if a.EditorWins == nil {
 		a.EditorWins = make(map[int]*EditorWindow)
@@ -37,16 +38,10 @@ func (a *App) ensureWM() {
 	win := a.ensureWinTree()
 	a.EditorWins[win.ID] = win
 
-	body := a.workspaceArea()
-	tree := ui.NewWMTree(body)
+	tree := a.newWMTree()
 	top := tree.NewContainer(tree.Root, ui.WMLayoutSplitH, 0.64)
 	if a.SidebarVisible {
-		tree.AddLeafDirect(top, ui.WMPane{
-			ID:       "sidebar",
-			Kind:     "sidebar",
-			Title:    "Explorer",
-			Closable: true,
-		}, 0.22)
+		a.addGroup(tree, top, sideKinds, 0.22)
 	}
 	edTitle := "Editor"
 	if win.FilePath != "" {
@@ -59,12 +54,12 @@ func (a *App) ensureWM() {
 		Closable: true,
 	}, 0.78)
 	if a.BottomVisible {
-		tree.AddLeafDirect(tree.Root, ui.WMPane{
-			ID:       "bottom",
-			Kind:     "bottom",
-			Title:    strings.ToUpper(a.BottomTab),
-			Closable: true,
-		}, 0.36)
+		a.addGroup(tree, tree.Root, bottomTabOrder, 0.36)
+	}
+	for _, kind := range []string{sideKindOf(a.SidebarTab), a.BottomTab} {
+		if n := tree.FindByPaneID(kind); n != nil {
+			tree.Raise(n)
+		}
 	}
 	tree.Focus(edLeaf)
 	a.WM = tree
@@ -132,10 +127,12 @@ func (a *App) OpenEditorWindow(fp string) *EditorWindow {
 	}
 
 	var node *ui.WMNode
-	if sb := a.WM.FindByPaneID("sidebar"); sb != nil && !a.WM.IsFloating(sb) {
-		node = a.WM.OpenSplit(sb, ui.WMLayoutSplitH, pane, 0.78)
-	} else if bot := a.WM.FindByPaneID("bottom"); bot != nil && !a.WM.IsFloating(bot) {
-		node = a.WM.OpenSplit(bot, ui.WMLayoutSplitV, pane, 0.64)
+	// Beside the panels, not in a group of them: at the right of Project and Git, or else above
+	// the tools.
+	if sb := a.tiledPanel(sideKinds); sb != nil {
+		node = a.WM.OpenSplit(groupOf(sb), ui.WMLayoutSplitH, pane, 0.78)
+	} else if bot := a.tiledPanel(bottomTabOrder); bot != nil {
+		node = a.WM.OpenSplit(groupOf(bot), ui.WMLayoutSplitV, pane, 0.64)
 		// Place editor above bottom window
 		if node != nil && node.Parent != nil && len(node.Parent.Nodes) == 2 {
 			node.Parent.Nodes[0], node.Parent.Nodes[1] = node.Parent.Nodes[1], node.Parent.Nodes[0]
@@ -163,12 +160,16 @@ func (a *App) findWindowByPaneID(paneID string) *EditorWindow {
 func (a *App) activeWMNode() *ui.WMNode {
 	a.ensureWM()
 	switch a.Focus {
-	case "explorer", "outline", "git":
-		if n := a.WM.FindByPaneID("sidebar"); n != nil {
+	case "explorer", "outline":
+		if n := a.WM.FindByPaneID("project"); n != nil {
+			return n
+		}
+	case "git":
+		if n := a.WM.FindByPaneID("git"); n != nil {
 			return n
 		}
 	case "bottom":
-		if n := a.WM.FindByPaneID("bottom"); n != nil {
+		if n := a.WM.FindByPaneID(a.BottomTab); n != nil {
 			return n
 		}
 	case "tasks":
@@ -202,77 +203,33 @@ func (a *App) focusWMNode(n *ui.WMNode) {
 	if fs := a.WM.Fullscreen(); fs == nil {
 		a.MaximizedPanel = ""
 	}
-	switch n.Pane.Kind {
-	case "sidebar":
-		a.SidebarVisible = true
-		if a.SidebarTab == "git" {
-			a.Focus = "git"
-		} else {
+	switch kind := n.Pane.Kind; {
+	case kind == "project":
+		a.SidebarVisible, a.SidebarTab = true, "project"
+		if a.Focus != "outline" {
 			a.Focus = "explorer"
 			a.ensureExplorerVisible()
 		}
-	case "bottom":
-		a.BottomVisible = true
-		a.Focus = "bottom"
-	case "tasks":
+	case kind == "git":
+		a.SidebarVisible, a.SidebarTab, a.Focus = true, "git", "git"
+	case isToolKind(kind):
+		a.BottomVisible, a.BottomTab, a.Focus = true, kind, "bottom"
+		switch kind {
+		case "problems":
+			a.ensureProblemsVisible()
+		case "terminal":
+			a.ensureTerminal()
+		}
+	case kind == "tasks":
 		a.TasksOpen = true
 		a.Focus = "tasks"
-	case "editor":
+	case kind == "editor":
 		if id, ok := parseEditorPaneID(n.Pane.ID); ok {
 			a.FocusWindow(id)
 			return
 		}
 		a.Focus = "editor"
 	}
-}
-
-func (a *App) insertSidebarIntoWM() {
-	if a.WM.FindByPaneID("sidebar") != nil {
-		return
-	}
-	pane := ui.WMPane{ID: "sidebar", Kind: "sidebar", Title: "Explorer", Closable: true}
-	// Prefer inserting on the left of the top horizontal split containing the active editor
-	if ed := a.WM.FindByPaneID(editorPaneID(a.ActiveWinID)); ed != nil && ed.Parent != nil {
-		p := ed.Parent
-		if p.Layout == ui.WMLayoutSplitH {
-			n := a.WM.AddLeafDirect(p, pane, 0.22)
-			// Move to leftmost slot in p.Nodes
-			if len(p.Nodes) > 1 {
-				copy(p.Nodes[1:], p.Nodes[:len(p.Nodes)-1])
-				p.Nodes[0] = n
-			}
-			// Rebalance shares
-			rem := 0.78
-			sum := 0.0
-			for _, c := range p.Nodes[1:] {
-				sum += c.Percent
-			}
-			for _, c := range p.Nodes[1:] {
-				if sum > 0 {
-					c.Percent = (c.Percent / sum) * rem
-				}
-			}
-			return
-		}
-	}
-	ed := a.WM.FindByPaneID(editorPaneID(a.ActiveWinID))
-	if ed != nil {
-		n := a.WM.OpenSplit(ed, ui.WMLayoutSplitH, pane, 0.22)
-		// Put sidebar to the left of editor
-		if n != nil && n.Parent != nil && len(n.Parent.Nodes) == 2 {
-			n.Parent.Nodes[0], n.Parent.Nodes[1] = n.Parent.Nodes[1], n.Parent.Nodes[0]
-		}
-		return
-	}
-	a.WM.Open(pane)
-}
-
-func (a *App) insertBottomIntoWM() {
-	if a.WM.FindByPaneID("bottom") != nil {
-		return
-	}
-	pane := ui.WMPane{ID: "bottom", Kind: "bottom", Title: strings.ToUpper(a.BottomTab), Closable: true}
-	a.WM.OpenSplit(a.WM.Root, ui.WMLayoutSplitV, pane, 0.36)
 }
 
 func (a *App) insertTasksIntoWM() *ui.WMNode {
@@ -287,8 +244,8 @@ func (a *App) insertTasksIntoWM() *ui.WMNode {
 	}
 	// If bottom drawer is visible and terminal is roomy, tile Tasks beside it (SplitH);
 	// otherwise open Tasks in a bottom horizontal strip (SplitV) under the workspace.
-	if bot := a.WM.FindByPaneID("bottom"); bot != nil && a.Cols >= 92 && !a.WM.IsFloating(bot) {
-		return a.WM.OpenSplit(bot, ui.WMLayoutSplitH, pane, 0.44)
+	if tools := a.panesOf(bottomTabOrder); len(tools) > 0 && a.Cols >= 92 && !a.WM.IsFloating(tools[0]) {
+		return a.WM.OpenSplit(groupOf(tools[0]), ui.WMLayoutSplitH, pane, 0.44) // beside the group, not in it
 	}
 	return a.WM.OpenSplit(a.WM.Root, ui.WMLayoutSplitV, pane, 0.34)
 }
@@ -299,19 +256,16 @@ func (a *App) syncWMLayout() {
 	a.ensureWM()
 	bodyArea := a.workspaceArea()
 
-	// 1. Sync panel presence in WM tree
-	wantSidebar := a.SidebarVisible && a.Cols >= 72
-	if wantSidebar {
-		a.insertSidebarIntoWM()
-	} else if sb := a.WM.FindByPaneID("sidebar"); sb != nil {
-		a.WM.Remove(sb)
+	// 1. The panels that are wanted are there, in front of their groups, and the others not
+	if a.SidebarVisible && a.Cols >= 72 {
+		a.ensurePanel(sideKindOf(a.SidebarTab))
+	} else {
+		a.removePanels(sideKinds)
 	}
-
-	wantBottom := a.BottomVisible && a.Rows >= 20
-	if wantBottom {
-		a.insertBottomIntoWM()
-	} else if bot := a.WM.FindByPaneID("bottom"); bot != nil {
-		a.WM.Remove(bot)
+	if a.BottomVisible && a.Rows >= 20 {
+		a.ensurePanel(a.BottomTab)
+	} else {
+		a.removePanels(bottomTabOrder)
 	}
 
 	if a.TasksOpen {
@@ -327,9 +281,9 @@ func (a *App) syncWMLayout() {
 		var target *ui.WMNode
 		switch a.MaximizedPanel {
 		case "explorer", "outline", "git", "sidebar":
-			target = a.WM.FindByPaneID("sidebar")
+			target = a.WM.FindByPaneID(sideKindOf(a.SidebarTab))
 		case "bottom":
-			target = a.WM.FindByPaneID("bottom")
+			target = a.WM.FindByPaneID(a.BottomTab)
 		case "tasks":
 			target = a.WM.FindByPaneID("tasks")
 		case "editor":
@@ -355,13 +309,9 @@ func (a *App) syncWMLayout() {
 	}
 
 	// 4. Refresh live titles on all leaves (shown in Tabbed/Stacked i3 headers)
-	if a.SidebarTab == "git" {
-		a.WM.UpdateTitle("sidebar", "Git")
-	} else {
-		a.WM.UpdateTitle("sidebar", "Explorer")
+	for _, kind := range append(append([]string{"tasks"}, sideKinds...), bottomTabOrder...) {
+		a.WM.UpdateTitle(kind, a.panelTitle(kind))
 	}
-	a.WM.UpdateTitle("bottom", strings.ToUpper(a.BottomTab))
-	a.WM.UpdateTitle("tasks", fmt.Sprintf("Tasks(%d)", a.ActiveTaskCount()))
 	for _, edNode := range a.WM.FindByKind("editor") {
 		if win := a.findWindowByPaneID(edNode.Pane.ID); win != nil && win.FilePath != "" {
 			a.WM.UpdateTitle(edNode.Pane.ID, path.Base(win.FilePath))
@@ -378,11 +328,24 @@ func (a *App) syncWMLayout() {
 		HeaderRow: 0,
 		StatusRow: a.Rows - 1,
 	}
-	if sb := a.WM.FindByPaneID("sidebar"); sb != nil && sb.Visible {
+	// The sidebar and the bottom panel of before are the panes of the panels that are wanted,
+	// or else one of their groups that is shown.
+	shownOf := func(want string, kinds []string) *ui.WMNode {
+		if n := a.WM.FindByPaneID(want); n != nil && n.Visible {
+			return n
+		}
+		for _, n := range a.panesOf(kinds) {
+			if n.Visible {
+				return n
+			}
+		}
+		return nil
+	}
+	if sb := shownOf(sideKindOf(a.SidebarTab), sideKinds); sb != nil {
 		l.SidebarVisible = true
 		l.SidebarRect = sb.WinRect
 	}
-	if bot := a.WM.FindByPaneID("bottom"); bot != nil && bot.Visible {
+	if bot := shownOf(a.BottomTab, bottomTabOrder); bot != nil {
 		l.BottomVisible = true
 		l.BottomRect = bot.WinRect
 	}
@@ -481,6 +444,11 @@ func (a *App) WMToggleFloating(paneID string) {
 // WMClosePane closes a pane by ID (or the focused pane if paneID == "").
 func (a *App) WMClosePane(paneID string) bool {
 	a.ensureWM()
+	// What is worked in is focused in the tree as well, before a pane is taken away: the focus
+	// goes on there, and not to the pane next to the one that is closed.
+	if cur := a.activeWMNode(); cur != nil && cur.Leaf() && a.WM.Focused() != cur {
+		a.WM.Focus(cur)
+	}
 	var target *ui.WMNode
 	if paneID != "" {
 		target = a.WM.FindByPaneID(paneID)
@@ -500,23 +468,15 @@ func (a *App) WMClosePane(paneID string) bool {
 		a.syncFocusFromWM()
 		a.StatusMsg = "Closed Tasks pane"
 		return true
-	case "sidebar":
-		a.SidebarVisible = false
-		if a.MaximizedPanel == "explorer" {
+	case "project", "git", "problems", "debugger", "profiler", "tests", "terminal", "output":
+		kind, group := target.Pane.Kind, target.Parent
+		if a.MaximizedPanel != "" && a.WM.Fullscreen() == target {
 			a.MaximizedPanel = ""
 		}
 		a.WM.Remove(target)
+		a.panelClosed(kind, group)
 		a.syncFocusFromWM()
-		a.StatusMsg = "Closed Sidebar pane (:sidebar to reopen)"
-		return true
-	case "bottom":
-		a.BottomVisible = false
-		if a.MaximizedPanel == "bottom" {
-			a.MaximizedPanel = ""
-		}
-		a.WM.Remove(target)
-		a.syncFocusFromWM()
-		a.StatusMsg = "Closed Bottom pane (:bottom to reopen)"
+		a.StatusMsg = fmt.Sprintf("Closed %s (Space l opens it again)", a.panelTitle(kind))
 		return true
 	case "editor":
 		if id, ok := parseEditorPaneID(target.Pane.ID); ok {

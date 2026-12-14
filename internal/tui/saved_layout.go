@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"charm-ide/internal/editor"
@@ -48,7 +49,7 @@ type savedNode struct {
 	Percent float64     `json:"percent,omitempty"`
 	Nodes   []savedNode `json:"nodes,omitempty"`
 
-	Pane    string `json:"pane,omitempty"` // sidebar, bottom, tasks or editor
+	Pane    string `json:"pane,omitempty"` // project, git, a tool (problems, terminal...), tasks or editor; sidebar and bottom of before
 	File    string `json:"file,omitempty"` // of an editor: from the folder of the project
 	Line    int    `json:"line,omitempty"` // from 1
 	Col     int    `json:"col,omitempty"`
@@ -199,21 +200,45 @@ func (a *App) applyLayout(layout savedLayout) error {
 	var built []*workspace
 	for _, sw := range layout.Workspaces {
 		ws := &workspace{name: sw.Name, sidebar: sw.Sidebar, bottom: sw.Bottom, tasks: sw.Tasks, wins: map[int]*EditorWindow{}, wmInit: true, focus: "editor"}
-		tree := ui.NewWMTree(body)
+		tree := a.newWMTree()
+		tree.Area = body
 		seen := map[string]bool{}
 		var focused *ui.WMNode
 		// leaf makes the pane of a saved one, or none if it is of no use: one that is
 		// there already, or of a kind that is not known.
 		leaf := func(sn savedNode, parent *ui.WMNode) *ui.WMNode {
 			pane := ui.WMPane{ID: sn.Pane, Kind: sn.Pane, Closable: true}
-			switch sn.Pane {
-			case "sidebar", "bottom", "tasks":
-				if seen[sn.Pane] {
+			switch kind := sn.Pane; {
+			case kind == "sidebar" || kind == "bottom":
+				// A layout of before the panels were panes: its sidebar is the group of Project
+				// and Git, and its bottom panel the group of the tools.
+				kinds := sideKinds
+				if kind == "bottom" {
+					kinds = bottomTabOrder
+				}
+				var fresh []string
+				for _, k := range kinds {
+					if !seen[k] {
+						seen[k] = true
+						fresh = append(fresh, k)
+					}
+				}
+				if len(fresh) == 0 {
 					return nil
 				}
-				seen[sn.Pane] = true
-				pane.Title = strings.ToUpper(sn.Pane[:1]) + sn.Pane[1:]
-			case "editor":
+				g := a.addGroup(tree, parent, fresh, sn.Percent)
+				n := g.Nodes[0]
+				if sn.Focused {
+					focused = n
+				}
+				return n
+			case kind == "tasks" || isSideKind(kind) || isToolKind(kind):
+				if seen[kind] {
+					return nil
+				}
+				seen[kind] = true
+				pane = a.panelPane(kind)
+			case kind == "editor":
 				fp := fallback
 				if sn.File != "" {
 					if p := filepath.Join(a.ProjectRoot, filepath.FromSlash(sn.File)); filepath.IsLocal(filepath.FromSlash(sn.File)) && a.FS.Exists(p) && !a.FS.IsDir(p) {
@@ -292,10 +317,12 @@ func (a *App) applyLayout(layout savedLayout) error {
 		case "editor":
 			ws.activeWin, _ = parseEditorPaneID(focused.Pane.ID)
 			ws.activeFile = ws.wins[ws.activeWin].FilePath
-		case "sidebar":
+		case "project":
 			ws.focus = "explorer"
-		default:
+		case "git", "tasks":
 			ws.focus = focused.Pane.Kind
+		default:
+			ws.focus = "bottom"
 		}
 		if ws.activeWin == 0 { // the window to work in when the editor is gone to
 			for id, win := range ws.wins {
@@ -305,7 +332,9 @@ func (a *App) applyLayout(layout savedLayout) error {
 			}
 		}
 		// What is there says what is shown: a pane is not said to be shown and not there.
-		ws.sidebar, ws.bottom, ws.tasks = ws.sidebar || seen["sidebar"], ws.bottom || seen["bottom"], seen["tasks"]
+		ws.sidebar = ws.sidebar || slices.ContainsFunc(sideKinds, func(k string) bool { return seen[k] })
+		ws.bottom = ws.bottom || slices.ContainsFunc(bottomTabOrder, func(k string) bool { return seen[k] })
+		ws.tasks = seen["tasks"]
 		switch sw.Maximized {
 		case "explorer", "bottom", "tasks", "editor":
 			ws.maximized = sw.Maximized

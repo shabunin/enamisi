@@ -72,20 +72,24 @@ func (a *App) composeTiledCanvas() *ui.Canvas {
 			canvas.FillRect(node.WinRect, bg)
 		}
 		var lines []string
-		switch node.Pane.Kind {
-		case "sidebar":
-			lines = a.renderSidebar(node.WinRect)
-		case "bottom":
-			lines = a.renderBottomPanel(node.WinRect)
-		case "tasks":
+		a.drawing = node
+		switch kind := node.Pane.Kind; {
+		case kind == "project":
+			lines = a.renderProjectPane(node.WinRect)
+		case kind == "git":
+			lines = a.renderGitSidebar(node.WinRect)
+		case isToolKind(kind):
+			lines = a.renderToolPane(kind, node.WinRect)
+		case kind == "tasks":
 			lines = a.renderTasksPane(node.WinRect)
-		case "editor":
+		case kind == "editor":
 			if win := a.findWindowByPaneID(node.Pane.ID); win != nil {
 				win.Rect = node.WinRect
 				winIdx := a.windowDisplayIndex(win.ID)
 				lines = a.renderWindowPane(win, winIdx, totalWins)
 			}
 		}
+		a.drawing = nil
 		canvas.Blit(node.WinRect, lines, bg)
 		if isFloat && node.WinRect.W >= 6 && node.WinRect.H >= 4 {
 			// Subtle mouse resize grip in bottom-right corner of floating windows
@@ -276,10 +280,7 @@ func (a *App) renderHeaderBar() string {
 	return FitANSI(b.String(), a.Cols)
 }
 
-func (a *App) renderSidebar(r Rect) []string {
-	if a.SidebarTab == "git" {
-		return a.renderGitSidebar(r)
-	}
+func (a *App) renderProjectPane(r Rect) []string {
 	th := currentTheme()
 	border := th.BorderInactive
 	if a.Focus == "explorer" || a.Focus == "outline" {
@@ -289,8 +290,11 @@ func (a *App) renderSidebar(r Rect) []string {
 			border = th.BorderActive
 		}
 	}
-	title := a.renderSidebarHeaderTabs(r, "project")
-	rightCtrl := a.windowRightControls("explorer", "explorer", "wm-close", "sidebar", r.Y, r.X, r.W)
+	rightCtrl := a.windowRightControls("explorer", "project", "wm-close", "project", r.Y, r.X, r.W)
+	end := r.X + r.W - 3 - ui.VisibleWidth(rightCtrl)
+	title := a.paneTitle(r, end, func() string {
+		return a.ownTitle(r, "project", "explorer", a.Focus == "explorer" || a.Focus == "outline", end)
+	})
 	lines := make([]string, r.H)
 	lines[0] = ui.BoxTopWithRight(title, rightCtrl, r.W, border)
 
@@ -710,55 +714,22 @@ func (a *App) renderZenStatusBar() string {
 	return FitANSI(leftPad+left+strings.Repeat(" ", gap)+right, a.Cols)
 }
 
-func (a *App) renderBottomPanel(r Rect) []string {
+// renderToolPane draws the pane of a tool: Problems, Debugger, Profiler, Tests, Terminal or Output.
+func (a *App) renderToolPane(kind string, r Rect) []string {
+	focused := a.Focus == "bottom" && a.BottomTab == kind
 	border := "\x1b[38;5;240m"
-	if a.Focus == "bottom" {
+	if focused {
 		if a.isWindowMode() {
 			border = "\x1b[38;5;81m"
 		} else {
 			border = "\x1b[38;5;141m"
 		}
 	}
-
-	// Build clickable bottom tab header via ui.RenderTabBar
-	probCount := a.problemCount()
-	rawTabs := []struct {
-		id    string
-		label string
-	}{
-		{"problems", fmt.Sprintf("Problems(%d)", probCount)},
-		{"debugger", "Debugger"},
-		{"profiler", "Profiler/Flame"},
-		{"tests", "Tests/Bench/Race"},
-		{"terminal", "Terminal"},
-		{"output", "Output"},
-	}
-
-	var tabItems []ui.TabItem
-	for _, tb := range rawTabs {
-		hintLbl, hinted := a.uiHintFor("bottom-tab", tb.id)
-		hintBadge := ""
-		// When maximized (r.Y <= 1), there is no border row above for ▼, so render the badge inline!
-		if hinted && r.Y <= 1 {
-			hintBadge = a.formatHintBadge(hintLbl, false)
-		}
-		tabItems = append(tabItems, ui.TabItem{
-			ID:          tb.id,
-			Label:       tb.label,
-			Kind:        "bottom-tab",
-			Active:      a.BottomTab == tb.id,
-			Focused:     true,
-			Hinted:      hinted,
-			HintBadge:   hintBadge,
-			ActiveStyle: ui.VariantANSI(ui.VariantPrimary),
-			IdleStyle:   "\x1b[38;5;248m",
-		})
-	}
-	tabBarStr, _ := ui.RenderTabBar(r.Y, r.X+2, r.X+r.W-10, tabItems, " ", a.addHitbox)
-
 	lines := make([]string, r.H)
-	rightCtrl := a.windowRightControls("bottom", "bottom", "wm-close", "bottom", r.Y, r.X, r.W)
-	lines[0] = ui.BoxTopWithRight(tabBarStr, rightCtrl, r.W, border)
+	rightCtrl := a.windowRightControls("bottom", kind, "wm-close", kind, r.Y, r.X, r.W)
+	end := r.X + r.W - 3 - ui.VisibleWidth(rightCtrl)
+	title := a.paneTitle(r, end, func() string { return a.ownTitle(r, kind, kind, focused, end) })
+	lines[0] = ui.BoxTopWithRight(title, rightCtrl, r.W, border)
 	if r.H < 2 {
 		return lines
 	}
@@ -768,7 +739,7 @@ func (a *App) renderBottomPanel(r Rect) []string {
 	var body []string
 	bottomFooter := ""
 
-	switch a.BottomTab {
+	switch kind {
 	case "problems":
 		body, bottomFooter = a.renderProblemsBody(r.Y+1, r.X+1, innerW, innerH)
 	case "debugger":
@@ -783,7 +754,7 @@ func (a *App) renderBottomPanel(r Rect) []string {
 		}
 		body, bottomFooter = a.renderPane(a.shellPane, r.Y+1, r.X+1, innerW, innerH)
 	default:
-		if p := a.bottomPane(); p != nil {
+		if p := a.paneOfTool(kind); p != nil {
 			banner := " \x1b[38;5;245mThe program that is being debugged\x1b[0m"
 			if p == a.runPane {
 				banner = a.renderBgJobPanelBanner(a.activeBgJob(a.runKind))
@@ -811,7 +782,7 @@ func (a *App) renderBottomPanel(r Rect) []string {
 		}
 	}
 
-	if bottomFooter == "" && a.Focus == "bottom" && a.bottomPane() == nil {
+	if bottomFooter == "" && focused && a.paneOfTool(kind) == nil {
 		bottomFooter = " \x1b[38;5;245mj/k scroll · [/] tabs · m max · Esc editor\x1b[0m "
 	}
 

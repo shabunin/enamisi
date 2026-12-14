@@ -976,13 +976,13 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 		t.Fatalf("expected f to activate Jump Hints, got %q", app.Overlay)
 	}
 	required := []string{
-		"panel-focus|explorer",
+		"wm-focus|project",
 		"panel-focus|outline",
 		"panel-focus|editor",
-		"panel-max|explorer",
+		"panel-max|project",
 		"panel-max|editor",
-		"panel-max|bottom",
-		"bottom-tab|problems",
+		"panel-max|terminal",
+		"wm-focus|problems",
 	}
 	for _, p := range required {
 		if findHint(p) == "" {
@@ -991,7 +991,7 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 	}
 
 	// Switch to Problems purely via f hint, then verify f exposes problem|0!
-	probTabLbl := findHint("bottom-tab|problems")
+	probTabLbl := findHint("wm-focus|problems")
 	typeStr(probTabLbl)
 	if app.Focus != "bottom" || app.BottomTab != "problems" {
 		t.Fatalf("expected f hint %q to focus problems tab, got focus=%q tab=%q", probTabLbl, app.Focus, app.BottomTab)
@@ -1002,7 +1002,7 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 	}
 
 	// Focus Explorer purely via f hint (no Space, no Tab)
-	expLbl := findHint("panel-focus|explorer")
+	expLbl := findHint("wm-focus|project")
 	typeStr(expLbl)
 	if app.Focus != "explorer" {
 		t.Fatalf("expected typing f hint %q to focus explorer, got %q", expLbl, app.Focus)
@@ -1021,7 +1021,7 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 
 	// From inside Outline, press f and maximize Bottom Panel via panel-max|bottom!
 	app.HandleKey("f")
-	maxBotLbl := findHint("panel-max|bottom")
+	maxBotLbl := findHint("panel-max|problems")
 	if maxBotLbl == "" {
 		t.Fatalf("expected panel-max|bottom hint")
 	}
@@ -1037,7 +1037,7 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 			t.Fatalf("expected zero phantom code/line hints while bottom panel is maximized, got %+v", target)
 		}
 	}
-	unmaxLbl := findHint("panel-max|bottom")
+	unmaxLbl := findHint("panel-max|problems")
 	if unmaxLbl == "" {
 		t.Fatalf("expected panel-max|bottom hint while maximized so user can restore with f")
 	}
@@ -1049,7 +1049,7 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 	// Verify F on panel-focus|explorer matches f behavior (focuses explorer cleanly)!
 	_ = app.RenderFrame()
 	app.HandleKey("F")
-	expActLbl := findHint("panel-focus|explorer")
+	expActLbl := findHint("wm-focus|project")
 	if expActLbl == "" {
 		t.Fatalf("expected F hints to include panel-focus|explorer")
 	}
@@ -1062,10 +1062,10 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 	_ = app.RenderFrame()
 	var expFocusHB, expMaxHB tui.Hitbox
 	for _, hb := range app.Hitboxes {
-		if hb.Kind == "panel-focus" && hb.Payload == "explorer" {
+		if hb.Kind == "wm-focus" && hb.Payload == "project" {
 			expFocusHB = hb
 		}
-		if hb.Kind == "panel-max" && hb.Payload == "explorer" {
+		if hb.Kind == "panel-max" && hb.Payload == "project" {
 			expMaxHB = hb
 		}
 	}
@@ -1724,7 +1724,7 @@ func TestNoAutoRunProfilerOrTestsAndCommandHelpShown(t *testing.T) {
 	// 2. Click tests bottom tab hitbox -> must NOT start any background job
 	var testsTabHB *tui.Hitbox
 	for i := range app.Hitboxes {
-		if app.Hitboxes[i].Kind == "bottom-tab" && app.Hitboxes[i].Payload == "tests" {
+		if app.Hitboxes[i].Kind == "wm-focus" && app.Hitboxes[i].Payload == "tests" {
 			testsTabHB = &app.Hitboxes[i]
 			break
 		}
@@ -1997,12 +1997,12 @@ func TestEveryWindowClosableAndMouseDragResize(t *testing.T) {
 	// 1. Verify EVERY window has both a clickable close [×] button and maximize [⤢] button
 	edWinID := strconv.Itoa(app.ActiveWinID)
 	required := [][2]string{
-		{"wm-close", "sidebar"},
-		{"panel-max", "explorer"},
+		{"wm-close", "project"},
+		{"panel-max", "project"},
 		{"win-close", edWinID},
 		{"panel-max", "editor"},
-		{"wm-close", "bottom"},
-		{"panel-max", "bottom"},
+		{"wm-close", app.BottomTab},
+		{"panel-max", app.BottomTab},
 		{"wm-close", "tasks"},
 		{"panel-max", "tasks"},
 	}
@@ -2063,8 +2063,20 @@ func TestEveryWindowClosableAndMouseDragResize(t *testing.T) {
 		app.HandleMouse("click", hb.ColStart, hb.Row, false)
 	}
 	clickClose("wm-close", "tasks")
-	clickClose("wm-close", "sidebar")
-	clickClose("wm-close", "bottom")
+	// Each panel is a pane: close the one that is shown until none is left.
+	for i := 0; i < 20; i++ {
+		var shown string
+		for _, n := range app.WM.Leaves() {
+			if n.Visible && n.Pane.Kind != "editor" {
+				shown = n.Pane.ID
+				break
+			}
+		}
+		if shown == "" {
+			break
+		}
+		clickClose("wm-close", shown)
+	}
 	clickClose("win-close", edWinID)
 
 	emptyFrame := tui.StripANSI(app.RenderFrame())

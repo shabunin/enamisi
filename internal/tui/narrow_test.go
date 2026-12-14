@@ -91,7 +91,7 @@ func TestOneRowPanesAndGitShrinkDoNotPanic(t *testing.T) {
 	app.OutputLines = []string{"line 1", "line 2"}
 	for _, tab := range []string{"output", "debugger", "profiler", "tests", "problems", "terminal"} {
 		app.BottomTab = tab
-		lines := app.renderBottomPanel(Rect{X: 0, Y: 1, W: 80, H: 1})
+		lines := app.renderToolPane(tab, Rect{X: 0, Y: 1, W: 80, H: 1})
 		if len(lines) != 1 {
 			t.Errorf("bottom tab %q with H=1: got %d lines", tab, len(lines))
 		}

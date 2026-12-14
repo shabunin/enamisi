@@ -205,8 +205,9 @@ type App struct {
 	runProgram      string    // the target of the C project that the user runs and debugs
 	runKind         string    // the kind of its background job
 	leftTerminalAt  time.Time
-	leftTerminalTab string // the tab of the bottom panel that Ctrl+\ left: terminal or output
-	AutoStartShell  bool   // start the shell as soon as the Terminal tab shows
+	leftTerminalTab string     // the tab of the bottom panel that Ctrl+\ left: terminal or output
+	drawing         *ui.WMNode // the pane that is being drawn, whose title may be the tabs of its group
+	AutoStartShell  bool       // start the shell as soon as the Terminal tab shows
 	OutputLines     []string
 
 	// Persistent user & project settings + :settings modal state

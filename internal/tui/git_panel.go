@@ -1184,57 +1184,6 @@ func (a *App) gitZenSummary() string {
 
 // renderSidebarHeaderTabs builds the IntelliJ-style clickable [PROJECT] [⎇ GIT] tab header
 // for the left sidebar top border via the unified ui.RenderTabBar component.
-func (a *App) renderSidebarHeaderTabs(r Rect, activeTab string) string {
-	gitCount := ""
-	if a.Git.Status.InRepo && len(a.Git.Status.Files) > 0 {
-		gitCount = fmt.Sprintf("(%d)", len(a.Git.Status.Files))
-	}
-	avail := r.W - 8
-	projLbl := "PROJECT"
-	gitLbl := "⎇ GIT" + gitCount
-	if avail < len(projLbl)+len(gitLbl)+5 {
-		projLbl = "PROJ"
-	}
-
-	projHint, projHinted := a.uiHintFor("panel-focus", "explorer")
-	if projHinted {
-		projHint = a.formatHintBadge(projHint, false)
-	}
-	gitHint, gitHinted := a.uiHintFor("panel-focus", "git")
-	if gitHinted {
-		gitHint = a.formatHintBadge(gitHint, false)
-	}
-
-	projIdle := "\x1b[1;48;5;238;38;5;141m"
-	if activeTab == "git" {
-		projIdle = "\x1b[48;5;236;38;5;247m"
-	}
-	tabs := []ui.TabItem{
-		{
-			ID:        "explorer",
-			Label:     projLbl,
-			Kind:      "panel-focus",
-			Active:    activeTab != "git",
-			Focused:   a.Focus == "explorer" || a.Focus == "outline",
-			Hinted:    projHinted,
-			HintBadge: projHint,
-			IdleStyle: projIdle,
-		},
-		{
-			ID:        "git",
-			Label:     gitLbl,
-			Kind:      "panel-focus",
-			Active:    activeTab == "git",
-			Focused:   a.Focus == "git",
-			Hinted:    gitHinted,
-			HintBadge: gitHint,
-			IdleStyle: "\x1b[48;5;236;38;5;114m",
-		},
-	}
-	bar, _ := ui.RenderTabBar(r.Y, r.X+2, r.X+r.W-10, tabs, " ", a.addHitbox)
-	return bar
-}
-
 func (a *App) gitSectionSpecs(compact bool) []ui.SectionHeaderSpec {
 	chgTitle, brTitle, logTitle, stTitle := "CHANGES", "BRANCHES", "COMMITS", "STASHES"
 	if compact {
@@ -1356,8 +1305,9 @@ func (a *App) renderGitSidebar(r Rect) []string {
 	a.Git.DividerRow = 0
 	a.Git.SideBySideSplitCol = 0
 
-	title := a.renderSidebarHeaderTabs(r, "git")
-	rightCtrl := a.windowRightControls("explorer", "explorer", "wm-close", "sidebar", r.Y, r.X, r.W)
+	rightCtrl := a.windowRightControls("explorer", "git", "wm-close", "git", r.Y, r.X, r.W)
+	end := r.X + r.W - 3 - ui.VisibleWidth(rightCtrl)
+	title := a.paneTitle(r, end, func() string { return a.ownTitle(r, "git", "git", a.Focus == "git", end) })
 	lines := make([]string, r.H)
 	lines[0] = ui.BoxTopWithRight(title, rightCtrl, r.W, border)
 	if r.H < 2 {

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -371,10 +372,10 @@ func (a *App) ToggleMaximizePanel(target string) {
 		a.MaximizedPanel = ""
 		a.StatusMsg = "Restored split panel layout"
 		return
-	case "explorer", "sidebar", "files", "tree":
+	case "explorer", "sidebar", "files", "tree", "project":
 		group = "explorer"
 		a.SidebarVisible = true
-		if a.SidebarTab == "git" {
+		if t != "project" && a.SidebarTab == "git" {
 			a.Focus = "git"
 		} else {
 			a.SidebarTab = "project"
@@ -415,12 +416,12 @@ func (a *App) ToggleMaximizePanel(target string) {
 			a.FocusWindow(id)
 			group = "editor"
 		} else {
-			a.StatusMsg = "Usage: :max [explorer|outline|editor|bottom|tasks|problems|tests|terminal|output]"
+			a.StatusMsg = "Usage: :max [project|git|outline|editor|bottom|tasks|problems|debugger|profiler|tests|terminal|output]"
 			return
 		}
 	}
 
-	if a.MaximizedPanel == group && (t == "" || t == group || t == a.BottomTab || t == editorPaneID(a.ActiveWinID)) {
+	if a.MaximizedPanel == group && (t == "" || t == group || t == a.BottomTab || t == editorPaneID(a.ActiveWinID) || group == "explorer" && t == sideKindOf(a.SidebarTab)) {
 		a.MaximizedPanel = ""
 		a.StatusMsg = "Restored split panel layout"
 		return
@@ -450,7 +451,7 @@ func (a *App) ResizePanel(panel string, delta int) {
 	case "explorer", "outline", "sidebar", "git":
 		a.SidebarVisible = true
 		a.syncWMLayout()
-		sb := a.WM.FindByPaneID("sidebar")
+		sb := a.WM.FindByPaneID(sideKindOf(a.SidebarTab))
 		if delta == 0 {
 			a.SidebarWidth = 0
 			a.WM.Equalize()
@@ -470,7 +471,7 @@ func (a *App) ResizePanel(panel string, delta int) {
 	case "bottom", "problems", "tests", "debugger", "profiler", "terminal", "output":
 		a.BottomVisible = true
 		a.syncWMLayout()
-		bot := a.WM.FindByPaneID("bottom")
+		bot := a.WM.FindByPaneID(a.BottomTab)
 		if delta == 0 {
 			a.BottomHeight = 0
 			a.WM.Equalize()
@@ -577,10 +578,9 @@ func (a *App) scrollPanelAt(col, row, delta int) bool {
 					a.BgTasksIdx = clampInt(a.BgTasksIdx+delta, 0, total-1)
 				}
 				return true
-			case "sidebar":
-				if a.SidebarTab == "git" {
-					return a.scrollGitPanelAt(col, row, delta)
-				}
+			case "git":
+				return a.scrollGitPanelAt(col, row, delta)
+			case "project":
 				r := node.WinRect
 				fileSlots, outlineSlots := a.sidebarSlotCounts(r)
 				dividerRow := r.Y + 1 + fileSlots
@@ -596,7 +596,9 @@ func (a *App) scrollPanelAt(col, row, delta int) bool {
 				a.ExplorerScroll = clampInt(a.ExplorerScroll+delta, 0, maxScroll)
 				a.ExplorerIdx = clampInt(a.ExplorerIdx+delta, 0, maxInt(0, rows-1))
 				return true
-			case "bottom":
+			case "problems", "debugger", "profiler", "tests", "terminal", "output":
+				// The wheel scrolls the tool under it, which becomes the tool that is worked with.
+				a.BottomTab = node.Pane.Kind
 				visH := maxInt(1, node.WinRect.H-2)
 				if a.BottomTab == "problems" {
 					diags := a.allDiagnostics()
@@ -651,21 +653,23 @@ func (a *App) scrollPanelAt(col, row, delta int) bool {
 	return false
 }
 
+// cycleBottomTab goes to the next tab, or the one before, of the group of the tool that is worked
+// with: [ and ] in a tool. A tool alone in its pane stays.
 func (a *App) cycleBottomTab(delta int) {
-	cur := 0
-	for i, id := range bottomTabOrder {
-		if id == a.BottomTab {
-			cur = i
-			break
-		}
+	a.ensureWM()
+	cur := a.WM.FindByPaneID(a.BottomTab)
+	if cur == nil || cur.Parent == nil || cur.Parent.Layout != ui.WMLayoutTabbed || len(cur.Parent.Nodes) < 2 {
+		a.StatusMsg = a.panelTitle(a.BottomTab) + " has no other tab"
+		return
 	}
-	nextIdx := (cur + delta + len(bottomTabOrder)) % len(bottomTabOrder)
-	nextTab := bottomTabOrder[nextIdx]
-	a.BottomTab = nextTab
-	if nextTab == "problems" {
-		a.ensureProblemsVisible()
+	sibs := cur.Parent.Nodes
+	i := slices.Index(sibs, cur)
+	next := ui.DescendLeaf(sibs[(i+delta+len(sibs))%len(sibs)])
+	if next == nil || !next.Leaf() {
+		return
 	}
-	a.StatusMsg = fmt.Sprintf("%s · [/] tabs · Esc editor", strings.ToUpper(nextTab))
+	a.focusWMNode(next)
+	a.StatusMsg = fmt.Sprintf("%s · [/] tabs · Esc editor", strings.ToUpper(a.paneLabel(next)))
 }
 
 func (a *App) openSelectedDiagnostic(keepFocus bool) {
@@ -1438,6 +1442,9 @@ func (a *App) windowRightControls(maxGroup, maxPayload, closeKind, closePayload 
 		maxPayload = maxGroup
 	}
 	isMax := a.MaximizedPanel == maxGroup && (maxPayload == maxGroup || maxPayload == editorPaneID(a.ActiveWinID))
+	if a.drawing != nil && a.WM != nil {
+		isMax = a.MaximizedPanel != "" && a.WM.Fullscreen() == a.drawing
+	}
 	maxBadge := ui.Badge("⤢", ui.VariantSurface)
 	if isMax {
 		maxBadge = ui.Badge("⤡ MAX", ui.VariantPrimary)

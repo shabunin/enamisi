@@ -112,7 +112,7 @@ func (a *App) NewWorkspace(name string) bool {
 	a.workspaces = append(a.workspaces, &workspace{name: name})
 	a.wsIdx = len(a.workspaces) - 1
 	a.EditorWins, a.ActiveWinID = make(map[int]*EditorWindow), 0
-	a.WM, a.WMInitialized = ui.NewWMTree(a.workspaceArea()), true
+	a.WM, a.WMInitialized = a.newWMTree(), true
 	a.SidebarVisible, a.BottomVisible = false, false
 	a.TasksOpen, a.MaximizedPanel, a.Focus = false, "", "empty"
 	a.Overlay, a.PanelPendingG, a.HelixLeader = OverlayNone, false, ""

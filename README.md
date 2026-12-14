@@ -259,6 +259,14 @@ Slow operations run in the background.
 
 ## Workspaces
 
+Every panel is a pane of the tiling tree, as an editor window is: Project, Git, Problems,
+Debugger, Profiler, Tests, Terminal, Output and Tasks. By default Project and Git are a tabbed
+group at the left, and the tools a tabbed group at the bottom; the tabs are drawn in the border
+of the pane in front, so no row is lost to them. Click a tab, or `Space l` and its key, to bring
+a panel to the front; `[` and `]` go through the tabs of a tool. In window mode (`Space w`)
+`H` `J` `K` `L` move the panel out of its group, so that Terminal and Output, say, show side by
+side; `q` closes it alone, and `Space l` opens it again in its group.
+
 A workspace is a layout of its own: its panes, how they are tiled, which files its windows
 show and where. The open files, the terminals and the debugger are the same in all of them, so
 one workspace may be the code beside its tests and another the terminal alone. With more than

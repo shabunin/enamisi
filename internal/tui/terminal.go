@@ -191,8 +191,12 @@ func (a *App) CloseTerminals() {
 }
 
 // bottomPane returns the program shown in the current bottom tab, or nil.
-func (a *App) bottomPane() *termPane {
-	switch a.BottomTab {
+func (a *App) bottomPane() *termPane { return a.paneOfTool(a.BottomTab) }
+
+// paneOfTool is the terminal that a tool shows, if it shows one: the shell of Terminal, or the
+// program that runs in Output.
+func (a *App) paneOfTool(kind string) *termPane {
+	switch kind {
 	case "terminal":
 		return a.shellPane
 	case "output":
@@ -340,16 +344,24 @@ func (a *App) HandleTerminalMouse(button, col, row int, press bool) bool {
 }
 
 func (a *App) terminalMouse(button, col, row int, press bool) bool {
+	const shift, motion, wheel = 4, 32, 64
+	if a.WM != nil && button&motion == 0 {
+		// Terminal and Output may both be shown: a press or the wheel is for the one under it.
+		if node := a.WM.HitTest(col, row); node != nil && node.Leaf() && (node.Pane.Kind == "terminal" || node.Pane.Kind == "output") {
+			if q := a.paneOfTool(node.Pane.Kind); q != nil && q.sess != nil {
+				a.BottomTab = node.Pane.Kind
+			}
+		}
+	}
 	p := a.bottomPane()
 	if p == nil || p.sess == nil || p.rect.W == 0 || a.Overlay != OverlayNone {
 		return false
 	}
-	const shift, motion, wheel = 4, 32, 64
 	x, y := col-p.rect.X, row-p.rect.Y
 	inside := p.rect.Contains(col, row)
 	if inside && a.WM != nil {
 		node := a.WM.HitTest(col, row)
-		inside = node != nil && node.Leaf() && node.Pane.Kind == "bottom" // not under a floating window
+		inside = node != nil && node.Leaf() && node.Pane.Kind == a.BottomTab // not under a floating window
 	}
 	x, y = clampInt(x, 0, p.rect.W-1), clampInt(y, 0, p.rect.H-1)
 	st := p.sess.State()

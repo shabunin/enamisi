@@ -185,7 +185,7 @@ func TestGitDockedLeftPanelFullMouseSupport(t *testing.T) {
 	app.Render()
 
 	// 1. Click `[⎇ GIT]` tab in the left sidebar header -> docks & focuses Git panel
-	clickHitbox(t, app, "panel-focus", "git")
+	clickHitbox(t, app, "wm-focus", "git")
 	if app.SidebarTab != "git" || app.Focus != "git" || app.Overlay != tui.OverlayNone {
 		t.Fatalf("expected mouse click on [⎇ GIT] tab to dock Git panel, got tab=%q focus=%q overlay=%v",
 			app.SidebarTab, app.Focus, app.Overlay)
@@ -259,14 +259,14 @@ func TestGitDockedLeftPanelFullMouseSupport(t *testing.T) {
 	}
 
 	// 7. Click `[⤢]` maximize button -> maximizes Git panel into wide side-by-side split!
-	clickHitbox(t, app, "panel-max", "explorer")
+	clickHitbox(t, app, "panel-max", "git")
 	app.Render()
 	if app.MaximizedPanel != "explorer" || app.Git.SideBySideSplitCol <= 0 {
 		t.Fatalf("expected maximized Git panel to enter side-by-side split, got max=%q splitCol=%d",
 			app.MaximizedPanel, app.Git.SideBySideSplitCol)
 	}
 	// Click `[⤡ MAX]` to restore docked left panel
-	clickHitbox(t, app, "panel-max", "explorer")
+	clickHitbox(t, app, "panel-max", "git")
 	app.Render()
 	if app.MaximizedPanel != "" {
 		t.Fatalf("expected second click on max badge to restore docked layout, got %q", app.MaximizedPanel)
@@ -289,7 +289,7 @@ func TestGitDockedLeftPanelFullMouseSupport(t *testing.T) {
 	}
 
 	// 9. Click `[PROJECT]` tab in sidebar header -> switches left panel back to Project Explorer!
-	clickHitbox(t, app, "panel-focus", "explorer")
+	clickHitbox(t, app, "wm-focus", "project")
 	if app.SidebarTab != "project" || app.Focus != "explorer" {
 		t.Fatalf("expected clicking [PROJECT] tab to switch back to explorer, got tab=%q focus=%q",
 			app.SidebarTab, app.Focus)

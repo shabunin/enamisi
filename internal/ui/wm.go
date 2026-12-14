@@ -107,11 +107,14 @@ func (n *WMNode) Leaf() bool { return n != nil && n.Pane != nil }
 // WMTree manages a terminal workspace's tiled containers, tabbed/stacked groups, floating panes,
 // fullscreen focus, and i3 tree operations (focus, move, split, layout, resize, swap, float).
 type WMTree struct {
-	Root    *WMNode // workspace root
-	Area    Rect
-	TitleH  int // height (rows) of a tabbed/stacked container title bar (1 for terminals)
-	focused *WMNode
-	lastID  int64
+	Root   *WMNode // workspace root
+	Area   Rect
+	TitleH int // height (rows) of a tabbed/stacked container title bar (1 for terminals)
+	// CompactTabs gives a tabbed container no row of its own for the tabs: the pane that is
+	// shown draws them in its own top border, as the panels of an IDE do.
+	CompactTabs bool
+	focused     *WMNode
+	lastID      int64
 }
 
 // NewWMTree creates an empty i3-style tiling workspace covering area.
@@ -339,6 +342,49 @@ func (t *WMTree) Focus(n *WMNode) {
 		}
 	}
 }
+
+// Raise makes n the pane that its tabbed or stacked groups show, without moving the focus to it:
+// a panel is brought to the front of its group, as a tab is clicked, while the work goes on
+// where it was. A pane that is in no such group is shown already.
+func (t *WMTree) Raise(n *WMNode) {
+	var top *WMNode
+	for c := n; c != nil && c.Parent != nil; c = c.Parent {
+		if l := c.Parent.Layout; c.Parent.Type == WMCon && (l == WMLayoutTabbed || l == WMLayoutStacked) {
+			top = c.Parent
+		}
+	}
+	if top != nil {
+		wmFront(n, top)
+	}
+}
+
+// Wrap puts n into a new container of layout l, in its place, and returns the container: a
+// pane becomes a group that other panes are opened into.
+func (t *WMTree) Wrap(n *WMNode, l WMLayout) *WMNode {
+	if n == nil || n.Parent == nil {
+		return nil
+	}
+	c := t.newNode(WMCon)
+	c.Layout = l
+	if l.split() {
+		c.LastSplit = l
+	}
+	wmReplace(n, c)
+	n.Parent, n.Percent = c, 1
+	c.Nodes, c.Focus = []*WMNode{n}, []*WMNode{n}
+	return c
+}
+
+// ActiveChild is the child that a container shows when it is tabbed or stacked.
+func ActiveChild(container *WMNode) *WMNode {
+	if container == nil || container.Leaf() {
+		return nil
+	}
+	return wmFocusedTiled(container)
+}
+
+// DescendLeaf is the pane that is shown of a node: itself, or the one that is in front in it.
+func DescendLeaf(n *WMNode) *WMNode { return wmDescendTiled(n) }
 
 // Split changes n's split orientation (i3's tree_split) so future openings or siblings split along o.
 func (t *WMTree) Split(n *WMNode, o WMLayout) {
@@ -1002,6 +1048,9 @@ func (t *WMTree) layoutNode(n *WMNode, r Rect) {
 		if n.Layout == WMLayoutStacked {
 			headerRows = k
 		}
+		if n.Layout == WMLayoutTabbed && t.CompactTabs {
+			headerRows = 0
+		}
 		if headerRows >= r.H {
 			headerRows = maxIntUI(1, r.H-1)
 		}
@@ -1016,7 +1065,7 @@ func (t *WMTree) layoutNode(n *WMNode, r Rect) {
 		x := r.X
 		for i, c := range n.Nodes {
 			if n.Layout == WMLayoutTabbed {
-				c.DecoRect = Rect{X: x, Y: r.Y, W: even[i], H: 1}
+				c.DecoRect = Rect{X: x, Y: r.Y, W: even[i], H: headerRows}
 				x += even[i]
 			} else {
 				rowY := r.Y + i
@@ -1071,7 +1120,7 @@ func (t *WMTree) DecoratedContainers() []*WMNode {
 		if n == nil || !n.Visible {
 			return
 		}
-		if !n.Leaf() && (n.Layout == WMLayoutTabbed || n.Layout == WMLayoutStacked) && len(n.Nodes) > 0 {
+		if !n.Leaf() && (n.Layout == WMLayoutTabbed && !t.CompactTabs || n.Layout == WMLayoutStacked) && len(n.Nodes) > 0 {
 			out = append(out, n)
 		}
 		for _, c := range n.Nodes {

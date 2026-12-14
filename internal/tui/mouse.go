@@ -195,14 +195,14 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 			a.focusWMNode(topWMNode)
 			a.Render()
 			return
-		case "sidebar":
+		case "git":
 			a.WM.Focus(topWMNode)
-			if a.SidebarTab == "git" {
-				a.Focus = "git"
-				a.Overlay = OverlayNone
-				a.Render()
-				return
-			}
+			a.SidebarTab, a.Focus, a.Overlay = "git", "git", OverlayNone
+			a.Render()
+			return
+		case "project":
+			a.WM.Focus(topWMNode)
+			a.SidebarTab = "project"
 			r := topWMNode.WinRect
 			fileSlots, outlineSlots := a.sidebarSlotCounts(r)
 			dividerRow := r.Y + 1 + fileSlots
@@ -213,9 +213,9 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 			}
 			a.Render()
 			return
-		case "bottom":
+		case "problems", "debugger", "profiler", "tests", "terminal", "output":
 			a.WM.Focus(topWMNode)
-			a.FocusPanel("bottom")
+			a.FocusPanel(topWMNode.Pane.Kind)
 			a.Render()
 			return
 		case "editor":
