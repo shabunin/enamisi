@@ -75,31 +75,43 @@ func TestRightButtonOnAFileAndOnTheOutline(t *testing.T) {
 		t.Fatalf("Open opened %q", app.ActiveFile)
 	}
 
-	// The list has no folders: a file of a folder has what is done with its folder.
+	// A folder is a row of its own, with what is done with a folder.
 	for _, act := range app.CodeActionCtx.Actions {
 		if strings.Contains(act.Title, "folder") {
-			t.Errorf("a file of the project itself has %q in its menu", act.Title)
+			t.Errorf("a file has %q in its menu", act.Title)
 		}
 	}
 	app.HandleKey("\x1b")
-	menu("docs/guide.txt", 1)
-	pick("Delete its folder")
+	menu("docs/", 1)
+	if app.CodeActionCtx.Summary != "folder docs/" {
+		t.Fatalf("the menu of a folder is of %q", app.CodeActionCtx.Summary)
+	}
+	pick("Delete")
 	if app.Overlay != OverlayExCmd || app.OverlayQuery != "rm docs" || !app.FS.Exists(at("docs/guide.txt")) {
-		t.Fatalf("Delete its folder: overlay %q with %q", app.Overlay, app.OverlayQuery)
+		t.Fatalf("Delete of a folder: overlay %q with %q", app.Overlay, app.OverlayQuery)
 	}
 	app.HandleKey("\r") // a folder with a file in it is not deleted by Enter alone
 	if !app.FS.Exists(at("docs/guide.txt")) || !strings.Contains(app.StatusMsg, "Add ! to delete docs/: 1 file") {
 		t.Fatalf("Enter on :rm of a folder with files: %s", app.StatusMsg)
 	}
-	menu("docs/guide.txt", 1)
-	pick("Rename or move its folder")
+	menu("docs/", 1)
+	pick("New file in it")
+	if app.Overlay != OverlayExCmd || app.OverlayQuery != "e docs/" {
+		t.Fatalf("New file in it: overlay %q with %q", app.Overlay, app.OverlayQuery)
+	}
+	app.HandleKey("\x1b")
+	menu("docs/", 1)
+	pick("Rename or move")
 	if app.Overlay != OverlayExCmd || app.OverlayQuery != "mv docs docs" {
-		t.Fatalf("Rename or move its folder: overlay %q with %q", app.Overlay, app.OverlayQuery)
+		t.Fatalf("Rename or move of a folder: overlay %q with %q", app.Overlay, app.OverlayQuery)
 	}
 	app.HandleKey("s")
 	app.HandleKey("\r")
 	if app.FS.Exists(at("docs")) || !app.FS.Exists(at("docss/guide.txt")) {
 		t.Fatalf("the folder was not given the name typed: %s", app.StatusMsg)
+	}
+	if row, ok := app.explorerRow(); !ok || row.path != at("docss") {
+		t.Fatalf("the folder that was moved is not the row chosen: %+v", row)
 	}
 
 	// A tab has Close as well.

@@ -49,12 +49,19 @@ for a block), registers, `.` repeat, macros, counts. No function keys or modifie
 
 **Mouse**: a click puts the cursor, a drag selects, a double click takes a word, the wheel scrolls.
 The right button opens a menu for what it is pressed on: the quick actions on the text, the same
-for a line of the outline or of the problems, on a file of the sidebar or a tab what is done with
-a file and with its folder, on a row of the Git panel what is done with a change, a branch, a
+for a line of the outline or of the problems, on a file or a folder of the sidebar or on a tab
+what is done with it, on a row of the Git panel what is done with a change, a branch, a
 commit or a stash, and in the terminal Copy and Paste (what is dragged over there is copied as
 it is). Rename and Delete type `:mv old new` or `:rm file` for you to read and run with `Enter`;
 `:mv` and `:rm` can be typed as well, and take a folder too. A folder that they leave empty is
 removed.
+
+**The sidebar is a tree**: a folder is a row, with the number of files it holds while it is
+closed, and one that holds nothing but one folder shares its row with it (`cmd/charm-ide/`).
+A click or `Enter` opens and closes a folder, `l` opens it, `h` closes it or goes up to the
+folder of the row. Opening a file opens the folders it is in and puts the selection on it. The
+right button on a folder gives New file in it, Rename or move, Delete, Copy its path, and Open
+all or Close all folders.
 
 **After `:mv`** the lines of other files that still name the old place are listed, each as it is
 and as it would be: a `#include` of C, an `import` or `from … import` of Python (and the name

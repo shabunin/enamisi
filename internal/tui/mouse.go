@@ -528,16 +528,12 @@ func (a *App) executeHitbox(hb Hitbox) {
 	case "tab":
 		a.OpenFile(hb.Payload)
 	case "explorer":
-		for i, f := range a.Files {
-			if f == hb.Payload {
-				a.ExplorerIdx = i
-				break
-			}
-		}
 		if a.MaximizedPanel == "explorer" {
 			a.MaximizedPanel = ""
 		}
-		a.OpenFile(hb.Payload)
+		a.OpenFile(hb.Payload) // which chooses its row
+	case "explorer-dir":
+		a.toggleDir(hb.Payload)
 	case "outline":
 		if a.MaximizedPanel == "explorer" {
 			a.MaximizedPanel = ""

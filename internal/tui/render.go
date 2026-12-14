@@ -294,9 +294,10 @@ func (a *App) renderSidebar(r Rect) []string {
 	lines[0] = ui.BoxTopWithRight(title, rightCtrl, r.W, border)
 
 	fileSlots, outlineSlots := a.sidebarSlotCounts(r)
-	if len(a.Files) > 0 {
-		a.ExplorerIdx = clampInt(a.ExplorerIdx, 0, len(a.Files)-1)
-		maxScroll := maxInt(0, len(a.Files)-maxInt(1, fileSlots))
+	rows := a.explorerRows()
+	if len(rows) > 0 {
+		a.ExplorerIdx = clampInt(a.ExplorerIdx, 0, len(rows)-1)
+		maxScroll := maxInt(0, len(rows)-maxInt(1, fileSlots))
 		a.ExplorerScroll = clampInt(a.ExplorerScroll, 0, maxScroll)
 	} else {
 		a.ExplorerScroll = 0
@@ -305,29 +306,51 @@ func (a *App) renderSidebar(r Rect) []string {
 	row := 1
 	for slot := 0; slot < fileSlots && row < r.H-1; slot++ {
 		i := a.ExplorerScroll + slot
-		if i < len(a.Files) {
-			fp := a.Files[i]
-			rel := strings.TrimPrefix(fp, a.ProjectRoot+"/")
-			icon := "\x1b[38;5;81m▸\x1b[0m "
-			if strings.HasSuffix(fp, "_test.go") {
+		if i < len(rows) {
+			tr := rows[i]
+			kind := "explorer"
+			icon := "  "
+			name := tr.name
+			// A row is moved in by its depth, but not so far that no room is left for its name.
+			indent := minInt(2*tr.depth, maxInt(0, r.W-5-12))
+			room := r.W - 5 - indent
+			styled := name
+			switch {
+			case tr.dir:
+				kind = "explorer-dir"
+				icon = "\x1b[38;5;81m▸\x1b[0m "
+				if tr.open {
+					icon = "\x1b[38;5;81m▾\x1b[0m "
+				}
+				name = tailOfPath(name, room-1) + "/"
+				styled = "\x1b[38;5;110m" + name + "\x1b[0m"
+				if count := strconv.Itoa(tr.count); !tr.open && VisibleWidth(name)+2+len(count) <= room {
+					styled += "  \x1b[38;5;240m" + count + "\x1b[0m" // how many files a closed folder holds
+					name += "  " + count
+				}
+			case strings.HasSuffix(tr.path, "_test.go"):
 				icon = "\x1b[38;5;214m★\x1b[0m "
-			} else if strings.HasSuffix(fp, "main.go") {
+			case strings.HasSuffix(tr.path, "main.go"):
 				icon = "\x1b[38;5;114m▶\x1b[0m "
 			}
-			hintLbl, hinted := a.uiHintFor("explorer", fp)
+			if !tr.dir {
+				name = tailOfPath(name, room)
+				styled = name
+			}
+			pad := strings.Repeat(" ", indent)
+			hintLbl, hinted := a.uiHintFor(kind, tr.path)
 			hintBadge := ""
 			if hinted {
 				hintBadge = a.formatHintBadge(hintLbl, false)
 			}
-			selected := (a.Focus == "explorer" && i == a.ExplorerIdx) || fp == a.ActiveFile
 			focused := a.Focus == "explorer" && i == a.ExplorerIdx
-			rel = tailOfPath(rel, r.W-5) // the room of a row, less its mark
-			plain := rel
+			selected := focused || tr.path == a.ActiveFile
+			plain := pad + name
 			if !hinted {
-				plain = " " + ui.StripANSI(icon) + rel // a chosen row keeps its mark and its place
+				plain = " " + pad + ui.StripANSI(icon) + name // a chosen row keeps its mark and its place
 			}
-			label := ui.ListRow(" "+icon+rel, plain, r.W-2, selected, focused, hinted, hintBadge)
-			a.addHitbox(r.Y+row, r.X+1, r.X+r.W-2, "explorer", fp, 0)
+			label := ui.ListRow(" "+pad+icon+styled, plain, r.W-2, selected, focused, hinted, hintBadge)
+			a.addHitbox(r.Y+row, r.X+1, r.X+r.W-2, kind, tr.path, 0)
 			lines[row] = ui.BoxRow(label, r.W, border)
 		} else {
 			lines[row] = ui.BoxRow("", r.W, border)
@@ -390,8 +413,8 @@ func (a *App) renderSidebar(r Rect) []string {
 		symCount = len(a.Index.Symbols)
 	}
 	footer := fmt.Sprintf(" \x1b[38;5;245m%d files · %d syms\x1b[0m ", len(a.Files), symCount)
-	if a.Focus == "explorer" && len(a.Files) > 0 {
-		footer = fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[38;5;245m · j/k · m max\x1b[0m ", a.ExplorerIdx+1, len(a.Files))
+	if a.Focus == "explorer" && len(rows) > 0 {
+		footer = fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[38;5;245m · j/k · h/l fold\x1b[0m ", a.ExplorerIdx+1, len(rows))
 	}
 	lines[r.H-1] = ui.BoxBottom(footer, r.W, border)
 	return lines

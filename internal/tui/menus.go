@@ -78,18 +78,6 @@ func (a *App) openFileMenu(fp string, tab bool) {
 			a.StatusMsg = "Copied " + rel
 		}},
 	)
-	if !tab && dir != "" {
-		// The list has files and no folders: what is done with a folder is asked on a file of it.
-		folder := quoteArg(strings.TrimSuffix(dir, "/"))
-		items = append(items,
-			menuItem{"Folder", "Rename or move its folder…", "Types :mv " + folder + " — change the new name, then Enter", func() {
-				a.openCommandLine("mv " + folder + " " + folder)
-			}},
-			menuItem{"Folder", "Delete its folder…", "Types :rm " + folder + " — Enter tells how many files it holds", func() {
-				a.openCommandLine("rm " + folder)
-			}},
-		)
-	}
 	a.showInExplorer(fp)
 	a.openMenu("file "+rel, items)
 }
@@ -248,6 +236,8 @@ func (a *App) menuOf(hb Hitbox) bool {
 	switch hb.Kind {
 	case "explorer":
 		a.openFileMenu(hb.Payload, false)
+	case "explorer-dir":
+		a.openDirMenu(hb.Payload)
 	case "tab":
 		a.openFileMenu(hb.Payload, true)
 	case "git-select", "git-toggle-stage", "git-discard", "git-checkout":

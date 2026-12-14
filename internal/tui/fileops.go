@@ -218,8 +218,10 @@ func (a *App) moveFolder(src, dst string) {
 		a.fileMoved(fp, to, a.FS.Exists(to))
 	}
 	a.forgetUnder(src)
+	a.dirsMoved(src, dst)
 	emptied := a.dropEmptyDirs(filepath.Dir(src))
 	a.RefreshWorkspace()
+	a.showInExplorer(dst)
 	if strings.HasPrefix(a.ActiveFile, dst+"/") {
 		a.reanalyzeActive()
 		a.showInExplorer(a.ActiveFile)
@@ -452,13 +454,5 @@ func (a *App) forgetFile(fp string) {
 	delete(a.movedFindings, fp)
 	if a.Index != nil {
 		delete(a.Index.ByFile, fp)
-	}
-}
-
-// showInExplorer puts the selection of the file list on a file.
-func (a *App) showInExplorer(fp string) {
-	if i := slices.Index(a.Files, fp); i >= 0 {
-		a.ExplorerIdx = i
-		a.ensureExplorerVisible()
 	}
 }

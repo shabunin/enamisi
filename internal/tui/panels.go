@@ -87,12 +87,13 @@ func (a *App) activeOutlineSymbols() []analysis.Symbol {
 }
 
 func (a *App) ensureExplorerVisible() {
-	if len(a.Files) == 0 {
+	rows := len(a.explorerRows())
+	if rows == 0 {
 		a.ExplorerIdx = 0
 		a.ExplorerScroll = 0
 		return
 	}
-	a.ExplorerIdx = clampInt(a.ExplorerIdx, 0, len(a.Files)-1)
+	a.ExplorerIdx = clampInt(a.ExplorerIdx, 0, rows-1)
 	fileSlots, _ := a.sidebarSlotCounts(a.Layout.SidebarRect)
 	if fileSlots < 1 {
 		fileSlots = 12
@@ -102,7 +103,7 @@ func (a *App) ensureExplorerVisible() {
 	} else if a.ExplorerIdx >= a.ExplorerScroll+fileSlots {
 		a.ExplorerScroll = a.ExplorerIdx - fileSlots + 1
 	}
-	maxScroll := maxInt(0, len(a.Files)-fileSlots)
+	maxScroll := maxInt(0, rows-fileSlots)
 	a.ExplorerScroll = clampInt(a.ExplorerScroll, 0, maxScroll)
 }
 
@@ -590,9 +591,10 @@ func (a *App) scrollPanelAt(col, row, delta int) bool {
 					a.OutlineIdx = clampInt(a.OutlineIdx+delta, 0, maxInt(0, len(syms)-1))
 					return true
 				}
-				maxScroll := maxInt(0, len(a.Files)-maxInt(1, fileSlots))
+				rows := len(a.explorerRows())
+				maxScroll := maxInt(0, rows-maxInt(1, fileSlots))
 				a.ExplorerScroll = clampInt(a.ExplorerScroll+delta, 0, maxScroll)
-				a.ExplorerIdx = clampInt(a.ExplorerIdx+delta, 0, maxInt(0, len(a.Files)-1))
+				a.ExplorerIdx = clampInt(a.ExplorerIdx+delta, 0, maxInt(0, rows-1))
 				return true
 			case "bottom":
 				visH := maxInt(1, node.WinRect.H-2)
@@ -730,7 +732,7 @@ func (a *App) handleSidebarKey(raw string) {
 			a.OutlineIdx = maxInt(0, len(syms)-1)
 			a.ensureOutlineVisible()
 		} else {
-			a.ExplorerIdx = maxInt(0, len(a.Files)-1)
+			a.ExplorerIdx = maxInt(0, len(a.explorerRows())-1)
 			a.ensureExplorerVisible()
 		}
 	case "\x1b[A", "k":
@@ -791,11 +793,13 @@ func (a *App) handleSidebarKey(raw string) {
 				}
 				a.Focus = "editor"
 			}
-		} else if a.ExplorerIdx >= 0 && a.ExplorerIdx < len(a.Files) {
+		} else if row, ok := a.explorerRow(); ok && row.dir {
+			a.toggleDir(row.path)
+		} else if ok {
 			if a.MaximizedPanel == "explorer" {
 				a.MaximizedPanel = ""
 			}
-			a.OpenFile(a.Files[a.ExplorerIdx])
+			a.OpenFile(row.path)
 		}
 	case "o": // Open/preview file or symbol while keeping focus in sidebar
 		if a.Focus == "outline" {
@@ -808,8 +812,10 @@ func (a *App) handleSidebarKey(raw string) {
 				}
 				a.Focus = "outline"
 			}
-		} else if a.ExplorerIdx >= 0 && a.ExplorerIdx < len(a.Files) {
-			a.OpenFile(a.Files[a.ExplorerIdx])
+		} else if row, ok := a.explorerRow(); ok && row.dir {
+			a.toggleDir(row.path)
+		} else if ok {
+			a.OpenFile(row.path)
 			a.Focus = "explorer"
 		}
 	case "m":
@@ -820,7 +826,19 @@ func (a *App) handleSidebarKey(raw string) {
 		a.ResizePanel("explorer", -4)
 	case "=":
 		a.ResizePanel("explorer", 0)
-	case "\x1b", "l", "q":
+	case "h", "\x1b[D":
+		if a.Focus == "explorer" {
+			a.explorerLeft()
+		}
+	case "\x1b", "l", "q", "\x1b[C":
+		// On a folder that is closed, l opens it. Elsewhere it goes to the editor, as it did.
+		if row, ok := a.explorerRow(); ok && a.Focus == "explorer" && row.dir && !row.open && (raw == "l" || raw == "\x1b[C") {
+			a.toggleDir(row.path)
+			return
+		}
+		if raw == "\x1b[C" {
+			return
+		}
 		if a.MaximizedPanel == "explorer" {
 			a.MaximizedPanel = ""
 		}

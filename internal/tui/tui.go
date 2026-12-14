@@ -283,6 +283,8 @@ type App struct {
 	cSeq            uint64            // counts the questions about C files
 	clangNews       map[string]uint64 // counts, for each file, what clangd has said of it
 	moved           *movedNames       // the lines that name the old place of what :mv moved last
+	tree            fileTree          // the files of the project as the sidebar shows them
+	openDirs        map[string]bool   // the folders of that tree that are open
 	movedSeq        uint64            // counts the moves: what is found for an earlier one is dropped
 	Find            findState
 	found           []PaletteItem // places that g] and g[ go to
@@ -588,13 +590,7 @@ func (a *App) OpenFile(fp string) {
 		win.ScrollTop = buf.ScrollTop
 	}
 	a.Focus = "editor"
-	for i, f := range a.Files {
-		if f == fp {
-			a.ExplorerIdx = i
-			a.ensureExplorerVisible() // the project panel shows where the open file is
-			break
-		}
-	}
+	a.showInExplorer(fp) // the project panel shows where the open file is
 	a.reanalyzeActive()
 	if buf != nil {
 		a.recordRecentLocation(fp, buf.Cursor.Line+1, "open")
