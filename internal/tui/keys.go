@@ -421,6 +421,11 @@ func (a *App) handleOverlayKey(raw string) {
 func (a *App) handleEditorKey(raw string) {
 	buf := a.ActiveBuffer()
 	if buf == nil {
+		// No file is open, as after the only one was deleted: there is nothing to edit, but
+		// the command line is there to open one. Every key was dropped here.
+		if raw == ":" {
+			a.OpenCommandMenu()
+		}
 		return
 	}
 

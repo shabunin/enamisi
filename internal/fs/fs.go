@@ -59,6 +59,7 @@ type FileSystem interface {
 	SetExecutable(p string, exec bool) error
 	MkdirAll(p string) error
 	Remove(p string) error
+	Rename(from, to string) error
 	Exists(p string) bool
 	IsDir(p string) bool
 	ReadDir(p string) ([]Entry, error)
@@ -155,6 +156,14 @@ func (o *OSFS) MkdirAll(p string) error {
 
 func (o *OSFS) Remove(p string) error {
 	return os.RemoveAll(p)
+}
+
+// Rename gives a file another name, in a directory that is made if it is not there.
+func (o *OSFS) Rename(from, to string) error {
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(from, to)
 }
 
 func (o *OSFS) Exists(p string) bool {

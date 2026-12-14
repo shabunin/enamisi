@@ -373,6 +373,10 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		} else {
 			a.saveCopy(arg, bang, true)
 		}
+	case "mv":
+		a.moveFile(arg, bang)
+	case "rm":
+		a.removeFile(arg, bang)
 	case "wa", "wall":
 		if err := a.saveAll(bang); err != nil {
 			a.StatusMsg = "NOT SAVED: " + err.Error()

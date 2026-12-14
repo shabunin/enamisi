@@ -1170,6 +1170,8 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "workspace [dir]", InsertText: "workspace ", Description: "Open another project directory", Category: "Project"},
 		{Cmd: "recover", InsertText: "recover", Description: "Restore unsaved changes after a crash", Category: "File"},
 		{Cmd: "saveas <file>", InsertText: "saveas ", Description: "Save under a new name", Category: "File"},
+		{Cmd: "mv [file] <new name>", InsertText: "mv ", Description: "Rename or move a file", Category: "File"},
+		{Cmd: "rm <file>", InsertText: "rm ", Description: "Delete a file of the project", Category: "File"},
 		{Cmd: "e!", InsertText: "e!", Description: "Discard edits and reload from disk", Category: "File"},
 		{Cmd: "qa!", InsertText: "qa!", Description: "Quit without saving", Category: "File"},
 		{Cmd: "<line#>", InsertText: "", Description: "Jump to line (e.g. :11, :$)", Category: "Nav"},
