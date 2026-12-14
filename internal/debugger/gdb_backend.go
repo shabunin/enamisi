@@ -108,6 +108,9 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 
 	// Disable pagination & redirect inferior stdout/stderr cleanly to outFile
 	_, _ = g.sendCmd(`-gdb-set pagination off`)
+	// gdb writes the names of its commands in colour, in what it says of an error too: the note
+	// of a refused step read "e[39;49;1;23;24;27mfinishe[m" for "finish".
+	_, _ = g.sendCmd(`-gdb-set style enabled off`)
 	if lang == analysis.LangASM {
 		g.loadRegNames()
 	}
@@ -632,7 +635,7 @@ func (g *gdbBackend) readFrameVariables(thread, frameIdx int) []DebugVariable {
 
 func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugStep, []string, bool) {
 	outLines := g.readOutputLines()
-	reason := ""
+	reason, refused := "", ""
 	stopFields := map[string]string{}
 	for _, r := range records {
 		if strings.HasPrefix(r, "*stopped") {
@@ -640,8 +643,14 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 			reason = stopFields["reason"]
 		}
 		if strings.HasPrefix(r, "^error") {
-			ef := parseMIFields(r)
-			return DebugStep{Note: "gdb: " + ef["msg"]}, outLines, strings.Contains(ef["msg"], "not being run")
+			msg := parseMIFields(r)["msg"]
+			if strings.Contains(msg, "not being run") {
+				return DebugStep{Note: "gdb: " + msg}, outLines, true
+			}
+			// gdb did not do it, and the program is where it was: stepping out of the outermost
+			// function is refused so. The step tells why, and shows the program as it stands;
+			// with the note alone, the stack and the variables were gone from the screen.
+			refused = "gdb: " + msg
 		}
 	}
 	if strings.HasPrefix(reason, "exited") {
@@ -729,6 +738,9 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 		}
 	}
 
+	if len(frames) == 0 && refused != "" {
+		return DebugStep{Note: refused}, outLines, false
+	}
 	if len(frames) == 0 {
 		return DebugStep{Note: fallbackNote}, outLines, false
 	}
@@ -743,6 +755,9 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 		note += fmt.Sprintf(" · %s returned %s", g.inFunc, value)
 	}
 	g.inFunc = top.FuncName
+	if refused != "" {
+		note = refused
+	}
 
 	return DebugStep{
 		Line:     top.Line,

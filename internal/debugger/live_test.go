@@ -288,6 +288,25 @@ int main(void) {
 	}
 }
 
+// gdb refuses to step out of the outermost function. The step that tells so had neither stack
+// nor variables, though the program had not moved, and named the command in colour codes.
+func TestGDBThatRefusesAStep(t *testing.T) {
+	if missing("gdb") || missing("cc") || !term.Supported() {
+		t.Skip()
+	}
+	files := map[string]string{"a.c": "int main(void) {\n\tint n = 4;\n\tn = n * 2;\n\treturn n;\n}\n"}
+	s, _ := launch(t, "a.c", "", []int{3}, files)
+	at(t, s, s.Continue(), 3)
+	msg := s.StepOut()
+	at(t, s, msg, 3)
+	if note := s.CurrentStep().Note; !strings.Contains(note, `"finish" not meaningful in the outermost frame`) {
+		t.Errorf("the note is %q", note)
+	}
+	has(t, s, map[string]string{"n": "4"})
+	at(t, s, s.StepOver(), 4)
+	value(t, s, "n", "8")
+}
+
 func TestGDBAssembly(t *testing.T) {
 	if missing("gdb") || missing("as") || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip()
