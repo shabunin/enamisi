@@ -299,6 +299,12 @@ that attaches takes it over, and `charm-ide -s file` in a project whose session 
 the file there. `charm-ide config set sessions true` makes every start a session;
 `--direct` starts once without one.
 
+From inside a session, `:sessions` (or `Space w S`) lists the sessions that run, with the
+one this terminal came from first: `Enter` gives the terminal to it, and the session that is
+left runs on. `:session name` goes to one by its name, `:session folder` to the session of
+another project, which is started if it does not run, and `:session -` back to where the
+terminal came from. The terminal is not left in between.
+
 The editor draws its own screen, so a session keeps no copy of a screen: a terminal that
 attaches is drawn anew, at its own size. A key costs the same through a session (0.31 to
 0.33 ms either way, measured). A session that is detached still runs its language servers:

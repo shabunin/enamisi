@@ -102,6 +102,7 @@ func runSessionServer(args []string) int {
 		info:  sessionInfo{Name: sessionName(root), Root: root, PID: os.Getpid(), Since: time.Now()},
 		input: make(chan []byte, 64),
 		ready: make(chan struct{}),
+		sock:  sock,
 	}
 	_ = os.Setenv(sessionEnv, s.info.Name) // its shells know that they are in a session
 	go func() {
@@ -123,6 +124,10 @@ func runSessionServer(args []string) int {
 		},
 		Detach: func() bool {
 			return s.release("[detached: charm-ide attach " + s.info.Name + " comes back to the session]")
+		},
+		Sessions: s.entries,
+		SwitchSession: func(to string, failed func(why string)) {
+			s.switchTo(to, s.app.Cols, s.app.Rows, failed)
 		},
 	}, root, file)
 	s.app = app

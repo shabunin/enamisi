@@ -31,6 +31,20 @@ type OutputCallbacks struct {
 	// Detach lets the terminal go and leaves the editor running, if it runs as a session.
 	// It tells whether a terminal was let go.
 	Detach func() bool
+	// Sessions lists the sessions that are running, if this is one of them.
+	Sessions func() []SessionEntry
+	// SwitchSession gives the terminal to another session: one that runs, by its name, or
+	// that of a folder or a file, which is started if it does not run; "-" is the session
+	// that the terminal came from. It works in the background, and says what went wrong.
+	SwitchSession func(to string, failed func(why string))
+}
+
+// SessionEntry is a session as the list of them shows it.
+type SessionEntry struct {
+	Name, Root string
+	Attached   bool // a terminal shows it
+	Current    bool // it is this one
+	Last       bool // the terminal came from it
 }
 
 // OverlayMode identifies the active floating popup/modal.

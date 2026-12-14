@@ -488,6 +488,9 @@ func (a *App) handleWindowModeKey(raw string) {
 		a.ExecuteWorkspaceCommand(raw)
 	case "n":
 		a.NewWorkspace("")
+	case "S":
+		a.ExitWindowMode()
+		a.openSessionsMenu()
 	case "M":
 		a.wsMovePending = true
 		a.StatusMsg = "Move the window to workspace: 1-9"

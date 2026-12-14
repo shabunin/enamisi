@@ -44,6 +44,7 @@ const (
 	frameOutput = 'O' // what to write to the terminal
 	frameExit   = 'X' // the client is to go, and why
 	frameInfo   = 'N' // the answer to a query
+	frameSwitch = 'S' // the client is to go to another session: its socket
 
 	maxFrame        = 64 << 20
 	clientWriteWait = 5 * time.Second // a client that takes nothing for so long is let go
@@ -53,6 +54,7 @@ type sessionHello struct {
 	Cols int    `json:"cols"`
 	Rows int    `json:"rows"`
 	Open string `json:"open,omitempty"`
+	From string `json:"from,omitempty"` // the socket of the session that the client comes from
 }
 
 // sessionInfo is what a session tells of itself.
@@ -293,15 +295,9 @@ func openSession(root, file string) (code int, started bool) {
 }
 
 // attachSession is the client: it gives the terminal to a session until the session lets it
-// go, or the terminal is gone.
+// go, or the terminal is gone. A session may send it on to another: the terminal stays as it
+// is, and the other draws it anew.
 func attachSession(sock, open string) int {
-	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "charm-ide: the session does not answer:", err)
-		return 1
-	}
-	defer conn.Close()
-	cols, rows := terminalSize()
 	restore := enableRawMode()
 	var once sync.Once
 	leave := func() {
@@ -311,20 +307,46 @@ func attachSession(sock, open string) int {
 		})
 	}
 	defer leave()
-	_, _ = os.Stdout.WriteString(enterScreen)
 
-	var wmu sync.Mutex
+	var mu sync.Mutex // guards conn, and keeps what is written to it whole
+	var conn net.Conn
+	gone := false // the terminal is
 	send := func(kind byte, payload []byte) error {
-		wmu.Lock()
-		defer wmu.Unlock()
+		mu.Lock()
+		defer mu.Unlock()
+		if conn == nil {
+			return net.ErrClosed
+		}
 		return writeFrame(conn, kind, payload)
 	}
-	hello, _ := json.Marshal(sessionHello{Cols: cols, Rows: rows, Open: open})
-	if err := send(frameHello, hello); err != nil {
+	// connect makes a session the one that this client is of.
+	connect := func(sock, open, from string) error {
+		c, err := net.DialTimeout("unix", sock, 2*time.Second)
+		if err != nil {
+			return err
+		}
+		cols, rows := terminalSize()
+		hello, _ := json.Marshal(sessionHello{Cols: cols, Rows: rows, Open: open, From: from})
+		if err := writeFrame(c, frameHello, hello); err != nil {
+			_ = c.Close()
+			return err
+		}
+		mu.Lock()
+		old := conn
+		conn = c
+		mu.Unlock()
+		if old != nil {
+			_ = old.Close()
+		}
+		return nil
+	}
+	if err := connect(sock, open, ""); err != nil {
 		leave()
 		fmt.Fprintln(os.Stderr, "charm-ide: the session does not answer:", err)
 		return 1
 	}
+	_, _ = os.Stdout.WriteString(enterScreen)
+
 	stop := watchResizeAndSignals(func(c, r int) {
 		size, _ := json.Marshal(sessionHello{Cols: c, Rows: r})
 		_ = send(frameResize, size)
@@ -334,19 +356,36 @@ func attachSession(sock, open string) int {
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := os.Stdin.Read(buf)
-			if n > 0 && send(frameInput, buf[:n]) != nil {
-				return
+			if n > 0 {
+				_ = send(frameInput, buf[:n]) // what is typed while a session is gone to is lost
 			}
 			if err != nil || n == 0 {
-				_ = conn.Close() // the terminal is gone: so is this client
+				mu.Lock()
+				gone = true
+				if conn != nil {
+					_ = conn.Close() // the terminal is gone: so is this client
+				}
+				mu.Unlock()
 				return
 			}
 		}
 	}()
 	for {
-		kind, payload, err := readFrame(conn)
+		mu.Lock()
+		c := conn
+		mu.Unlock()
+		kind, payload, err := readFrame(c)
 		if err != nil {
+			mu.Lock()
+			switched, ended := c != conn, gone
+			mu.Unlock()
+			if switched {
+				continue
+			}
 			leave()
+			if ended {
+				return 0
+			}
 			fmt.Fprintln(os.Stderr, "charm-ide: the session is gone")
 			return 1
 		}
@@ -359,6 +398,14 @@ func attachSession(sock, open string) int {
 				fmt.Println(string(payload))
 			}
 			return 0
+		case frameSwitch:
+			next := string(payload)
+			if err := connect(next, "", sock); err != nil {
+				leave()
+				fmt.Fprintf(os.Stderr, "charm-ide: the other session does not answer (%v). The one that was left runs on: charm-ide attach comes back to it.\n", err)
+				return 1
+			}
+			sock = next
 		}
 	}
 }
@@ -371,9 +418,11 @@ type session struct {
 	input chan []byte
 
 	ready chan struct{} // closed when the editor is there
+	sock  string        // its own socket
 
-	mu   sync.Mutex // guards conn, and keeps what is written to it whole
+	mu   sync.Mutex // guards conn and from, and keeps what is written to conn whole
 	conn net.Conn   // the client, if one is attached
+	from string     // the socket of the session that the last client came from
 }
 
 // write sends what the editor draws to the client. With none it is dropped: a client that
@@ -438,9 +487,12 @@ func (s *session) serve(conn net.Conn) {
 	s.release("[detached: the session " + s.info.Name + " was attached from another terminal]")
 	s.mu.Lock()
 	s.conn = conn
+	if hello.From != "" {
+		s.from = hello.From
+	}
 	s.mu.Unlock()
 	s.app.PostAsync(func() {
-		if s.app.StatusMsg == "Detached" {
+		if s.app.StatusMsg == "Detached" || strings.HasPrefix(s.app.StatusMsg, "Going to the session") {
 			s.app.StatusMsg = "Attached to the session " + s.info.Name
 		}
 		if hello.Open != "" {
@@ -475,4 +527,104 @@ func (s *session) serve(conn net.Conn) {
 		// it is when the editor loses its terminal.
 		s.app.PostAsync(s.app.WriteRecovery)
 	}
+}
+
+// sendTo sends the client on to another session, by its socket, and tells whether there was
+// a client to send.
+func (s *session) sendTo(sock string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.conn == nil {
+		return false
+	}
+	_ = s.conn.SetWriteDeadline(time.Now().Add(time.Second))
+	_ = writeFrame(s.conn, frameSwitch, []byte(sock))
+	_ = s.conn.Close()
+	s.conn = nil
+	return true
+}
+
+// entries lists the sessions that are running, for the editor to show.
+func (s *session) entries() []tui.SessionEntry {
+	list, _ := sessions()
+	s.mu.Lock()
+	from := s.from
+	s.mu.Unlock()
+	out := make([]tui.SessionEntry, 0, len(list))
+	for _, info := range list {
+		out = append(out, tui.SessionEntry{
+			Name: info.Name, Root: info.Root, Attached: info.Attached,
+			Current: info.Socket == s.sock, Last: info.Socket == from && info.Socket != s.sock,
+		})
+	}
+	return out
+}
+
+// switchTo sends the client to the session that is meant: one that runs, by its name or by a
+// path in its project, or that of a folder or a file, which is started. "-" is the session
+// that the client came from. It takes a moment, and is not done by the editor itself.
+func (s *session) switchTo(to string, cols, rows int, failed func(why string)) {
+	go func() {
+		list, err := sessions()
+		if err != nil {
+			failed(err.Error())
+			return
+		}
+		target := ""
+		if to == "-" || to == "last" {
+			s.mu.Lock()
+			target = s.from
+			s.mu.Unlock()
+			if !slices.ContainsFunc(list, func(i sessionInfo) bool { return i.Socket == target }) {
+				failed("the session this terminal came from is not running")
+				return
+			}
+		} else {
+			abs := to
+			if !filepath.IsAbs(abs) {
+				abs = filepath.Join(s.info.Root, to)
+			}
+			for _, info := range list {
+				if info.Name == to || info.Root == abs {
+					if target != "" {
+						failed("two sessions are named " + to + ": give a folder")
+						return
+					}
+					target = info.Socket
+				}
+			}
+			if target == "" { // none runs: that of the folder or the file is started
+				st, err := os.Stat(abs)
+				if err != nil {
+					failed("no session or folder is named " + to)
+					return
+				}
+				root, file := abs, ""
+				home, _ := os.UserHomeDir()
+				if !st.IsDir() {
+					root, file = projectOf(filepath.Dir(abs), home, os.TempDir()), abs
+				}
+				dir, err := sessionDir()
+				if err != nil {
+					failed(err.Error())
+					return
+				}
+				target = sessionSocket(dir, root)
+				if _, err := askSession(target); err != nil {
+					_ = os.Remove(target)
+					if err := startSessionServer(target, root, file, cols, rows); err != nil {
+						failed("not started: " + err.Error())
+						return
+					}
+				}
+			}
+		}
+		if target == s.sock {
+			failed("this is the session " + s.info.Name)
+			return
+		}
+		if !s.sendTo(target) {
+			failed("no terminal is attached")
+		}
+	}()
 }

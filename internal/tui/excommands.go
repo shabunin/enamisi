@@ -381,6 +381,14 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.openMovedPreview()
 	case "detach":
 		a.detach()
+	case "sessions":
+		a.openSessionsMenu()
+	case "session":
+		if arg == "" {
+			a.openSessionsMenu()
+		} else {
+			a.switchSession(arg)
+		}
 	case "wa", "wall":
 		if err := a.saveAll(bang); err != nil {
 			a.StatusMsg = "NOT SAVED: " + err.Error()

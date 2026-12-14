@@ -1179,6 +1179,8 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "saveas <file>", InsertText: "saveas ", Description: "Save under a new name", Category: "File"},
 		{Cmd: "mv [file] <new name>", InsertText: "mv ", Description: "Rename or move a file or a folder", Category: "File"},
 		{Cmd: "rm <file>", InsertText: "rm ", Description: "Delete a file or a folder of the project", Category: "File"},
+		{Cmd: "sessions", InsertText: "sessions", Description: "Go to another session that runs: this one runs on (Space w S)", Category: "File"},
+		{Cmd: "session <name or folder>", InsertText: "session ", Description: "Go to the session of a project, started if it does not run; - is the one this terminal came from", Category: "File"},
 		{Cmd: "detach", InsertText: "detach", Description: "Leave the editor running as a session: charm-ide attach comes back", Category: "File"},
 		{Cmd: "moved", InsertText: "moved", Description: "Show the lines that still name the old place of what :mv moved", Category: "File"},
 		{Cmd: "e!", InsertText: "e!", Description: "Discard edits and reload from disk", Category: "File"},

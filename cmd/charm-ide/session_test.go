@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,12 +23,15 @@ func testSession(t testing.TB) (s *session, sock string, root string) {
 	root = t.TempDir()
 	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
 	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
-	dir, err := os.MkdirTemp("", "cs") // a short path: that of a socket may not be long
-	if err != nil {
-		t.Fatal(err)
+	dir := os.Getenv(sessionDirEnv) // that of a session made before, in this test
+	if dir == "" {
+		var err error
+		if dir, err = os.MkdirTemp("", "cs"); err != nil { // a short path: that of a socket may not be long
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		t.Setenv(sessionDirEnv, dir)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	t.Setenv(sessionDirEnv, dir)
 	if err := os.WriteFile(filepath.Join(root, "notes.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -40,10 +44,15 @@ func testSession(t testing.TB) (s *session, sock string, root string) {
 		info:  sessionInfo{Name: sessionName(root), Root: root, PID: os.Getpid(), Since: time.Now()},
 		input: make(chan []byte, 64),
 		ready: make(chan struct{}),
+		sock:  sock,
 	}
 	s.app = tui.NewProjectApp(fs.NewOSFS(), 100, 30, tui.OutputCallbacks{
-		Write:  s.write,
-		Detach: func() bool { return s.release("[detached]") },
+		Write:    s.write,
+		Detach:   func() bool { return s.release("[detached]") },
+		Sessions: s.entries,
+		SwitchSession: func(to string, failed func(why string)) {
+			s.switchTo(to, 100, 30, failed)
+		},
 	}, root, filepath.Join(root, "notes.txt"))
 	close(s.ready)
 	go func() {
@@ -73,48 +82,81 @@ func testSession(t testing.TB) (s *session, sock string, root string) {
 	return s, sock, root
 }
 
-// testClient is a client of a session: what it was sent to draw is kept as text.
+// testClient is a client of a session. It reads all that it is sent, as a terminal does:
+// what it was sent to draw is kept as text.
 type testClient struct {
 	t    testing.TB
 	conn net.Conn
+
+	mu   sync.Mutex
 	seen strings.Builder
-	exit *string
+	exit *string // why the session let it go
+	next string  // the socket of the session that it was sent on to
+	err  error
 }
 
+const sentOn = "<sent on to another session>"
+
 func attachTest(t testing.TB, sock string, cols, rows int, open string) *testClient {
+	t.Helper()
+	return attachFrom(t, sock, cols, rows, open, "")
+}
+
+func attachFrom(t testing.TB, sock string, cols, rows int, open, from string) *testClient {
 	t.Helper()
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	hello, _ := json.Marshal(sessionHello{Cols: cols, Rows: rows, Open: open})
+	hello, _ := json.Marshal(sessionHello{Cols: cols, Rows: rows, Open: open, From: from})
 	if err := writeFrame(conn, frameHello, hello); err != nil {
 		t.Fatal(err)
 	}
-	return &testClient{t: t, conn: conn}
-}
-
-// until reads what the session sends until the text that was drawn has something in it, or
-// the session lets the client go.
-func (c *testClient) until(what string) {
-	c.t.Helper()
-	_ = c.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	for !strings.Contains(tui.StripANSI(c.seen.String()), what) {
-		kind, payload, err := readFrame(c.conn)
-		if err != nil {
-			c.t.Fatalf("%q was not drawn: %v\n%s", what, err, tui.StripANSI(c.seen.String()))
-		}
-		switch kind {
-		case frameOutput:
-			c.seen.Write(payload)
-		case frameExit:
-			why := string(payload)
-			c.exit = &why
-			if strings.Contains(why, what) {
+	c := &testClient{t: t, conn: conn}
+	go func() {
+		for {
+			kind, payload, err := readFrame(conn)
+			c.mu.Lock()
+			switch {
+			case err != nil:
+				c.err = err
+			case kind == frameOutput:
+				c.seen.Write(payload)
+			case kind == frameExit:
+				why := string(payload)
+				c.exit = &why
+			case kind == frameSwitch:
+				c.next = string(payload)
+			}
+			c.mu.Unlock()
+			if err != nil {
 				return
 			}
-			c.t.Fatalf("let go with %q before %q was drawn", why, what)
+		}
+	}()
+	return c
+}
+
+// until waits until the text that was drawn has something in it, or with sentOn until the
+// session has sent the client on, or until the session has let the client go saying so.
+func (c *testClient) until(what string) {
+	c.t.Helper()
+	for until := time.Now().Add(10 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+		c.mu.Lock()
+		drawn, exit, next, err := tui.StripANSI(c.seen.String()), c.exit, c.next, c.err
+		c.mu.Unlock()
+		switch {
+		case what == sentOn && next != "":
+			return
+		case what != sentOn && strings.Contains(drawn, what):
+			return
+		case exit != nil && strings.Contains(*exit, what):
+			return
+		case exit != nil:
+			c.t.Fatalf("let go with %q before %q", *exit, what)
+		case err != nil || time.Now().After(until):
+			c.t.Fatalf("%q did not come: %v\n%s", what, err, drawn)
 		}
 	}
 }
@@ -152,7 +194,7 @@ func TestSessionIsDetachedAndAttached(t *testing.T) {
 	// Another terminal, of another size: the whole screen is drawn for it, with what was typed.
 	second := attachTest(t, sock, 80, 24, "")
 	second.until("typed")
-	second.until("Attached to the session")
+	waitStatus(t, s, "Attached to the session")
 	if cols := s.app.Cols; cols != 80 {
 		t.Fatalf("the editor is %d wide for a terminal of 80", cols)
 	}
@@ -185,6 +227,86 @@ func TestSessionIsDetachedAndAttached(t *testing.T) {
 	fourth.until("the other file")
 	fourth.keys(":", "q", "a", "!", "\r")
 	fourth.until("") // nothing more is needed of it
+}
+
+// waitStatus waits until the status line of a session's editor tells something. What is
+// drawn tells it only in part: of a line that changes, the cells that differ are sent.
+func waitStatus(t testing.TB, s *session, what string) {
+	t.Helper()
+	got := ""
+	for until := time.Now().Add(10 * time.Second); time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
+		said := make(chan string, 1)
+		s.app.PostAsync(func() { said <- s.app.StatusMsg })
+		if got = <-said; strings.Contains(got, what) {
+			return
+		}
+	}
+	t.Fatalf("the status line does not tell %q: %q", what, got)
+}
+
+// A session sends its terminal on to another, by its name, and back to the one it came from.
+func TestTerminalGoesFromSessionToSession(t *testing.T) {
+	one, sockOne, _ := testSession(t)
+	two, sockTwo, rootTwo := testSession(t)
+	typed := func(c *testClient, command string) {
+		c.keys(":")
+		for _, r := range command {
+			c.keys(string(r))
+		}
+		c.keys("\r")
+	}
+	entries := func(s *session) string {
+		var out []string
+		for _, e := range s.entries() {
+			mark := ""
+			if e.Current {
+				mark += "*"
+			}
+			if e.Last {
+				mark += "<"
+			}
+			if e.Attached {
+				mark += "+"
+			}
+			out = append(out, e.Name+mark)
+		}
+		sort.Strings(out)
+		return strings.Join(out, " ")
+	}
+
+	c := attachTest(t, sockOne, 100, 30, "")
+	c.until("two")
+	if got, want := entries(one), one.info.Name+"*+ "+two.info.Name; got != want && got != two.info.Name+" "+one.info.Name+"*+" {
+		t.Fatalf("the sessions as the first sees them: %s", got)
+	}
+	typed(c, "session nowhere")
+	waitStatus(t, one, "Not switched: no session or folder is named nowhere")
+	typed(c, "session "+one.info.Name)
+	waitStatus(t, one, "Not switched: this is the session")
+	typed(c, "sessions")
+	waitStatus(t, one, "Sessions — Enter goes to one")
+	c.keys("\x1b")
+
+	// By the folder of its project: the client is told the socket, and goes there.
+	typed(c, "session "+rootTwo)
+	c.until(sentOn)
+	if c.next != sockTwo || one.attached() {
+		t.Fatalf("sent on to %q, wanted %q; still attached to the first: %v", c.next, sockTwo, one.attached())
+	}
+	c2 := attachFrom(t, c.next, 100, 30, "", sockOne)
+	c2.until("two")
+	for until := time.Now().Add(5 * time.Second); !two.attached() && time.Now().Before(until); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := entries(two); !strings.Contains(got, one.info.Name+"<") || !strings.Contains(got, two.info.Name+"*+") {
+		t.Fatalf("the sessions as the second sees them: %s", got)
+	}
+	// And back to where it came from.
+	typed(c2, "session -")
+	c2.until(sentOn)
+	if c2.next != sockOne {
+		t.Fatalf("- sent the terminal to %q, wanted %q", c2.next, sockOne)
+	}
 }
 
 func TestSessionOfAFolderIsFound(t *testing.T) {
@@ -238,20 +360,24 @@ func TestSessionFolderIsPrivate(t *testing.T) {
 // and the same key given to the editor in its own process.
 func BenchmarkSessionKey(b *testing.B) {
 	s, sock, _ := testSession(b)
-	c := attachTest(b, sock, 120, 36, "")
-	c.until("two")
-	c.keys("i")
-	time.Sleep(300 * time.Millisecond)
-	_ = c.conn.SetReadDeadline(time.Time{})
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer conn.Close()
+	hello, _ := json.Marshal(sessionHello{Cols: 120, Rows: 36})
+	_ = writeFrame(conn, frameHello, hello)
 	drain := func() { // what is still coming of what was drawn before
 		for {
-			_ = c.conn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
-			if _, _, err := readFrame(c.conn); err != nil {
-				_ = c.conn.SetReadDeadline(time.Time{})
+			_ = conn.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+			if _, _, err := readFrame(conn); err != nil {
+				_ = conn.SetReadDeadline(time.Time{})
 				return
 			}
 		}
 	}
+	drain()
+	_ = writeFrame(conn, frameInput, []byte("i"))
 	drain()
 	const keys = 400
 	through := make([]time.Duration, 0, keys)
@@ -261,8 +387,8 @@ func BenchmarkSessionKey(b *testing.B) {
 			key = []byte{'\r'}
 		}
 		start := time.Now()
-		_ = writeFrame(c.conn, frameInput, key)
-		if _, _, err := readFrame(c.conn); err != nil {
+		_ = writeFrame(conn, frameInput, key)
+		if _, _, err := readFrame(conn); err != nil {
 			b.Fatal(err)
 		}
 		through = append(through, time.Since(start))
