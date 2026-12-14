@@ -379,8 +379,8 @@ func BenchmarkTypingInACall(b *testing.B) {
 			}
 			buf.Cursor = editor.Pos{Line: at}
 			app.HandleKey("O")
-			settle(400 * time.Millisecond)             // the file is found heavy or not, as in a session
-			stop, _ := useEngines(app, c.kind, settle) // clangd or Jedi, as in a session
+			settle(400 * time.Millisecond)                  // the file is found heavy or not, as in a session
+			stop, engine := useEngines(app, c.kind, settle) // clangd or Jedi, as in a session
 			defer stop()
 			var plain, call []time.Duration
 			busy = 0
@@ -427,6 +427,15 @@ func BenchmarkTypingInACall(b *testing.B) {
 			}
 			if app.sigInfo == nil && c.kind == "go" {
 				b.Fatalf("no signature is shown for %q", app.ActiveBuffer().Lines[app.ActiveBuffer().Cursor.Line])
+			}
+			if engine && shown == 0 && pauses > 0 {
+				// Seen twice in some ten runs that came after the benchmark of a Python file of
+				// 100,000 lines in the same process, and never alone: what is known is told.
+				start := time.Now()
+				sem, src := app.semLater(buf.FilePath)()
+				sig := sem.SignatureHelp(buf.FilePath, src, buf.Cursor.Line, buf.Cursor.Col)
+				b.Logf("no signature at any of %d pauses: one is being asked for %v, the text is joined %v, asked now it is there %v after %v, for %q",
+					pauses, app.sigBusy, buf.ContentJoined(), sig != nil, time.Since(start), buf.Lines[buf.Cursor.Line])
 			}
 			b.ReportMetric(median(plain), "plain-µs")
 			b.ReportMetric(median(call), "call-µs")
