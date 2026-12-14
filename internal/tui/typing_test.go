@@ -13,6 +13,7 @@ import (
 	"charm-ide/internal/analysis"
 	"charm-ide/internal/editor"
 	"charm-ide/internal/fs"
+	"charm-ide/internal/vcs"
 )
 
 // The tests look at what a key did as soon as it is handled, on machines of any speed and under
@@ -465,8 +466,9 @@ func TestCursorKeyDoesNotWaitForAnalysis(t *testing.T) {
 }
 
 // The lines of a text in no language that is known here are not joined into one text at a key:
-// nothing reads it, and in a large file the joining was most of what a key cost. Git does read
-// a file that it has a version of, and marks the lines that changed, as before.
+// nothing reads it, and in a large file the joining was most of what a key cost. Not for Git
+// either, which marks the lines that changed in a file it has a version of: it compares the
+// lines as they are.
 func TestTextOfNoLanguageIsNotJoinedAtAKey(t *testing.T) {
 	root := t.TempDir()
 	plain, tracked, code := filepath.Join(root, "notes.txt"), filepath.Join(root, "kept.txt"), filepath.Join(root, "main.go")
@@ -513,11 +515,12 @@ func TestTextOfNoLanguageIsNotJoinedAtAKey(t *testing.T) {
 		t.Fatalf("signs %v and problems %v of a text that has none", app.GitSigns[plain], app.Diagnostics[plain])
 	}
 	app.HandleKey("\x1b")
-	if buf := typeIn(tracked); !buf.ContentJoined() {
-		t.Fatal("the text of a file that Git has a version of was not read at a key")
+	if buf := typeIn(tracked); buf.ContentJoined() {
+		t.Fatal("the lines of a file that Git has a version of were joined at a key")
 	}
-	if len(app.GitSigns[tracked]) == 0 {
-		t.Fatal("the line added to a file that Git has a version of is not marked")
+	// The file ended with a line break: the empty line after it, and the one typed, are new.
+	if got := app.GitSigns[tracked]; len(got) != 2 || got[51] != vcs.SignAdded || got[52] != vcs.SignAdded {
+		t.Fatalf("the lines added to a file that Git has a version of are marked as %v", got)
 	}
 	app.HandleKey("\x1b")
 	if buf := typeIn(code); !buf.ContentJoined() || errorsOf(app, code) == 0 {

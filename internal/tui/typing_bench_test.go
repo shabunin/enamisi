@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,6 +42,11 @@ func typingSource(kind string, lines int) string {
 // openForTyping opens a file of a kind and a size with the cursor on a new line in its middle,
 // and gives what types the next key there and tells how long the key took.
 func openForTyping(b *testing.B, kind string, lines int) (*App, func(i int) time.Duration) {
+	return openForTypingIn(b, kind, lines, false)
+}
+
+// openForTypingIn is openForTyping, in a Git repository that has the file committed if tracked.
+func openForTypingIn(b *testing.B, kind string, lines int, tracked bool) (*App, func(i int) time.Duration) {
 	root := b.TempDir()
 	fp := filepath.Join(root, "main."+kind)
 	if err := os.WriteFile(fp, []byte(typingSource(kind, lines)), 0o644); err != nil {
@@ -49,6 +55,16 @@ func openForTyping(b *testing.B, kind string, lines int) (*App, func(i int) time
 	if kind == "go" {
 		if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
 			b.Fatal(err)
+		}
+	}
+	if tracked {
+		for _, args := range [][]string{{"init", "-q"}, {"add", "-A"},
+			{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first"}} {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = root
+			if out, err := cmd.CombinedOutput(); err != nil {
+				b.Skipf("git %v: %v %s", args, err, out)
+			}
 		}
 	}
 	app := NewApp(fs.NewOSFS(), 160, 48, OutputCallbacks{Write: func(string) {}}, root)
@@ -130,6 +146,37 @@ func BenchmarkKeyCheckedAtOnce(b *testing.B) {
 // off. What a key costs must not grow with the file.
 //
 //	go test ./internal/tui/ -run '^$' -bench TypingBySize -benchtime 400x
+//
+// BenchmarkTypingInARepository types in files that Git has a version of, so that their changed
+// lines are marked at each key, and are analyzed at once: what the marks cost a key.
+//
+//	go test ./internal/tui/ -run '^$' -bench TypingInARepository -benchtime 400x
+func BenchmarkTypingInARepository(b *testing.B) {
+	for _, kind := range []string{"txt", "go"} {
+		for _, lines := range []int{1000, 10000, 50000} {
+			b.Run(fmt.Sprintf("%s/%d", kind, lines), func(b *testing.B) {
+				app, key := openForTypingIn(b, kind, lines, true)
+				for i := 0; i < 16; i++ {
+					key(i)
+				}
+				if len(app.GitSigns[app.ActiveFile]) == 0 {
+					b.Fatal("no line is marked as changed")
+				}
+				took := make([]time.Duration, 0, b.N)
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					took = append(took, key(i))
+				}
+				b.StopTimer()
+				slices.Sort(took)
+				us := func(d time.Duration) float64 { return float64(d.Microseconds()) }
+				b.ReportMetric(us(took[len(took)/2]), "p50-µs")
+				b.ReportMetric(us(took[len(took)*99/100]), "p99-µs")
+			})
+		}
+	}
+}
+
 func BenchmarkTypingBySize(b *testing.B) {
 	wasA, wasG, wasP := slowAnalysis, slowGoCheck, analysisPause
 	slowAnalysis, slowGoCheck, analysisPause = 8*time.Millisecond, 5*time.Millisecond, 150*time.Millisecond

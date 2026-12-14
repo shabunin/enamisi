@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,6 +50,83 @@ func GitLineSignsForBuffer(projectRoot, filePath, liveContent string) map[int]Gu
 		return nil
 	}
 	return ComputeLineSigns(strings.ReplaceAll(headContent, "\r\n", "\n"), strings.ReplaceAll(liveContent, "\r\n", "\n"))
+}
+
+// GitLineSignsForLines is GitLineSignsForBuffer for a text that is held as lines, as an editor
+// holds it: lines are the text split at "\n". It is asked at each key, and does there only what
+// the changed lines need: the lines are not joined into one text, the committed text is split
+// once, and only the lines between the first and the last that differ are compared one with
+// another.
+func GitLineSignsForLines(projectRoot, filePath string, lines []string) map[int]GutterSign {
+	headContent, inRepo, ok := gitHeadFileContent(projectRoot, filePath)
+	if !inRepo || !ok {
+		return nil
+	}
+	return lineSigns(headLines(filePath, headContent), lines)
+}
+
+// headLines splits the committed text of a file into lines, once for a text.
+func headLines(filePath, content string) []string {
+	headLinesMu.Lock()
+	defer headLinesMu.Unlock()
+	if e, ok := headLinesOf[filePath]; ok && e.of == content {
+		return e.lines
+	}
+	if len(headLinesOf) >= 64 {
+		clear(headLinesOf)
+	}
+	lines := splitLinesPreserve(strings.ReplaceAll(content, "\r\n", "\n"))
+	headLinesOf[filePath] = headLinesEntry{of: content, lines: lines}
+	return lines
+}
+
+type headLinesEntry struct {
+	of    string
+	lines []string
+}
+
+var (
+	headLinesMu sync.Mutex
+	headLinesOf = map[string]headLinesEntry{}
+)
+
+// lineSigns marks the lines of a text that differ from base. The text is given as an editor
+// holds it, and read as ComputeLineSigns reads the same lines joined with "\n": a "\r" before a
+// line break is not part of the line, and an empty last line is the end of the text.
+func lineSigns(base, lines []string) map[int]GutterSign {
+	live := func(i int) string {
+		if l := lines[i]; i < len(lines)-1 && strings.HasSuffix(l, "\r") {
+			return l[:len(l)-1]
+		}
+		return lines[i]
+	}
+	n := len(lines)
+	if n > 0 && lines[n-1] == "" {
+		n--
+	}
+	if n == 1 && live(0) == "" {
+		n = 0
+	}
+	prefix := 0
+	for prefix < len(base) && prefix < n && base[prefix] == live(prefix) {
+		prefix++
+	}
+	oldEnd, newEnd := len(base), n
+	for oldEnd > prefix && newEnd > prefix && base[oldEnd-1] == live(newEnd-1) {
+		oldEnd--
+		newEnd--
+	}
+	signs := make(map[int]GutterSign)
+	if oldEnd == prefix && newEnd == prefix {
+		return signs
+	}
+	midNew := make([]string, 0, newEnd-prefix)
+	for i := prefix; i < newEnd; i++ {
+		midNew = append(midNew, live(i))
+	}
+	// The lines before are the same in both, and so are those after: the first of those ends a
+	// run of removed lines as the end of the text does.
+	return signsOf(signs, diffMiddle(nil, base[prefix:oldEnd], midNew, prefix), max(prefix, 1))
 }
 
 // TrackedAtHead tells whether Git has a committed version of a file, to compare its lines with.
@@ -572,7 +650,100 @@ type DiffLine struct {
 	Text    string
 }
 
-// ComputeLineDiff computes an exact LCS line diff between oldText and newText.
+// diffEdits is how many lines may differ between two texts for them to be compared line by
+// line. With more, all of the old lines count as removed and all of the new ones as added.
+const diffEdits = 1000
+
+// diffMiddle adds to out the comparison of the lines that two texts do not share at their start
+// and their end: prefix is how many they share at the start. Of a run of lines that differ, the
+// removed ones come before the added ones.
+//
+// It finds the fewest lines to remove and to add (Myers, "An O(ND) Difference Algorithm"), in a
+// time that grows with the number of lines and with the square of how many differ, not with the
+// product of the two lengths: two changes far apart in a long file cost little.
+func diffMiddle(out []DiffLine, midOld, midNew []string, prefix int) []DiffLine {
+	n, m := len(midOld), len(midNew)
+	limit := min(n+m, diffEdits)
+	// far[at+k] is how far into the old lines the best path on diagonal k has come, where k is
+	// lines removed less lines added. reached[d] is far before round d, from -d-1 to d+1.
+	at := limit + 1
+	far := make([]int32, 2*limit+3)
+	var reached [][]int32
+	found := false
+search:
+	for d := 0; d <= limit; d++ {
+		reached = append(reached, slices.Clone(far[at-d-1:at+d+2]))
+		for k := -d; k <= d; k += 2 {
+			var x int
+			if k == -d || k != d && far[at+k-1] < far[at+k+1] {
+				x = int(far[at+k+1]) // a line added
+			} else {
+				x = int(far[at+k-1]) + 1 // a line removed
+			}
+			for y := x - k; x < n && y < m && midOld[x] == midNew[y]; y++ {
+				x++
+			}
+			if far[at+k] = int32(x); x >= n && x-k >= m {
+				found = true
+				break search
+			}
+		}
+	}
+	if !found {
+		for i, l := range midOld {
+			out = append(out, DiffLine{Kind: '-', OldLine: prefix + i + 1, Text: l})
+		}
+		for j, l := range midNew {
+			out = append(out, DiffLine{Kind: '+', NewLine: prefix + j + 1, Text: l})
+		}
+		return out
+	}
+	// Back from the end, round by round, which gives the lines last first.
+	start := len(out)
+	x, y := n, m
+	for d := len(reached) - 1; d >= 0; d-- {
+		was := reached[d] // was[k+d+1] is of diagonal k
+		k := x - y
+		from := k - 1
+		if k == -d || k != d && was[k-1+d+1] < was[k+1+d+1] {
+			from = k + 1
+		}
+		fromX := int(was[from+d+1])
+		fromY := fromX - from
+		for x > fromX && y > fromY {
+			x, y = x-1, y-1
+			out = append(out, DiffLine{Kind: ' ', OldLine: prefix + x + 1, NewLine: prefix + y + 1, Text: midOld[x]})
+		}
+		if d == 0 {
+			break
+		}
+		if x == fromX {
+			y--
+			out = append(out, DiffLine{Kind: '+', NewLine: prefix + y + 1, Text: midNew[y]})
+		} else {
+			x--
+			out = append(out, DiffLine{Kind: '-', OldLine: prefix + x + 1, Text: midOld[x]})
+		}
+	}
+	slices.Reverse(out[start:])
+	// Removed lines before added ones, in each run of lines that differ.
+	for i := start; i < len(out); {
+		if out[i].Kind == ' ' {
+			i++
+			continue
+		}
+		end := i
+		for end < len(out) && out[end].Kind != ' ' {
+			end++
+		}
+		slices.SortStableFunc(out[i:end], func(a, b DiffLine) int { return int(b.Kind) - int(a.Kind) }) // '-' is after '+' in ASCII
+		i = end
+	}
+	return out
+}
+
+// ComputeLineDiff compares oldText and newText line by line, with the fewest lines removed and
+// added.
 func ComputeLineDiff(oldText, newText string) []DiffLine {
 	oldLines := splitLinesPreserve(oldText)
 	newLines := splitLinesPreserve(newText)
@@ -594,48 +765,7 @@ func ComputeLineDiff(oldText, newText string) []DiffLine {
 		out = append(out, DiffLine{Kind: ' ', OldLine: i + 1, NewLine: i + 1, Text: oldLines[i]})
 	}
 
-	midOld := oldLines[prefix:oldEnd]
-	midNew := newLines[prefix:newEnd]
-	m, n := len(midOld), len(midNew)
-
-	if m*n <= 250000 {
-		dp := make([][]int, m+1)
-		for i := range dp {
-			dp[i] = make([]int, n+1)
-		}
-		for i := m - 1; i >= 0; i-- {
-			for j := n - 1; j >= 0; j-- {
-				if midOld[i] == midNew[j] {
-					dp[i][j] = 1 + dp[i+1][j+1]
-				} else if dp[i+1][j] >= dp[i][j+1] {
-					dp[i][j] = dp[i+1][j]
-				} else {
-					dp[i][j] = dp[i][j+1]
-				}
-			}
-		}
-		i, j := 0, 0
-		for i < m || j < n {
-			if i < m && j < n && midOld[i] == midNew[j] {
-				out = append(out, DiffLine{Kind: ' ', OldLine: prefix + i + 1, NewLine: prefix + j + 1, Text: midOld[i]})
-				i++
-				j++
-			} else if j < n && (i == m || dp[i][j+1] >= dp[i+1][j]) {
-				out = append(out, DiffLine{Kind: '+', OldLine: 0, NewLine: prefix + j + 1, Text: midNew[j]})
-				j++
-			} else {
-				out = append(out, DiffLine{Kind: '-', OldLine: prefix + i + 1, NewLine: 0, Text: midOld[i]})
-				i++
-			}
-		}
-	} else {
-		for i, l := range midOld {
-			out = append(out, DiffLine{Kind: '-', OldLine: prefix + i + 1, Text: l})
-		}
-		for j, l := range midNew {
-			out = append(out, DiffLine{Kind: '+', NewLine: prefix + j + 1, Text: l})
-		}
-	}
+	out = diffMiddle(out, oldLines[prefix:oldEnd], newLines[prefix:newEnd], prefix)
 
 	for k := 0; k < len(oldLines)-oldEnd; k++ {
 		out = append(out, DiffLine{
@@ -677,34 +807,35 @@ func ComputeCompactDiffLines(oldText, newText string) []DiffLine {
 
 // ComputeLineSigns converts a comparison between baseText and liveText into 1-indexed editor GutterSigns.
 func ComputeLineSigns(baseText, liveText string) map[int]GutterSign {
-	diff := ComputeLineDiff(baseText, liveText)
-	signs := make(map[int]GutterSign)
-	pendingRemove := false
-	lastNewLine := 1
+	return signsOf(make(map[int]GutterSign), ComputeLineDiff(baseText, liveText), 1)
+}
 
+// signsOf adds to signs what a comparison says of the lines of the new text. lastNewLine is the
+// line before the comparison, or 1 if it starts with the text.
+func signsOf(signs map[int]GutterSign, diff []DiffLine, lastNewLine int) map[int]GutterSign {
+	removed := 0 // lines removed since the last line that is the same in both
 	for _, d := range diff {
 		switch d.Kind {
 		case ' ':
-			if pendingRemove {
-				if signs[lastNewLine] == SignNone {
-					signs[lastNewLine] = SignDeleted
-				}
-				pendingRemove = false
+			if removed > 0 && signs[lastNewLine] == SignNone {
+				signs[lastNewLine] = SignDeleted
 			}
+			removed = 0
 			lastNewLine = d.NewLine
 		case '-':
-			pendingRemove = true
+			removed++
 		case '+':
-			if pendingRemove {
+			// A line in the place of a removed one is a changed line; those beyond are new.
+			if removed > 0 {
 				signs[d.NewLine] = SignModified
-				pendingRemove = false
+				removed--
 			} else {
 				signs[d.NewLine] = SignAdded
 			}
 			lastNewLine = d.NewLine
 		}
 	}
-	if pendingRemove && signs[lastNewLine] == SignNone {
+	if removed > 0 && signs[lastNewLine] == SignNone {
 		signs[lastNewLine] = SignDeleted
 	}
 	return signs
