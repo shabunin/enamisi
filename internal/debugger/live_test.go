@@ -614,6 +614,42 @@ func launchWith(t *testing.T, files map[string]string, active string, stops []in
 
 // tree lists the variables of the frame that is shown as its tree shows them, a row for each:
 // its path, and what it is.
+// A result without a name is no variable of the program. Delve lists it with the arguments,
+// holding whatever was in memory: "~r0 = 515" was shown in a function that had not returned.
+func TestDelveLeavesOutResultsWithoutNames(t *testing.T) {
+	if missing("dlv") || missing("go") || !term.Supported() {
+		t.Skip()
+	}
+	files := map[string]string{"go.mod": "module demo\ngo 1.21\n", "main.go": `package main
+
+import "fmt"
+
+func twice(x int) int {
+	y := 2 * x
+	return y
+}
+
+func named(x int) (n int) {
+	n = x + 1
+	return
+}
+
+func main() {
+	fmt.Println(twice(4), named(4))
+}
+`}
+	s, _ := launch(t, "main.go", "main", []int{7, 12}, files)
+	at(t, s, s.Continue(), 7)
+	has(t, s, map[string]string{"x": "4", "y": "8"})
+	for path := range tree(s) {
+		if strings.HasPrefix(path, "~") {
+			t.Errorf("%s is shown as a variable", path)
+		}
+	}
+	at(t, s, s.Continue(), 12)
+	has(t, s, map[string]string{"x": "4", "n": "5"})
+}
+
 func tree(s *DebugSession) map[string]string {
 	shown := map[string]string{}
 	for _, r := range s.FlattenFrameVarTree(s.ActiveFrame()) {

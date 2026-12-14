@@ -921,6 +921,12 @@ func (d *dlvBackend) inspectGoroutineState(gID int64, fallbackNote string) Debug
 		}
 		var vars []DebugVariable
 		for _, a := range loc.Arguments {
+			// A result that has no name is listed as ~r0: the program cannot read it, and until
+			// the function returns it holds what was in memory before. What a function returned
+			// is told when it is stepped out of.
+			if strings.HasPrefix(a.Name, "~") {
+				continue
+			}
 			vars = append(vars, convertDlvVar(a, "arg", a.Name))
 		}
 		for _, l := range loc.Locals {
