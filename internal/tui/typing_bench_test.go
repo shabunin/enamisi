@@ -429,8 +429,9 @@ func BenchmarkTypingInACall(b *testing.B) {
 				b.Fatalf("no signature is shown for %q", app.ActiveBuffer().Lines[app.ActiveBuffer().Cursor.Line])
 			}
 			if engine && shown == 0 && pauses > 0 {
-				// Seen twice in some ten runs that came after the benchmark of a Python file of
-				// 100,000 lines in the same process, and never alone: what is known is told.
+				// Seen when Jedi read the whole file anew for each question, a quarter to half
+				// a second in this file: on a busy machine each answer came after the editor
+				// had given up waiting for it. If it is seen again, what is known is told.
 				start := time.Now()
 				sem, src := app.semLater(buf.FilePath)()
 				sig := sem.SignatureHelp(buf.FilePath, src, buf.Cursor.Line, buf.Cursor.Col)

@@ -298,6 +298,15 @@ func TestJediSeesUnsavedFiles(t *testing.T) {
 	if d == nil || d.Line != 4 || d.Col != 5 {
 		t.Errorf("in the editor: %+v", d)
 	}
+	// Typed on: what Jedi knew of the file is brought up to date, not read anew, and is of
+	// the text as it is now.
+	sem.Unsaved = map[string]string{path("other.py"): "# more\n# lines\nclass Thing:\n    fresh = 1\n\n    def newer(self, a, b):\n        pass\n"}
+	if got := ask(); got != "fresh newer" {
+		t.Errorf("in the editor, after more was typed: %s", got)
+	}
+	if sig := sem.SignatureHelp(path("main.py"), "from other import Thing\nThing().newer(1, \n", 1, 17); sig == nil || sig.Label != "newer(a, b)" || sig.Active != 1 {
+		t.Errorf("the signature of what was typed in the other file: %+v", sig)
+	}
 	sem.Unsaved = nil
 	if got := ask(); got != "old" {
 		t.Errorf("discarded: %s", got)

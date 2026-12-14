@@ -76,14 +76,19 @@ def take(files):
     for path in set(unsaved) | set(files):
         if unsaved.get(path) == files.get(path):
             continue
-        for known in parso.cache.parser_cache.values():
-            for key in [k for k in known if str(k) == path]:
-                del known[key]
         if path in files:
+            # What is known of the file stays: only the lines that changed are read again.
+            # It was dropped and the whole file read anew for each question about a text that
+            # had changed, as it has at each key: a quarter to half a second for a signature
+            # in a file of 10,000 lines, and more than the editor waits in one of 30,000.
             unsaved[path] = files[path]
             jedi.Script(files[path], path=path, environment=environment)  # it is in memory now
         else:
+            # On disk it may be another text: what is known of it is of the editor's.
             del unsaved[path]
+            for known in parso.cache.parser_cache.values():
+                for key in [k for k in known if str(k) == path]:
+                    del known[key]
 
 
 # --- Questions ---
