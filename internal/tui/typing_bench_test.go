@@ -270,3 +270,112 @@ func BenchmarkTypingBySize(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkTypingInACall types between the brackets of a call, where the signature of what is
+// called is shown, and draws the screen after each key as a session does. plain is a key of the
+// same line before the bracket, call one after it, and after the longest that the interface
+// was busy with what the keys left to be done once they paused: afterplain is that for the
+// keys before the bracket. shown is how often the signature was there after a pause.
+//
+//	go test ./internal/tui/ -run '^$' -bench TypingInACall -benchtime 300x
+func BenchmarkTypingInACall(b *testing.B) {
+	wasA, wasG, wasP, wasR := slowAnalysis, slowGoCheck, analysisPause, slowRefresh
+	slowAnalysis, slowGoCheck, analysisPause, slowRefresh = 8*time.Millisecond, 5*time.Millisecond, 150*time.Millisecond, 40*time.Millisecond
+	defer func() { slowAnalysis, slowGoCheck, analysisPause, slowRefresh = wasA, wasG, wasP, wasR }()
+	for _, c := range []struct {
+		kind  string
+		lines int
+	}{{"go", 300}, {"go", 1000}, {"go", 3000}, {"go", 10000}, {"go", 100000}, {"c", 10000}, {"py", 10000}} {
+		b.Run(fmt.Sprintf("%s/%d", c.kind, c.lines), func(b *testing.B) {
+			app, _ := openForTyping(b, c.kind, c.lines)
+			defer app.CloseTerminals()
+			defer app.StopStatusTicker()
+			var busy time.Duration
+			settle := func(d time.Duration) { // what the background and the timers send back
+				for end := time.Now().Add(d); time.Now().Before(end); {
+					select {
+					case fn := <-app.Events:
+						start := time.Now()
+						fn()
+						busy = max(busy, time.Since(start))
+					case <-time.After(time.Millisecond):
+					}
+				}
+			}
+			key := func(k string) time.Duration {
+				start := time.Now()
+				app.HandleKey(k)
+				app.Render()
+				return time.Since(start)
+			}
+			median := func(d []time.Duration) float64 {
+				slices.Sort(d)
+				return float64(d[len(d)/2].Microseconds())
+			}
+			// A new line in a function in the middle of the file, above its last statement.
+			buf := app.ActiveBuffer()
+			app.HandleKey("\x1b")
+			app.HandleKey("u")
+			at := len(buf.Lines) / 2
+			for !strings.Contains(buf.Lines[at], "return a + b") {
+				at++
+			}
+			buf.Cursor = editor.Pos{Line: at}
+			app.HandleKey("O")
+			settle(400 * time.Millisecond) // the file is found heavy or not, as in a session
+			var plain, call []time.Duration
+			busy = 0
+			for i := 0; i < 60; i++ {
+				plain = append(plain, key("v"))
+				if i%10 == 9 {
+					settle(60 * time.Millisecond)
+				}
+			}
+			settle(300 * time.Millisecond)
+			idle := busy
+			assign := " := f1("
+			if c.kind != "go" {
+				assign = " = f1("
+			}
+			for _, k := range assign {
+				key(string(k))
+			}
+			settle(400 * time.Millisecond)
+			busy = 0
+			line, opened := buf.Lines[buf.Cursor.Line], buf.Cursor
+			pauses, shown := 0, 0
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				k := "1"
+				if i%6 == 5 {
+					k = ","
+				}
+				if i%24 == 23 { // the call again: a line that grows on is a measure of its own
+					buf.Lines[opened.Line], buf.Cursor = line, opened
+				}
+				call = append(call, key(k))
+				if i%20 == 19 {
+					settle(250 * time.Millisecond) // a pause, in which the signature is asked for
+					pauses++
+					if app.sigInfo != nil {
+						shown++
+					}
+				}
+			}
+			b.StopTimer()
+			for end := time.Now().Add(3 * time.Second); app.sigInfo == nil && c.kind == "go" && time.Now().Before(end); {
+				settle(30 * time.Millisecond) // in a file whose analysis waits for a pause, it does too
+			}
+			if app.sigInfo == nil && c.kind == "go" {
+				b.Fatalf("no signature is shown for %q", app.ActiveBuffer().Lines[app.ActiveBuffer().Cursor.Line])
+			}
+			b.ReportMetric(median(plain), "plain-µs")
+			b.ReportMetric(median(call), "call-µs")
+			b.ReportMetric(float64(call[len(call)*99/100].Microseconds()), "call99-µs")
+			b.ReportMetric(float64(busy.Microseconds()), "after-µs")
+			b.ReportMetric(float64(idle.Microseconds()), "afterplain-µs")
+			b.ReportMetric(float64(shown*100/max(pauses, 1)), "shown-%")
+			b.ReportMetric(0, "ns/op")
+		})
+	}
+}

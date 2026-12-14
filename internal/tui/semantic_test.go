@@ -180,6 +180,8 @@ func TestSemanticDecorAndSignature(t *testing.T) {
 	for _, r := range `fmt.Printf("%d", ` {
 		app.HandleKey(string(r))
 	}
+	// It is asked for a moment after the key, in the background.
+	pumpUntil(app, func() bool { return app.signatureTip() != nil })
 	sig := app.signatureTip()
 	if sig == nil || !strings.Contains(sig.Label, "Printf(format string, a ...any)") || sig.Active != 1 {
 		t.Fatalf("signature tip: %+v", sig)

@@ -34,6 +34,35 @@ func (a *App) sem() analysis.Sem {
 	return analysis.Sem{FS: a.FS, Root: a.ProjectRoot, Index: a.Index, Unsaved: a.unsavedBuffers()}
 }
 
+// semLater is sem for the background: it returns what gives there the semantic layer as of now
+// and the text of fp. The texts that are not joined yet are joined there, and not here, where
+// a key may be waiting.
+func (a *App) semLater(fp string) func() (analysis.Sem, string) {
+	texts := make(map[string]func() string)
+	for file, b := range a.Buffers {
+		if b != nil && (file == fp || b.Dirty && b.LoadErr == "") {
+			texts[file] = b.TextLater()
+		}
+	}
+	dirty := a.Buffers[fp] != nil && a.Buffers[fp].Dirty && a.Buffers[fp].LoadErr == ""
+	sem := analysis.Sem{FS: a.FS, Root: a.ProjectRoot, Index: a.Index}
+	return func() (analysis.Sem, string) {
+		src := ""
+		for file, text := range texts {
+			if file == fp {
+				if src = text(); !dirty {
+					continue
+				}
+			}
+			if sem.Unsaved == nil {
+				sem.Unsaved = make(map[string]string)
+			}
+			sem.Unsaved[file] = text()
+		}
+		return sem, src
+	}
+}
+
 // semDecor is what the type checker adds to the picture of a file: what each name is, and the
 // types that declarations leave out.
 type semDecor struct {
@@ -187,9 +216,9 @@ func (a *App) inlayHintFor(fp string, line int, lineText string) string {
 
 // --- Signature help ---
 
-// insideCall reports whether the cursor may be between the parentheses of a call, looking at
-// the current line and a few before it. It only spares the type checker pointless questions.
-func insideCall(buf *editor.Buffer) bool {
+// callStart finds the bracket that opens the call the cursor is in, on its line or one of the
+// few before it.
+func callStart(buf *editor.Buffer) (at editor.Pos, ok bool) {
 	depth := 0
 	for l := buf.Cursor.Line; l >= 0 && l >= buf.Cursor.Line-8; l-- {
 		line := buf.Lines[l]
@@ -202,20 +231,28 @@ func insideCall(buf *editor.Buffer) bool {
 				depth++
 			case '(':
 				if depth == 0 {
-					return true
+					return editor.Pos{Line: l, Col: i}, true
 				}
 				depth--
 			}
 		}
 	}
-	return false
+	return at, false
 }
 
-// sigDelay is how long after a key another program is asked for the signature of the call
-// being written.
-const sigDelay = 30 * time.Millisecond
+// sigDelay is how long after a key the signature of the call being written is asked for, and
+// sigTries how many times that long it waits for the text of the file.
+const (
+	sigDelay = 30 * time.Millisecond
+	sigTries = 7
+)
 
 // signatureTip returns the signature of the call being written, while inserting text.
+//
+// It is asked for a moment after the key, and not if another key came, and it is worked out in
+// the background. Until it is there, there is what was known of the call before. A key between
+// the brackets of a call so costs what a key anywhere else does: in a Go file the package was
+// checked for it at each key, 1.8 ms in a file of a thousand lines.
 func (a *App) signatureTip() *analysis.SignatureInfo {
 	buf := a.ActiveBuffer()
 	lang := analysis.LangOther
@@ -225,42 +262,66 @@ func (a *App) signatureTip() *analysis.SignatureInfo {
 	if buf == nil || a.Vim == nil || a.Vim.Mode != editor.VimInsert || a.Focus != "editor" ||
 		(a.Overlay != OverlayNone && a.Overlay != OverlayComplete) ||
 		lang != analysis.LangGo && lang != analysis.LangC && lang != analysis.LangPython ||
-		buf.Cursor.Line < 0 || buf.Cursor.Line >= len(buf.Lines) || !insideCall(buf) {
+		buf.Cursor.Line < 0 || buf.Cursor.Line >= len(buf.Lines) {
 		a.sigKey, a.sigInfo = "", nil
 		return nil
+	}
+	call, inCall := callStart(buf)
+	if !inCall {
+		a.sigKey, a.sigInfo = "", nil
+		return nil
+	}
+	if call != a.sigCall || buf.FilePath != a.sigFile {
+		a.sigCall, a.sigFile, a.sigInfo = call, buf.FilePath, nil // another call: not its signature
 	}
 	key := fmt.Sprintf("%s|%d|%d|%d|%s", buf.FilePath, buf.Cursor.Line, buf.Cursor.Col, len(buf.Lines), buf.Lines[buf.Cursor.Line])
 	if key != a.sigKey {
 		a.sigKey = key
-		if lang != analysis.LangGo || a.slowGoDirs[path.Dir(buf.FilePath)] {
-			// Another program answers, or a package that takes long to check. Until there is
-			// an answer, there is what was known before.
-			//
-			// It is asked a moment after the key, and not if another key came: each key typed
-			// between the brackets of a call joined the lines of the file and sent them off.
-			fp, at := buf.FilePath, buf.Cursor
-			time.AfterFunc(sigDelay, func() {
-				a.PostAsync(func() {
-					if key != a.sigKey || a.Buffers[fp] != buf {
-						return
-					}
-					sem, src := a.sem(), buf.Content() // both read the text of what is not saved
-					a.background("signature help", func() {
-						sig := sem.SignatureHelp(fp, src, at.Line, at.Col)
-						a.PostAsync(func() {
-							if key == a.sigKey {
-								a.sigInfo = sig
-								a.Render()
-							}
-						})
-					})
-				})
-			})
-			return a.sigInfo
-		}
-		a.sigInfo = a.sem().SignatureHelp(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
+		a.askSignatureIn(sigDelay, key, sigTries)
 	}
 	return a.sigInfo
+}
+
+// askSignatureIn asks for the signature of the call at the cursor after a delay, if the cursor
+// is still where key says then.
+//
+// The text of the file is needed for it. Where the analysis of a file waits for a pause in
+// typing, the lines are not joined at each key: they are when the pause comes, and until then
+// the signature waits as well, for tries more delays. A hundred thousand lines were joined for
+// it between two keys, and their package was checked in the background for each of them.
+func (a *App) askSignatureIn(delay time.Duration, key string, tries int) {
+	time.AfterFunc(delay, func() {
+		a.PostAsync(func() {
+			buf := a.ActiveBuffer()
+			if key != a.sigKey || buf == nil {
+				return
+			}
+			if a.sigBusy {
+				a.sigAgain = true // one at a time: the one that is out answers for an older text
+				return
+			}
+			if tries > 0 && !buf.ContentJoined() {
+				a.askSignatureIn(sigDelay, key, tries-1)
+				return
+			}
+			fp, at, later := buf.FilePath, buf.Cursor, a.semLater(buf.FilePath)
+			a.sigBusy = true
+			a.background("signature help", func() {
+				sem, src := later()
+				sig := sem.SignatureHelp(fp, src, at.Line, at.Col)
+				a.PostAsync(func() {
+					a.sigBusy = false
+					if key == a.sigKey {
+						a.sigInfo = sig
+						a.Render()
+					} else if a.sigAgain && a.sigKey != "" {
+						a.askSignatureIn(0, a.sigKey, sigTries)
+					}
+					a.sigAgain = false
+				})
+			})
+		})
+	})
 }
 
 // renderSignatureTip formats the tip, with the parameter being written set off.

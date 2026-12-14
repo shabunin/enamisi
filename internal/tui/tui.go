@@ -114,6 +114,10 @@ type App struct {
 	watching            bool   // the event loop runs, so there is someone to report changes to
 	sigKey              string // what the signature tip was computed for
 	sigInfo             *analysis.SignatureInfo
+	sigCall             editor.Pos // the bracket that opens the call it is of,
+	sigFile             string     // and the file that is in
+	sigBusy             bool       // a signature is being worked out,
+	sigAgain            bool       // and another was wanted meanwhile
 	jediStarting        bool
 	jediSeq             int
 	completeCancel      context.CancelFunc

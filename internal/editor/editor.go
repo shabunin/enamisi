@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -227,6 +228,19 @@ func (b *Buffer) Content() string {
 	b.joined = strings.Join(b.Lines, "\n")
 	b.joinedOf = slices.Clone(b.Lines) // not the old one written over: a copy of the buffer may hold it
 	return b.joined
+}
+
+// TextLater returns what gives the text of the buffer as it is now, to be called on any
+// goroutine, any number of times. Lines that Content has joined cost nothing. Of others only
+// the slice is copied here, a tenth of the work of joining them, and they are joined where the
+// text is asked for: in the background, and not between two keys.
+func (b *Buffer) TextLater() func() string {
+	if b.ContentJoined() {
+		text := b.joined
+		return func() string { return text }
+	}
+	lines := slices.Clone(b.Lines)
+	return sync.OnceValue(func() string { return strings.Join(lines, "\n") })
 }
 
 // ContentJoined tells whether Content would answer with a text that it has already: whether
