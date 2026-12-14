@@ -211,13 +211,17 @@ func BenchmarkTypingBySize(b *testing.B) {
 				slices.Sort(newline)
 				// When typing pauses, what was put off is done: how long a key typed just then
 				// would wait, and how long a command that needs the answers at once.
+				// A C or Python file has nothing put off that way: its text is joined and
+				// handed to the background a moment after the last key, which is timed as well.
 				var firstPause, pause, command time.Duration
-				for round := 0; round < 2 && app.analysisPending != ""; round++ {
-					fp := app.analysisPending
+				native := kind == "c" || kind == "py"
+				for round := 0; round < 2 && (app.analysisPending != "" || native); round++ {
 					firstPause, pause = max(firstPause, pause), 0
 					start := time.Now()
-					app.settleWhenPaused(fp, app.analysisSeq)
-					pause = time.Since(start)
+					if fp := app.analysisPending; fp != "" {
+						app.settleWhenPaused(fp, app.analysisSeq)
+						pause = time.Since(start)
+					}
 					// The answers of the background come one by one, the check of the package
 					// last: the longest of them is what a key waits for.
 					quiet := time.Now()

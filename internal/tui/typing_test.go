@@ -655,3 +655,75 @@ func TestProblemsOfASlowPackageMoveWithTheirLines(t *testing.T) {
 		t.Fatalf("after the check: the error is at line %d", errorAt())
 	}
 }
+
+// What is known of a C or a Python file is worked out in the background, a moment after the
+// last key. A key reads no whole file for it: the lines were joined, hashed and looked through
+// at each one. What is known stays with its lines meanwhile, and what was typed is in the
+// outline once typing pauses.
+func TestCAndPythonKeysReadNoWholeFile(t *testing.T) {
+	for name, c := range map[string]struct {
+		text, typed string
+		lines       int // how many lines the typed text makes
+	}{
+		"main.c":  {"#include <stdio.h>\n\nint helper(void) {\n\treturn 1;\n}\n\nint main(void) {\n\treturn helper();\n}\n", "int added(void) {\r", 3},
+		"main.py": {"def helper():\n    return 1\n\n\ndef main():\n    return helper()\n\n\nif __name__ == \"__main__\":\n    main()\n", "def added(): return 2", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			fp := filepath.Join(root, name)
+			if err := os.WriteFile(fp, []byte(c.text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+			defer app.CloseTerminals()
+			app.OpenFile(fp)
+			buf := app.ActiveBuffer()
+			// Where each function of the outline is, and each thing that can be run.
+			found := func() map[string]int {
+				at := map[string]int{}
+				for _, s := range app.Index.ByFile[fp] {
+					at[s.Name] = s.Line
+				}
+				for _, r := range app.RunTargets[fp] {
+					at["run "+r.Name] = r.Line
+				}
+				return at
+			}
+			if !pumpUntil(app, func() bool { return found()["helper"] > 0 && found()["main"] > 0 }) {
+				t.Fatalf("at first: %v", found())
+			}
+			before := found()
+			above := before["main"] - 1 // counted from 0: the line of main
+
+			buf.Cursor = editor.Pos{Line: above}
+			app.HandleKey("O")
+			if buf.ContentJoined() {
+				t.Fatal("the lines were joined at a key that adds a line")
+			}
+			for what, line := range before {
+				want := line
+				if line > above {
+					want++
+				}
+				if got := found()[what]; got != want {
+					t.Errorf("with a new line above main, %s is at line %d, want %d", what, got, want)
+				}
+			}
+			for _, r := range c.typed {
+				app.HandleKey(string(r))
+				if buf.ContentJoined() {
+					t.Errorf("the lines were joined at the key %q", r)
+				}
+			}
+			if app.panicCount != 0 {
+				t.Fatalf("internal error: %s", app.StatusMsg)
+			}
+			if _, there := found()["added"]; there {
+				t.Error("the outline was read off the text at a key")
+			}
+			if !pumpUntil(app, func() bool { return found()["added"] == above+1 && found()["main"] == before["main"]+c.lines }) {
+				t.Fatalf("once typing paused, the outline is %v, of\n%s", found(), strings.Join(buf.Lines, "\n"))
+			}
+		})
+	}
+}

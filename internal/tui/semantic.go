@@ -211,6 +211,10 @@ func insideCall(buf *editor.Buffer) bool {
 	return false
 }
 
+// sigDelay is how long after a key another program is asked for the signature of the call
+// being written.
+const sigDelay = 30 * time.Millisecond
+
 // signatureTip returns the signature of the call being written, while inserting text.
 func (a *App) signatureTip() *analysis.SignatureInfo {
 	buf := a.ActiveBuffer()
@@ -231,14 +235,25 @@ func (a *App) signatureTip() *analysis.SignatureInfo {
 		if lang != analysis.LangGo || a.slowGoDirs[path.Dir(buf.FilePath)] {
 			// Another program answers, or a package that takes long to check. Until there is
 			// an answer, there is what was known before.
-			sem, fp, src, at := a.sem(), buf.FilePath, buf.Content(), buf.Cursor
-			a.background("signature help", func() {
-				sig := sem.SignatureHelp(fp, src, at.Line, at.Col)
+			//
+			// It is asked a moment after the key, and not if another key came: each key typed
+			// between the brackets of a call joined the lines of the file and sent them off.
+			fp, at := buf.FilePath, buf.Cursor
+			time.AfterFunc(sigDelay, func() {
 				a.PostAsync(func() {
-					if key == a.sigKey {
-						a.sigInfo = sig
-						a.Render()
+					if key != a.sigKey || a.Buffers[fp] != buf {
+						return
 					}
+					sem, src := a.sem(), buf.Content() // both read the text of what is not saved
+					a.background("signature help", func() {
+						sig := sem.SignatureHelp(fp, src, at.Line, at.Col)
+						a.PostAsync(func() {
+							if key == a.sigKey {
+								a.sigInfo = sig
+								a.Render()
+							}
+						})
+					})
 				})
 			})
 			return a.sigInfo

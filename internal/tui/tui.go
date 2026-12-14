@@ -735,20 +735,29 @@ func (a *App) syncCompilerDiagnosticsFromRun(projectRoot, activeFile string, out
 	}
 }
 
-func (a *App) scheduleNativeDiagWarm(fp, src string) {
+func (a *App) scheduleNativeDiagWarm(buf *editor.Buffer) {
 	a.nativeDiagSeq++
-	seq := a.nativeDiagSeq
+	seq, fp := a.nativeDiagSeq, buf.FilePath
 	// Not for each key of those that are typed quickly.
 	time.AfterFunc(45*time.Millisecond, func() {
 		a.PostAsync(func() {
-			if a.nativeDiagSeq == seq {
-				a.background("diagnostics", func() { a.nativeDiagWarm(fp, src, seq) })
+			if a.nativeDiagSeq != seq || a.Buffers[fp] != buf {
+				return
 			}
+			// The lines are joined here, once, and not at each key for a check that the next
+			// key calls off.
+			src := buf.Content()
+			switch analysis.DetectLang(fp) {
+			case analysis.LangASM:
+				analysis.AsmSyntaxOf(fp, src) // for colors and comments
+			case analysis.LangPython:
+				a.warmPython(fp, src) // if Jedi is not there yet: it is started once
+			}
+			a.background("diagnostics", func() { a.nativeDiagWarm(fp, src, seq) })
 		})
 	})
 }
 
-// nativeDiagWarm has the compiler look at a file, off the UI thread, and shows what it found.
 func (a *App) nativeDiagWarm(fp, src string, seq uint64) {
 	diags := analysis.AnalyzeFile(fp, src)
 	syms := analysis.ExtractFileSymbols(fp, src)
@@ -772,13 +781,12 @@ func (a *App) nativeDiagWarm(fp, src string, seq uint64) {
 			a.Index.ByFile[fp] = syms
 		}
 		a.RunTargets[fp] = targets
+		if buf := a.Buffers[fp]; buf != nil {
+			a.marksAreOf(fp, buf.LinesRead()) // all of this is of the lines as they are now
+		}
 		a.Render()
 	})
 }
-
-// bigNative is the size from which a C, Python or assembly file is too large to look for its
-// symbols at each key.
-const bigNative = 32 << 10
 
 // slowAnalysis is how long the analysis of a file may take and still be done at each key that
 // changes it, and analysisPause how long typing has to pause before a slower one is done. They
@@ -1055,6 +1063,26 @@ func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
 		a.marksAreOf(fp, nil) // all of them are of the text as it is, at each key
 		return
 	}
+	// What is known of a C, Python or assembly file comes from other programs and from a look
+	// through its whole text, and is worked out in the background, a moment after the last key.
+	// At a key nothing is: the lines were joined into one text, that text was hashed to look
+	// for an answer that a text just typed cannot have, and its outline was read off it, twice
+	// in Python. That was 1.1 to 1.2 ms in a file of 1,000 lines and 2.2 ms in a Python file
+	// of 100,000. What is known stays with its lines meanwhile: if it is not known yet of which
+	// lines it is, it is worked out here once more.
+	isNativeSubproc := lang == analysis.LangC || lang == analysis.LangPython || lang == analysis.LangASM
+	if _, known := a.RunTargets[fp]; isNativeSubproc && known && a.markLines[fp] != nil {
+		if !a.Settings.LiveDiagnostics {
+			delete(a.Diagnostics, fp)
+		}
+		a.moveFindings(fp, buf, false)
+		a.scheduleNativeDiagWarm(buf)
+		if lang == analysis.LangC {
+			a.refreshC(fp)
+		}
+		a.refreshGitSigns(fp)
+		return
+	}
 	src := buf.Content()
 	// The problems of a file are often not worked out again at this key: a Go package that is
 	// slow to check, C and Python, are checked in the background. Until the answer is there
@@ -1064,7 +1092,6 @@ func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
 	if lang == analysis.LangASM {
 		analysis.AsmSyntaxOf(fp, src) // for colors and comments
 	}
-	isNativeSubproc := lang == analysis.LangC || lang == analysis.LangPython || lang == analysis.LangASM
 	if isNativeSubproc {
 		needsWarm := false
 		if a.Settings.LiveDiagnostics {
@@ -1076,13 +1103,8 @@ func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
 		} else {
 			delete(a.Diagnostics, fp)
 		}
-		big := len(src) > bigNative
-		if _, known := a.RunTargets[fp]; big && known {
-			needsWarm = true
-		} else {
-			a.RunTargets[fp] = analysis.FindRunTargets(fp, src)
-		}
-		if a.Index != nil && !(big && needsWarm) {
+		a.RunTargets[fp] = analysis.FindRunTargets(fp, src)
+		if a.Index != nil {
 			syms, ok := analysis.LookupCachedFileSymbols(fp, src)
 			a.Index.ByFile[fp] = syms
 			if !ok {
@@ -1090,7 +1112,7 @@ func (a *App) reanalyzeWith(buf *editor.Buffer, done *readOff) {
 			}
 		}
 		if needsWarm {
-			a.scheduleNativeDiagWarm(fp, src)
+			a.scheduleNativeDiagWarm(buf)
 		}
 		if lang == analysis.LangC {
 			a.refreshC(fp)
