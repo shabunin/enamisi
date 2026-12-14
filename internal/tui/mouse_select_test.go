@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -162,6 +163,97 @@ func TestMouseSelectsText(t *testing.T) {
 	if app.HandleKey("X"); buf.Lines[1] != "    total = Xa + beta" || buf.Anchor != nil {
 		t.Errorf("typed over what was dragged over in INSERT mode: %q", buf.Lines[1])
 	}
+	if app.panicCount != 0 {
+		t.Fatalf("internal error: %s", app.StatusMsg)
+	}
+}
+
+// A VISUAL selection has the character under the cursor in it, for every command that works on
+// a selection. The actions took it one character short, and a piece of syntax selected with +
+// was a character longer for d and y than what was named.
+func TestVisualSelectionIsWholeForEveryCommand(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	src := "package main\n\nfunc helper() int { return 1 }\n\nfunc main() {\n\tprintln(helper())\n}\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fp, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 100, 30, OutputCallbacks{Write: func(string) {}}, root)
+	defer app.CloseTerminals()
+	app.OpenFile(fp)
+	buf := app.ActiveBuffer()
+	keys := func(ks ...string) {
+		for _, k := range ks {
+			app.HandleKey(k)
+		}
+	}
+	selection := func() string {
+		start, end, ok := app.selected(buf)
+		if !ok {
+			return "<none>"
+		}
+		return textBetween(buf, start, end)
+	}
+
+	buf.Cursor = editor.Pos{Line: 5, Col: 10}
+	keys("v", "i", "w")
+	if got := selection(); got != "helper" {
+		t.Fatalf("viw selects %q", got)
+	}
+	keys("\r")
+	if app.Overlay != OverlayCodeActions || !strings.Contains(app.CodeActionCtx.Summary, `"helper"`) {
+		t.Errorf("the actions for viw are for %q", app.CodeActionCtx.Summary)
+	}
+	keys("\x1b", "\x1b")
+
+	// One character is a selection too, and whole lines are in VISUAL LINE mode.
+	buf.Cursor = editor.Pos{Line: 5, Col: 9}
+	if keys("v"); selection() != "h" {
+		t.Errorf("v selects %q", selection())
+	}
+	keys("\x1b")
+	if keys("V", "j"); selection() != "\tprintln(helper())\n}" {
+		t.Errorf("Vj selects %q", selection())
+	}
+	keys("\x1b")
+	if selection() != "<none>" {
+		t.Errorf("after Esc %q is selected", selection())
+	}
+
+	// A piece of syntax is selected as it is named, and widened and narrowed by its own ends.
+	buf.Cursor = editor.Pos{Line: 5, Col: 10}
+	var seen []string
+	for i := 0; i < 12; i++ {
+		before := selection()
+		if app.ExtendSelection(); selection() == before {
+			break
+		}
+		seen = append(seen, selection())
+	}
+	if len(seen) < 4 || seen[0] != "helper" || seen[1] != "helper()" || !slices.Contains(seen, "println(helper())") {
+		t.Fatalf("the pieces selected one after another: %q", seen)
+	}
+	for i := 1; i < len(seen); i++ {
+		if len(seen[i]) <= len(seen[i-1]) || !strings.Contains(seen[i], seen[i-1]) {
+			t.Errorf("after %q, + selects %q", seen[i-1], seen[i])
+		}
+	}
+	if last := seen[len(seen)-1]; strings.TrimRight(last, "\n") != strings.TrimRight(src, "\n") {
+		t.Errorf("the widest piece is %q", last)
+	}
+	for i := len(seen) - 2; i >= 0; i-- {
+		if app.ShrinkSelection(); selection() != seen[i] {
+			t.Fatalf("narrowed to %q, want %q", selection(), seen[i])
+		}
+	}
+	// d takes that piece and no more.
+	if keys("d"); buf.Lines[5] != "\tprintln(())" {
+		t.Errorf("d on the piece helper left %q", buf.Lines[5])
+	}
+	keys("u")
 	if app.panicCount != 0 {
 		t.Fatalf("internal error: %s", app.StatusMsg)
 	}

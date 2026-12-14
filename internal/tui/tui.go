@@ -198,6 +198,9 @@ type App struct {
 
 	// JetBrains Power Features state (AST Selection Ladder, Call Hierarchy, Implementations, Local History, Git Signs/Blame, Bookmarks/TODOs, Recent Locations, Conditional Breakpoints & Live Debug Eval)
 	SelectionHistory      []analysis.SpanRange
+	spanSelected          analysis.SpanRange // the piece of syntax selectSpan selected last,
+	spanAnchor            editor.Pos         // and the selection it made of it
+	spanCursor            editor.Pos
 	CallHierarchy         analysis.CallHierarchyResult
 	CallHierarchyOutgoing bool
 	CallHierarchyIdx      int

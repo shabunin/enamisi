@@ -353,37 +353,76 @@ func (a *App) ExtendSelection() {
 	if buf == nil {
 		return
 	}
-	selStart, selEnd, hasSel := buf.SelectionBounds()
+	cur, hasSel := a.selectedSpan(buf)
 	if !hasSel {
 		a.SelectionHistory = nil
-	} else {
-		a.SelectionHistory = append(a.SelectionHistory, analysis.SpanRange{
-			StartLine: selStart.Line, StartCol: selStart.Col,
-			EndLine: selEnd.Line, EndCol: selEnd.Col,
-		})
 	}
-	nextSpan, ok := analysis.NextExtendedSelection(
-		buf.FilePath, buf.Content(),
-		buf.Cursor.Line, buf.Cursor.Col,
-		selStart.Line, selStart.Col,
-		selEnd.Line, selEnd.Col,
-		hasSel,
-	)
-	if !ok {
-		a.StatusMsg = "Already at outermost AST selection"
-		return
+	nextSpan := cur
+	for src := buf.Content(); ; {
+		var ok bool
+		nextSpan, ok = analysis.NextExtendedSelection(
+			buf.FilePath, src,
+			buf.Cursor.Line, buf.Cursor.Col,
+			nextSpan.StartLine, nextSpan.StartCol,
+			nextSpan.EndLine, nextSpan.EndCol,
+			hasSel,
+		)
+		if !ok {
+			a.StatusMsg = "Already at outermost AST selection"
+			return
+		}
+		// The file with the end of its last line and without are two pieces of the same
+		// characters: the one that selects more than is selected is the next.
+		if anchor, last := spanEnds(buf, nextSpan); !hasSel || buf.Anchor == nil || anchor != *buf.Anchor || last != buf.Cursor {
+			break
+		}
 	}
-	anchor := editor.Pos{Line: nextSpan.StartLine, Col: nextSpan.StartCol}
+	if hasSel {
+		a.SelectionHistory = append(a.SelectionHistory, cur) // what - goes back to
+	}
+	a.selectSpan(buf, nextSpan)
+	a.StatusMsg = fmt.Sprintf("Extended AST selection -> %s (+ extend · - shrink · Enter actions)", nextSpan.Label)
+}
+
+// selectSpan selects a piece of syntax in VISUAL mode, where the cursor is on the last character
+// of what is selected: d, y and the actions then take that piece, and no character after it.
+func (a *App) selectSpan(buf *editor.Buffer, span analysis.SpanRange) {
+	anchor, last := spanEnds(buf, span)
 	buf.Anchor = &anchor
-	buf.Cursor = editor.Pos{Line: nextSpan.EndLine, Col: nextSpan.EndCol}
+	buf.Cursor = last
 	buf.Clamp()
 	if a.Vim != nil {
 		a.Vim.Mode = editor.VimVisual
 		a.VimMode = editor.VimVisual
 	}
+	a.spanSelected, a.spanAnchor, a.spanCursor = span, *buf.Anchor, buf.Cursor
 	a.ensureBufVisible(buf)
 	a.syncActiveWindowFromBuffer()
-	a.StatusMsg = fmt.Sprintf("Extended AST selection -> %s (+ extend · - shrink · Enter actions)", nextSpan.Label)
+}
+
+// spanEnds returns the first and the last character of a piece of syntax.
+func spanEnds(buf *editor.Buffer, span analysis.SpanRange) (anchor, last editor.Pos) {
+	anchor = editor.Pos{Line: span.StartLine, Col: span.StartCol}
+	last = editor.Pos{Line: span.EndLine, Col: span.EndCol}
+	if last.Line >= len(buf.Lines) {
+		last = editor.Pos{Line: len(buf.Lines) - 1, Col: len(buf.Lines[len(buf.Lines)-1])}
+	}
+	for last.Col == 0 && last.Line > anchor.Line { // it ends with a line: its last character is before
+		last.Line--
+		last.Col = len(buf.Lines[last.Line])
+	}
+	last.Col = editor.StepColLeft(buf.Lines[last.Line], min(last.Col, len(buf.Lines[last.Line])), 1)
+	return anchor, last
+}
+
+// selectedSpan returns what is selected as a piece of syntax: the one selectSpan selected, while
+// the selection is still as it left it, and else the text that is selected.
+func (a *App) selectedSpan(buf *editor.Buffer) (analysis.SpanRange, bool) {
+	if buf.Anchor != nil && *buf.Anchor == a.spanAnchor && buf.Cursor == a.spanCursor && a.Vim != nil && a.Vim.Mode == editor.VimVisual {
+		return a.spanSelected, true
+	}
+	start, end, ok := a.selected(buf)
+	return analysis.SpanRange{StartLine: start.Line, StartCol: start.Col, EndLine: end.Line, EndCol: end.Col}, ok
 }
 
 // ShrinkSelection restores the previous smaller AST selection from SelectionHistory.
@@ -399,16 +438,7 @@ func (a *App) ShrinkSelection() {
 	}
 	prev := a.SelectionHistory[len(a.SelectionHistory)-1]
 	a.SelectionHistory = a.SelectionHistory[:len(a.SelectionHistory)-1]
-	anchor := editor.Pos{Line: prev.StartLine, Col: prev.StartCol}
-	buf.Anchor = &anchor
-	buf.Cursor = editor.Pos{Line: prev.EndLine, Col: prev.EndCol}
-	buf.Clamp()
-	if a.Vim != nil {
-		a.Vim.Mode = editor.VimVisual
-		a.VimMode = editor.VimVisual
-	}
-	a.ensureBufVisible(buf)
-	a.syncActiveWindowFromBuffer()
+	a.selectSpan(buf, prev)
 	a.StatusMsg = fmt.Sprintf("Shrank AST selection (%d level(s) remaining)", len(a.SelectionHistory))
 }
 
@@ -969,13 +999,7 @@ func (a *App) OpenDebugEval(isCond bool, initialExpr string) {
 
 	expr := strings.TrimSpace(initialExpr)
 	if expr == "" && buf != nil {
-		selStart, selEnd, hasSel := buf.SelectionBounds()
-		if hasSel && selStart.Line == selEnd.Line && selEnd.Col > selStart.Col {
-			ln := buf.Lines[selStart.Line]
-			if selEnd.Col <= len(ln) {
-				expr = strings.TrimSpace(ln[selStart.Col:selEnd.Col])
-			}
-		}
+		expr = strings.TrimSpace(a.selectedLine(buf))
 		if expr == "" {
 			expr = analysis.WordAt(buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 		}
@@ -1287,8 +1311,8 @@ func (a *App) inlineGitBlameSuffix(filePath string, lineNum int) string {
 func (a *App) OpenScratchFile(kind string) {
 	selected := ""
 	if buf := a.ActiveBuffer(); buf != nil {
-		if _, _, hasSel := buf.SelectionBounds(); hasSel {
-			selected = buf.SelectedText(a.Vim != nil && a.Vim.Mode == editor.VimVisualLine)
+		if start, end, hasSel := a.selected(buf); hasSel {
+			selected = textBetween(buf, start, end)
 			a.clearVisualSelection(buf)
 		}
 		if strings.TrimSpace(kind) == "" {

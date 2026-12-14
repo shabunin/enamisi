@@ -28,14 +28,7 @@ func (a *App) OpenCodeActions() {
 		return
 	}
 	a.Focus = "editor"
-	selStart, selEnd, hasSel := buf.SelectionBounds()
-	// Treat a single-char Visual selection as a real selection, and Visual-Line as full-line selection
-	if a.Vim != nil && a.Vim.Mode == editor.VimVisualLine && hasSel {
-		selStart.Col = 0
-		if selEnd.Line >= 0 && selEnd.Line < len(buf.Lines) {
-			selEnd.Col = len(buf.Lines[selEnd.Line])
-		}
-	}
+	selStart, selEnd, hasSel := a.selected(buf)
 
 	ctx := analysis.AnalyzeCodeActions(
 		a.FS,

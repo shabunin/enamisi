@@ -629,21 +629,57 @@ func (a *App) runRefactoring(kind, arg string) {
 	})
 }
 
-// selectionOf returns what is selected in buf. In Visual mode the character under the cursor is
-// selected too, and in Visual Line mode whole lines are.
+// selectionOf returns what is selected in buf, or the place of the cursor.
 func (a *App) selectionOf(buf *editor.Buffer) analysis.Selection {
-	start, end, ok := buf.SelectionBounds()
+	start, end, _ := a.selected(buf)
+	return analysis.Selection{Line: start.Line, Col: start.Col, EndLine: end.Line, EndCol: end.Col}
+}
+
+// selected returns what is selected in buf, from its first character up to the one after its
+// last. In VISUAL mode the character under the cursor is selected too, be it the only one, and
+// in VISUAL LINE mode whole lines are. Without a selection both ends are the cursor.
+//
+// Every command that works on the selection is to read it here. Those that read the anchor and
+// the cursor themselves took a VISUAL selection one character short: the actions for "helper",
+// selected with viw or with the mouse, were those for "helpe".
+func (a *App) selected(buf *editor.Buffer) (start, end editor.Pos, ok bool) {
+	visual := editor.VimNormal
+	if a.Vim != nil && buf == a.ActiveBuffer() && buf.Anchor != nil {
+		visual = a.Vim.Mode
+	}
+	start, end, ok = buf.SelectionBounds()
 	if !ok {
 		start, end = buf.Cursor, buf.Cursor
-	} else if a.Vim != nil && buf == a.ActiveBuffer() && end.Line < len(buf.Lines) {
-		switch a.Vim.Mode {
-		case editor.VimVisual:
-			end.Col = editor.StepColRight(buf.Lines[end.Line], end.Col, 1)
-		case editor.VimVisualLine:
-			start.Col, end.Col = 0, len(buf.Lines[end.Line])
-		}
+		ok = visual == editor.VimVisual || visual == editor.VimVisualLine
 	}
-	return analysis.Selection{Line: start.Line, Col: start.Col, EndLine: end.Line, EndCol: end.Col}
+	if !ok || end.Line >= len(buf.Lines) {
+		return start, end, ok
+	}
+	switch visual {
+	case editor.VimVisual:
+		end.Col = editor.StepColRight(buf.Lines[end.Line], end.Col, 1)
+	case editor.VimVisualLine:
+		start.Col, end.Col = 0, len(buf.Lines[end.Line])
+	}
+	return start, end, true
+}
+
+// textBetween returns the text of buf from one place up to another.
+func textBetween(buf *editor.Buffer, start, end editor.Pos) string {
+	if start.Line < 0 || end.Line >= len(buf.Lines) || end.Line < start.Line {
+		return ""
+	}
+	cut := func(p editor.Pos) int { return min(max(p.Col, 0), len(buf.Lines[p.Line])) }
+	if start.Line == end.Line {
+		return buf.Lines[start.Line][cut(start):max(cut(start), cut(end))]
+	}
+	var out strings.Builder
+	out.WriteString(buf.Lines[start.Line][cut(start):])
+	for l := start.Line + 1; l < end.Line; l++ {
+		out.WriteString("\n" + buf.Lines[l])
+	}
+	out.WriteString("\n" + buf.Lines[end.Line][:cut(end)])
+	return out.String()
 }
 
 // extract implements `:extract-function` and `:extract-variable` for the selection. Without a name
