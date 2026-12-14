@@ -152,7 +152,7 @@ func (a *App) openUnder(dir string) []string {
 	for _, fp := range a.OpenTabs {
 		add(fp)
 	}
-	for _, w := range a.allWindows() {
+	for _, w := range a.windowsEverywhere() {
 		add(w.FilePath)
 	}
 	for fp := range a.Breakpoints {
@@ -251,7 +251,7 @@ func (a *App) fileMoved(src, dst string, onDisk bool) {
 			a.OpenTabs[i] = dst
 		}
 	}
-	for _, w := range a.allWindows() {
+	for _, w := range a.windowsEverywhere() {
 		if w.FilePath == src {
 			w.FilePath = dst
 		}
@@ -259,6 +259,7 @@ func (a *App) fileMoved(src, dst string, onDisk bool) {
 	if a.ActiveFile == src {
 		a.ActiveFile = dst
 	}
+	a.fileRenamedInWorkspaces(src, dst)
 	delete(a.diskStamps, src)
 	a.dropRecovery(src)
 	if onDisk {
@@ -414,7 +415,7 @@ func (a *App) fileGone(fp string) {
 		if len(a.OpenTabs) > 0 {
 			next = a.OpenTabs[minInt(at, len(a.OpenTabs)-1)]
 		}
-		for _, w := range a.allWindows() {
+		for _, w := range a.windowsEverywhere() {
 			if w.FilePath == fp {
 				w.FilePath, w.Cursor, w.ScrollTop = next, editor.Pos{}, 0
 			}

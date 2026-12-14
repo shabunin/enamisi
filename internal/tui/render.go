@@ -216,6 +216,7 @@ func (a *App) renderHeaderBar() string {
 
 	th := currentTheme()
 	writeSeg(th.BrandBadge+" ◆ \x1b[0m ", "", "")
+	a.workspaceChips(writeSeg)
 
 	// Compute right-aligned quick action buttons FIRST so numbered tabs fit cleanly
 	type btn struct {
@@ -1510,7 +1511,9 @@ func (a *App) renderStatusBar() string {
 	activeTasks := a.ActiveTaskCount()
 	var right string
 	if mode == editor.VimWindow {
-		if a.Cols >= 106 {
+		if a.Cols >= 150 {
+			right = "\x1b[38;5;81mh/j/k/l\x1b[38;5;248m:Focus  \x1b[38;5;81mH/J/K/L\x1b[38;5;248m:Move  \x1b[38;5;81m+/-\x1b[38;5;248m:Resize  \x1b[38;5;81mv/s\x1b[38;5;248m:Split  \x1b[38;5;81mf\x1b[38;5;248m:Float  \x1b[38;5;81mm\x1b[38;5;248m:Max  \x1b[38;5;81mq\x1b[38;5;248m:Close  \x1b[38;5;81m1-9\x1b[38;5;248m:Workspace  \x1b[38;5;81mn\x1b[38;5;248m:New  \x1b[38;5;81mM1-9\x1b[38;5;248m:Send  \x1b[38;5;252mEsc:Done\x1b[0m "
+		} else if a.Cols >= 106 {
 			right = "\x1b[38;5;81mh/j/k/l\x1b[38;5;248m:Focus  \x1b[38;5;81mH/J/K/L\x1b[38;5;248m:Move  \x1b[38;5;81m+/-\x1b[38;5;248m:Resize  \x1b[38;5;81mv/s\x1b[38;5;248m:Split  \x1b[38;5;81mf\x1b[38;5;248m:Float  \x1b[38;5;81mm\x1b[38;5;248m:Max  \x1b[38;5;81mq\x1b[38;5;248m:Close  \x1b[38;5;252mEsc:Done\x1b[0m "
 		} else {
 			right = "\x1b[38;5;81mhjkl\x1b[38;5;248m:Focus \x1b[38;5;81mHJKL\x1b[38;5;248m:Move \x1b[38;5;81m+/-\x1b[38;5;248m:Size \x1b[38;5;81mv/s\x1b[38;5;248m:Split \x1b[38;5;81mq\x1b[38;5;248m:Close \x1b[38;5;252mEsc:Done\x1b[0m "

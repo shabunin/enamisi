@@ -286,6 +286,9 @@ type App struct {
 	cSeq            uint64            // counts the questions about C files
 	clangNews       map[string]uint64 // counts, for each file, what clangd has said of it
 	moved           *movedNames       // the lines that name the old place of what :mv moved last
+	workspaces      []*workspace      // the layouts there are, if more than one was made
+	wsIdx, wsLast   int               // the workspace that is shown, and the one shown before it
+	wsMovePending   bool              // M was pressed in the window mode: a digit is awaited
 	tree            fileTree          // the files of the project as the sidebar shows them
 	openDirs        map[string]bool   // the folders of that tree that are open
 	movedSeq        uint64            // counts the moves: what is found for an earlier one is dropped
@@ -449,6 +452,7 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	a.ProjectRoot = projectRoot
 	a.loadAndApplyConfig(true)
 	a.loadProjectState()
+	a.forgetWorkspaces()
 	a.OpenTabs = nil
 	a.Buffers = make(map[string]*editor.Buffer)
 	a.Index = nil

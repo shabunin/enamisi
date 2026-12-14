@@ -383,7 +383,8 @@ func (a *App) closeTab(force bool) {
 		idx = len(a.OpenTabs) - 1
 	}
 	replacement := a.OpenTabs[idx]
-	for _, w := range a.allWindows() {
+	a.fileRenamedInWorkspaces(closedPath, replacement)
+	for _, w := range a.windowsEverywhere() {
 		if w.FilePath == closedPath {
 			w.FilePath = replacement
 			w.Cursor = editor.Pos{}
@@ -402,7 +403,7 @@ func (a *App) closeOtherTabs(force bool) {
 		return
 	}
 	shown := make(map[string]bool)
-	for _, w := range a.allWindows() {
+	for _, w := range a.windowsEverywhere() {
 		shown[w.FilePath] = true
 	}
 	closed, kept := 0, 0

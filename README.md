@@ -256,6 +256,22 @@ build and start the program that the file belongs to, and `:target` chooses anot
 **Git** (`Space G`): stage files or single hunks, commit, branches, log, stashes, push and pull.
 Slow operations run in the background.
 
+## Workspaces
+
+A workspace is a layout of its own: its panes, how they are tiled, which files its windows
+show and where. The open files, the terminals and the debugger are the same in all of them, so
+one workspace may be the code beside its tests and another the terminal alone. With more than
+one, the header shows them as numbers to click.
+
+| | |
+|---|---|
+| `:ws 2`, or `Space w` then `2` | show workspace 2; the next free number makes it |
+| `:ws new [name]`, `Space w n` | make a workspace, on the file that is worked in |
+| `:ws next`, `:ws prev`, `:ws last` (`Space w` then `]`, `[`, `Tab`) | the next, the one before, the one shown before |
+| `:ws move 2`, `Space w M 2` | send the window there; this workspace stays shown, as in i3 |
+| `:ws name code`, then `:ws code` | name it, and jump by the name |
+| `:ws close` | close it: its files stay open |
+
 ## Sessions: detach and attach
 
 The editor can run as a session, with no terminal of its own, so that no tmux is needed to

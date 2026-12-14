@@ -649,6 +649,8 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.EnterWindowMode()
 	case "wm", "tile":
 		a.ExecuteWMCommand(arg)
+	case "ws": // :workspace opens a folder as the project
+		a.ExecuteWorkspaceCommand(arg)
 	case "layout":
 		a.ExecuteWMCommand("layout " + arg)
 	case "stop", "cancel", "dstop":

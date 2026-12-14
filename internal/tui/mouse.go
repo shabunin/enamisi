@@ -534,6 +534,10 @@ func (a *App) executeHitbox(hb Hitbox) {
 		a.OpenFile(hb.Payload) // which chooses its row
 	case "explorer-dir":
 		a.toggleDir(hb.Payload)
+	case "workspace":
+		if i, err := strconv.Atoi(hb.Payload); err == nil {
+			a.SwitchWorkspace(i)
+		}
 	case "outline":
 		if a.MaximizedPanel == "explorer" {
 			a.MaximizedPanel = ""

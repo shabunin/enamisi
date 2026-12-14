@@ -158,6 +158,14 @@ func (a *App) FocusWindow(id int) bool {
 		return false
 	}
 	a.syncActiveWindowFromBuffer()
+	a.showWindow(target)
+	return true
+}
+
+// showWindow makes a window the one that is worked in, and gives its buffer the cursor that
+// the window has. The window that was worked in is to have taken its own from the buffer
+// before, if it is still there.
+func (a *App) showWindow(target *EditorWindow) {
 	a.ActiveWinID = target.ID
 	a.ActiveFile = target.FilePath
 	a.Focus = "editor"
@@ -179,7 +187,6 @@ func (a *App) FocusWindow(id int) bool {
 		buf.Clamp()
 	}
 	a.StatusMsg = fmt.Sprintf("Window [%d] · %s", a.windowDisplayIndex(target.ID), path.Base(target.FilePath))
-	return true
 }
 
 func (a *App) windowDisplayIndex(id int) int {
@@ -308,13 +315,15 @@ func (a *App) CloseWindowByID(id int) bool {
 	}
 
 	if a.ActiveWinID == id || a.findWindow(a.ActiveWinID) == nil {
+		// The window that was worked in is gone, and has its cursor: the one that is worked
+		// in now is not given the file and the cursor of that one.
+		next := rem[0]
 		if f := a.WM.Focused(); f != nil && f.Leaf() && f.Pane.Kind == "editor" {
-			if nextID, ok := parseEditorPaneID(f.Pane.ID); ok {
-				a.FocusWindow(nextID)
+			if w := a.findWindowByPaneID(f.Pane.ID); w != nil {
+				next = w
 			}
-		} else {
-			a.FocusWindow(rem[0].ID)
 		}
+		a.showWindow(next)
 	}
 	a.StatusMsg = fmt.Sprintf("Closed editor window (%d remaining)", len(rem))
 	return true
@@ -398,7 +407,7 @@ func (a *App) EnterWindowMode() {
 	a.Vim.ClearPending()
 	a.Vim.Mode = editor.VimWindow
 	a.VimMode = editor.VimWindow
-	a.StatusMsg = "WINDOW · h/j/k/l focus · H/J/K/L move · +/- resize · v/s split · q close · Esc"
+	a.StatusMsg = "WINDOW · h/j/k/l focus · H/J/K/L move · +/- resize · v/s split · q close · 1-9 workspace · n new · M1-9 send · Esc"
 }
 
 // ExitWindowMode returns from WINDOW mode to NORMAL mode on whichever pane is currently focused.
@@ -415,6 +424,15 @@ func (a *App) ExitWindowMode() {
 // handleWindowModeKey handles keys while in persistent WINDOW mode (entered via `Space w`).
 func (a *App) handleWindowModeKey(raw string) {
 	a.ensureWM()
+	if a.wsMovePending { // M was pressed: the digit says where the window goes
+		a.wsMovePending = false
+		if len(raw) == 1 && raw[0] >= '1' && raw[0] <= '9' {
+			a.MoveWindowToWorkspace(int(raw[0] - '1'))
+		} else {
+			a.StatusMsg = "Not moved: M and a digit move the window to that workspace"
+		}
+		return
+	}
 	cur := a.activeWMNode()
 	switch raw {
 	case "\x1b", "\r", "\n":
@@ -466,6 +484,19 @@ func (a *App) handleWindowModeKey(raw string) {
 		}
 	case "o":
 		a.CloseOtherWindows()
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		a.ExecuteWorkspaceCommand(raw)
+	case "n":
+		a.NewWorkspace("")
+	case "M":
+		a.wsMovePending = true
+		a.StatusMsg = "Move the window to workspace: 1-9"
+	case "]":
+		a.ExecuteWorkspaceCommand("next")
+	case "[":
+		a.ExecuteWorkspaceCommand("prev")
+	case "\t":
+		a.ExecuteWorkspaceCommand("last")
 	}
 }
 
