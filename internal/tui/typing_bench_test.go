@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"charm-ide/internal/analysis"
 	"charm-ide/internal/editor"
 	"charm-ide/internal/fs"
 )
@@ -290,6 +291,16 @@ func BenchmarkTypingInACall(b *testing.B) {
 			app, _ := openForTyping(b, c.kind, c.lines)
 			defer app.CloseTerminals()
 			defer app.StopStatusTicker()
+			// As in a session: clangd and Jedi answer for C and Python, if they are installed.
+			// Without them the keys of these files were measured with nothing to wait for.
+			switch c.kind {
+			case "c":
+				app.UseClangd()
+				defer analysis.StopClangd()
+			case "py":
+				app.UseJedi()
+				defer analysis.StopJedi()
+			}
 			var busy time.Duration
 			settle := func(d time.Duration) { // what the background and the timers send back
 				for end := time.Now().Add(d); time.Now().Before(end); {
@@ -323,6 +334,11 @@ func BenchmarkTypingInACall(b *testing.B) {
 			buf.Cursor = editor.Pos{Line: at}
 			app.HandleKey("O")
 			settle(400 * time.Millisecond) // the file is found heavy or not, as in a session
+			_, clangd := exec.LookPath("clangd")
+			for end := time.Now().Add(10 * time.Second); time.Now().Before(end) &&
+				(c.kind == "py" && app.jediStarting || c.kind == "c" && clangd == nil && !analysis.ClangdReady(app.ProjectRoot)); {
+				settle(50 * time.Millisecond) // until the other program is up
+			}
 			var plain, call []time.Duration
 			busy = 0
 			for i := 0; i < 60; i++ {

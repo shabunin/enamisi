@@ -782,8 +782,22 @@ func (a *App) scheduleNativeDiagWarm(buf *editor.Buffer) {
 	})
 }
 
+// textJoined joins a text in the background and gives it to its buffer at once, if the buffer
+// still has those lines: before the analysis that the text was taken for is done. The
+// signature of a call waits for the text, and came only after the analysis of a large Python
+// file, a quarter of a second and more after the key.
+func (a *App) textJoined(fp string, later *editor.Later) {
+	later.Text()
+	a.PostAsync(func() {
+		if buf := a.Buffers[fp]; buf != nil {
+			buf.Holds(later)
+		}
+	})
+}
+
 func (a *App) nativeDiagWarm(fp string, later *editor.Later, seq uint64) {
 	src := later.Text()
+	a.textJoined(fp, later)
 	diags := analysis.AnalyzeFile(fp, src)
 	syms := analysis.ExtractFileSymbols(fp, src)
 	targets := analysis.FindRunTargets(fp, src)
@@ -1027,6 +1041,7 @@ func (a *App) settleWhenPaused(fp string, seq uint64) {
 	later := buf.Later()
 	a.background("outline", func() {
 		start := time.Now()
+		a.textJoined(fp, later)
 		done := readOffText(fp, later.Text())
 		took := time.Since(start)
 		a.PostAsync(func() {

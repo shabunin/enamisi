@@ -881,3 +881,44 @@ func TestPauseJoinsTheLinesInTheBackground(t *testing.T) {
 		})
 	}
 }
+
+// The text that is joined for the analysis of a large file is the buffer's own as soon as it
+// is joined, and not only when the analysis is done: the signature of a call waits for it.
+func TestJoinedTextIsThereBeforeTheAnalysis(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	if err := os.WriteFile(fp, []byte(typingSource("go", 400)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+	defer app.CloseTerminals()
+	app.OpenFile(fp)
+	heavy(t)
+	analysisPause = time.Hour // the pause is made by the test
+	buf := app.ActiveBuffer()
+	app.HandleKey("G")
+	app.HandleKey("o")
+	for _, r := range "func added() {}" {
+		app.HandleKey(string(r))
+	}
+	app.settleWhenPaused(fp, app.analysisSeq)
+	for end := time.Now().Add(20 * time.Second); !buf.ContentJoined() && time.Now().Before(end); {
+		select {
+		case fn := <-app.Events:
+			fn()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if !buf.ContentJoined() {
+		t.Fatal("the text was never joined")
+	}
+	if app.analysisPending != fp {
+		t.Fatal("the text came with the analysis, and not before it")
+	}
+	if !pumpUntil(app, func() bool { return app.analysisPending == "" }) {
+		t.Fatal("the analysis never came")
+	}
+}
