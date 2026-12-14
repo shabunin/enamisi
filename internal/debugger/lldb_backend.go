@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"charm-ide/internal/analysis"
 	"charm-ide/internal/platform"
@@ -20,23 +21,53 @@ import (
 
 const lldbMarkerPrefix = "__CHARM_LLDB_DONE_"
 
+// lldbFrames is how many frames of a stack are listed, and lldbFramesRead of how many of them the
+// variables are read at each stop; those of the others are read when the user looks at them.
+const lldbFrames, lldbFramesRead = 50, 6
+
+// How lldb is asked to write a frame and a thread: one line each, its parts between tabs, with the
+// whole path of the file. What it writes by itself has the name of the file only, and changes
+// from one version to the next.
+const (
+	lldbFrameFormat  = `frame #${frame.index}:\t${frame.pc}\t{${function.name}}\t{${line.file.fullpath}}\t{${line.number}}\n`
+	lldbThreadFormat = `thread #${thread.index}:\t{${thread.stop-reason}}\t{${function.name}}\t{${line.file.fullpath}}\t{${line.number}}\n`
+	// What lldb says by itself when the program has stopped. Only what a function returned, after a
+	// step out of it, is read from it: the rest is asked for.
+	lldbStopFormat = `stopped{: ${thread.stop-reason}}{\nReturn value: ${thread.return-value}}\n`
+)
+
+// lldbAnswerTime is how long lldb has to answer when it is started.
+var lldbAnswerTime = 20 * time.Second
+
 type lldbBackend struct {
-	closing atomic.Bool
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	scanner *bufio.Scanner
-	lang    analysis.Lang
-	outFile string
-	binFile string
-	bpNums  map[string]int
-	seq     int
+	closing  atomic.Bool
+	pid      atomic.Int64 // of the program, while it lives: it is signalled to pause it
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	scanner  *bufio.Scanner
+	lang     analysis.Lang
+	outFile  string
+	binFile  string
+	bpNums   map[string]int
+	seq      int
+	selected int    // the frame that lldb has selected
+	inFunc   string // the function the program stopped in last
 }
 
 func (l *lldbBackend) Name() string {
 	return "lldb"
 }
 
-var reLLDBBreakpointNum = regexp.MustCompile(`Breakpoint\s+(\d+):`)
+var (
+	reLLDBBreakpoint   = regexp.MustCompile(`Breakpoint\s+(\d+):(.*)`)
+	reLLDBBreakpointAt = regexp.MustCompile(`Breakpoint\s+\d+:.* at [^\s:]+:(\d+)`)
+	reLLDBLaunched     = regexp.MustCompile(`Process (\d+) launched`)
+	reLLDBExited       = regexp.MustCompile(`Process \d+ exited with status = (-?\d+)`)
+	reLLDBReturned     = regexp.MustCompile(`^Return value: \(.*?\) \$\d+ = (.*)$`)
+	reLLDBResult       = regexp.MustCompile(`^\((.*)\) \$\d+ = (.*)$`)
+	reLLDBReg          = regexp.MustCompile(`^\s*([a-zA-Z0-9]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)`)
+	reLLDBPart         = regexp.MustCompile(`^\(\s*(\[\d+\]|[A-Za-z_]\w*) = `)
+)
 
 func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (DebugBackend, DebugStep, []string, bool, error) {
 	entryFile, targetName := o.File, o.Target
@@ -63,17 +94,21 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 	if err != nil {
 		return nil, DebugStep{}, nil, true, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// What lldb cannot do it says on its standard error, in the place of an answer.
+	answers, both, err := os.Pipe()
 	if err != nil {
 		return nil, DebugStep{}, nil, true, err
 	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
+	cmd.Stdout, cmd.Stderr = both, both
+	err = cmd.Start()
+	_ = both.Close()
+	if err != nil {
+		_ = answers.Close()
 		return nil, DebugStep{}, nil, true, err
 	}
 
 	defer context.AfterFunc(parentCtx, func() { _ = cmd.Process.Kill() })()
-	sc := bufio.NewScanner(stdout)
+	sc := bufio.NewScanner(answers)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 
 	l := &lldbBackend{
@@ -86,9 +121,28 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 		bpNums:  make(map[string]int),
 	}
 
-	// Synchronize startup prompt and disable async/prompt clutter
+	// A command that lets the program run has to come back when the program has stopped, which
+	// lldb does for one who types only if it is told so, and it is told so in Python. An lldb
+	// without Python would be waited for without end: it has a time to answer in.
+	late := time.AfterFunc(lldbAnswerTime, func() { _ = cmd.Process.Kill() })
 	_, _ = l.runCmd("settings set auto-confirm true")
-	_, _ = l.runCmd("settings set target.process.extra-startup-command QSetDisableASLR:1")
+	_, _ = l.runCmd("script lldb.debugger.SetAsync(False)")
+	mode, err := l.runCmd("script print(lldb.debugger.GetAsync())")
+	if late.Stop(); err != nil || strings.TrimSpace(strings.Join(mode, "")) != "False" {
+		l.Close()
+		return nil, DebugStep{}, nil, true, errors.New("lldb did not do what it was told in Python, which it needs here (the package is python3-lldb, or the like)")
+	}
+	for _, set := range []string{
+		`frame-format "` + lldbFrameFormat + `"`,
+		`thread-format "` + lldbThreadFormat + `"`,
+		`thread-stop-format "` + lldbStopFormat + `"`,
+		"stop-line-count-before 0",
+		"stop-line-count-after 0",
+		"stop-disassembly-display never",
+		"show-inline-diagnostics false", // an error in one line, not drawn under the expression
+	} {
+		_, _ = l.runCmd("settings set " + set)
+	}
 
 	entrySym := targetName
 	if entrySym == "" {
@@ -100,14 +154,19 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 			entrySym = "main"
 		}
 	}
+	atEntry := "breakpoint set --one-shot true -n " + entrySym
+	if lang == analysis.LangASM {
+		// What lldb takes for the start of a function that sets itself up is its first instruction.
+		atEntry = "breakpoint set --one-shot true --skip-prologue false -n " + entrySym
+	}
+	bodyLine := 0
 	if isGoTest && targetName != "" {
-		if bodyLine := findGoFuncFirstBodyLine(entryFile, targetName); bodyLine > 0 {
-			_ = l.SetBreakpoint(entryFile, bodyLine, "")
-		} else {
-			_, _ = l.runCmd("breakpoint set -n " + entrySym)
-		}
+		bodyLine = findGoFuncFirstBodyLine(entryFile, targetName)
+	}
+	if bodyLine > 0 {
+		_ = l.SetBreakpoint(entryFile, bodyLine, "")
 	} else {
-		_, _ = l.runCmd("breakpoint set -n " + entrySym)
+		_, _ = l.runCmd(atEntry)
 	}
 	for fp, lines := range o.Breakpoints {
 		for ln, on := range lines {
@@ -115,6 +174,12 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 				_ = l.SetBreakpoint(fp, ln, lookupBreakpointCond(fp, ln))
 			}
 		}
+	}
+	// The program is paused with this signal, and must not have it when it goes on.
+	_, _ = l.runCmd("process handle SIGINT --pass false --stop true --notify true")
+	if lang == analysis.LangGo {
+		// The Go runtime sends itself this one all the time, to take turns between goroutines.
+		_, _ = l.runCmd("process handle SIGURG --pass true --stop false --notify false")
 	}
 
 	in, out := os.DevNull, outFile
@@ -133,6 +198,12 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 		}
 	}
 	runLines, err := l.runCmd(launchCmd)
+	if err == nil && l.pid.Load() == 0 {
+		err = errors.New("the program was not started")
+		if said := lldbError(runLines); said != "" {
+			err = errors.New(said)
+		}
+	}
 	if err != nil {
 		l.Close()
 		return nil, DebugStep{}, nil, true, err
@@ -141,29 +212,67 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 	return l, step, output, exited, nil
 }
 
+// lldbError is what lldb says it cannot do, if it says so in its answer.
+func lldbError(lines []string) string {
+	for _, ln := range lines {
+		if t := strings.TrimSpace(ln); strings.HasPrefix(t, "error:") {
+			return strings.TrimSpace(strings.TrimPrefix(t, "error:"))
+		}
+	}
+	return ""
+}
+
 func (l *lldbBackend) SetBreakpoint(filePath string, line int, cond string) error {
 	if line <= 0 {
 		return fmt.Errorf("invalid line")
 	}
 	_ = l.ClearBreakpoint(filePath, line)
-	var cmd string
+	// Only where code of that very line is: lldb would put it at the next line that has code, or
+	// keep it for code that may be loaded later, and neither is where the user asked for it.
+	cmd := fmt.Sprintf("breakpoint set --move-to-nearest-code false -f %q -l %d", filePath, line)
 	if cond != "" {
-		cmd = fmt.Sprintf("breakpoint set -f %q -l %d -c %q", filepath.Base(filePath), line, cond)
-	} else {
-		cmd = fmt.Sprintf("breakpoint set -f %q -l %d", filepath.Base(filePath), line)
+		cmd += fmt.Sprintf(" -c %q", cond)
 	}
 	lines, err := l.runCmd(cmd)
 	if err != nil {
 		return err
 	}
-	for _, ln := range lines {
-		if m := reLLDBBreakpointNum.FindStringSubmatch(ln); len(m) == 2 {
-			if num, nerr := strconv.Atoi(m[1]); nerr == nil && num > 0 {
-				l.bpNums[dlvBPKey(filePath, line)] = num
+	if said := lldbError(lines); said != "" {
+		return errors.New(said)
+	}
+	num, found := lldbBreakpoint(lines)
+	switch {
+	case num == 0:
+		return errors.New("lldb did not say where it stops")
+	case found:
+		l.bpNums[dlvBPKey(filePath, line)] = num
+		return nil
+	}
+	_, _ = l.runCmd(fmt.Sprintf("breakpoint delete %d", num))
+	// Where lldb would have put it, to tell the user.
+	none := &NoCodeError{Line: line}
+	lines, _ = l.runCmd(fmt.Sprintf("breakpoint set -f %q -l %d", filePath, line))
+	if num, _ := lldbBreakpoint(lines); num > 0 {
+		for _, ln := range lines {
+			if m := reLLDBBreakpointAt.FindStringSubmatch(ln); m != nil {
+				none.Next, _ = strconv.Atoi(m[1])
 			}
 		}
+		_, _ = l.runCmd(fmt.Sprintf("breakpoint delete %d", num))
 	}
-	return nil
+	return none
+}
+
+// lldbBreakpoint reads the number of the breakpoint that lldb says it has set, and whether it
+// found code for it.
+func lldbBreakpoint(lines []string) (num int, found bool) {
+	for _, ln := range lines {
+		if m := reLLDBBreakpoint.FindStringSubmatch(ln); m != nil {
+			num, _ = strconv.Atoi(m[1])
+			return num, !strings.Contains(m[2], "no locations")
+		}
+	}
+	return 0, false
 }
 
 func (l *lldbBackend) ClearBreakpoint(filePath string, line int) error {
@@ -177,18 +286,22 @@ func (l *lldbBackend) ClearBreakpoint(filePath string, line int) error {
 	return err
 }
 
-func (l *lldbBackend) SetVariable(name, expr string, frameIdx int) error {
-	if frameIdx > 0 {
-		_, _ = l.runCmd(fmt.Sprintf("frame select %d", frameIdx))
+// frame has lldb select a frame of the thread that stopped, if it is not the one it has.
+func (l *lldbBackend) frame(idx int) {
+	if idx = max(idx, 0); idx != l.selected {
+		_, _ = l.runCmd(fmt.Sprintf("frame select %d", idx))
+		l.selected = idx
 	}
+}
+
+func (l *lldbBackend) SetVariable(name, expr string, frameIdx int) error {
+	l.frame(frameIdx)
 	lines, err := l.runCmd(fmt.Sprintf("expression -- %s = (%s)", strings.TrimSpace(name), strings.TrimSpace(expr)))
 	if err != nil {
 		return err
 	}
-	for _, ln := range lines {
-		if strings.HasPrefix(strings.TrimSpace(ln), "error:") {
-			return fmt.Errorf("%s", strings.TrimSpace(ln))
-		}
+	if said := lldbError(lines); said != "" {
+		return errors.New(said)
 	}
 	return nil
 }
@@ -198,16 +311,19 @@ func (l *lldbBackend) SwitchGoroutine(id int) (DebugStep, error) {
 	if err != nil {
 		return DebugStep{}, err
 	}
-	step, _, _ := l.inspectStop(lines, fmt.Sprintf("lldb switched to thread #%d", id))
+	if said := lldbError(lines); said != "" {
+		return DebugStep{}, errors.New(said)
+	}
+	l.selected = 0
+	step, _, _ := l.inspectStop(nil, fmt.Sprintf("lldb switched to thread #%d", id))
 	return step, nil
 }
 
 func (l *lldbBackend) SetWatchpoint(expr string) error {
+	l.frame(0)
 	lines, err := l.runCmd("watchpoint set variable " + strings.TrimSpace(expr))
-	for _, ln := range lines {
-		if strings.HasPrefix(strings.TrimSpace(ln), "error:") {
-			return errors.New(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "error:")))
-		}
+	if said := lldbError(lines); said != "" {
+		return errors.New(said)
 	}
 	return err
 }
@@ -221,6 +337,15 @@ func (l *lldbBackend) ClearWatchpoint(string) error {
 // Open reads what a pointer points to.
 func (l *lldbBackend) Open(expr string, frameIdx int) ([]DebugVariable, error) {
 	return openPointer(l.Eval, expr, frameIdx)
+}
+
+// FrameVars reads the variables of a frame of the thread that stopped.
+func (l *lldbBackend) FrameVars(frameIdx int) []DebugVariable {
+	if l.lang == analysis.LangASM {
+		return nil
+	}
+	l.frame(frameIdx)
+	return l.variables()
 }
 
 func (l *lldbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *DebugStep, bool, error) {
@@ -237,11 +362,13 @@ func (l *lldbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *Debug
 		}
 		return []string{"lldb session closed."}, &exStep, true, nil
 	}
-	_ = frameIdx
+	l.frame(frameIdx)
 	lines, err := l.runCmd(cmd)
 	if err != nil {
 		return nil, nil, false, err
 	}
+	l.selected = -1 // the command may have selected another
+	l.frame(0)
 	step, _, exited := l.inspectStop(lines, "")
 	if len(lines) == 0 && step.Note != "" {
 		lines = []string{step.Note}
@@ -249,11 +376,26 @@ func (l *lldbBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *Debug
 	return lines, &step, exited, nil
 }
 
-func (l *lldbBackend) Interrupt() error { return l.cmd.Process.Signal(os.Interrupt) }
+// Interrupt signals the program, which makes lldb stop it: lldb itself, while it waits for the
+// program, takes no notice of a signal.
+func (l *lldbBackend) Interrupt() error {
+	pid := int(l.pid.Load())
+	if pid <= 0 {
+		return errors.New("the program's process is not known")
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Signal(os.Interrupt)
+}
 
+// runCmd gives lldb a command and reads its answer, up to a line that lldb is asked to print
+// after it. lldb repeats what it is given, the request for that line too: those are left out.
 func (l *lldbBackend) runCmd(command string) ([]string, error) {
 	l.seq++
 	marker := fmt.Sprintf("%s%d__", lldbMarkerPrefix, l.seq)
+	command = strings.NewReplacer("\r", " ", "\n", " ").Replace(command)
 	payload := command + "\nscript print('" + marker + "')\n"
 	if _, err := io.WriteString(l.stdin, payload); err != nil {
 		return nil, err
@@ -261,12 +403,18 @@ func (l *lldbBackend) runCmd(command string) ([]string, error) {
 	var lines []string
 	for l.scanner.Scan() {
 		ln := l.scanner.Text()
-		if strings.Contains(ln, marker) {
+		trimmed := strings.TrimSpace(ln)
+		if trimmed == marker {
 			return lines, nil
 		}
-		trimmed := strings.TrimSpace(ln)
 		if trimmed == "" || strings.HasPrefix(trimmed, "(lldb)") {
 			continue
+		}
+		if m := reLLDBLaunched.FindStringSubmatch(ln); m != nil {
+			pid, _ := strconv.ParseInt(m[1], 10, 64)
+			l.pid.Store(pid)
+		} else if reLLDBExited.MatchString(ln) {
+			l.pid.Store(0)
 		}
 		lines = append(lines, ln)
 	}
@@ -276,80 +424,245 @@ func (l *lldbBackend) runCmd(command string) ([]string, error) {
 	return lines, io.EOF
 }
 
-var (
-	reLLDBFrame = regexp.MustCompile(`frame #(\d+):\s+0x[0-9a-fA-F]+\s+[^` + "`" + `]+` + "`" + `([^\s(]+).*?(?:at\s+([^:\s]+):(\d+))?`)
-	reLLDBVar   = regexp.MustCompile(`^\(([^)]+)\)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$`)
-	reLLDBReg   = regexp.MustCompile(`^\s*([a-zA-Z0-9]+)\s*=\s*(0x[0-9a-fA-F]+|\d+)`)
-)
+// lldbFields are the parts of a line that lldb wrote in one of the formats above, after the
+// number of the frame or the thread; ok tells whether it is such a line, and current whether lldb
+// marks it as the selected one. The last parts may be empty: the tabs at the end of a line count.
+func lldbFields(line, what string) (num int, fields []string, current, ok bool) {
+	t := strings.TrimLeft(line, " ")
+	if current = strings.HasPrefix(t, "*"); current {
+		t = strings.TrimLeft(t[1:], " ")
+	}
+	rest, found := strings.CutPrefix(t, what+" #")
+	if !found {
+		return 0, nil, false, false
+	}
+	head, tail, found := strings.Cut(rest, ":\t")
+	if num, err := strconv.Atoi(head); err == nil && found {
+		return num, strings.Split(tail, "\t"), current, true
+	}
+	return 0, nil, false, false
+}
 
 func (l *lldbBackend) inspectStop(respLines []string, fallbackNote string) (DebugStep, []string, bool) {
 	outLines := l.readOutput()
+	l.selected = 0
+	returned := ""
 	for _, ln := range respLines {
-		low := strings.ToLower(ln)
-		if strings.Contains(low, "exited with status") || strings.Contains(low, "process has exited") {
-			return DebugStep{
-				Note: "lldb: " + strings.TrimSpace(ln),
-			}, outLines, true
+		if m := reLLDBExited.FindStringSubmatch(ln); m != nil {
+			return DebugStep{Note: fmt.Sprintf("Process exited (code %s)", m[1])}, outLines, true
+		}
+		if strings.Contains(strings.ToLower(ln), "process has exited") {
+			return DebugStep{Note: "lldb: " + strings.TrimSpace(ln)}, outLines, true
+		}
+		if m := reLLDBReturned.FindStringSubmatch(strings.TrimSpace(ln)); m != nil && m[1] != "{" {
+			returned = lldbValue(m[1]) // a structure goes on over more lines, and is not told
 		}
 	}
 
-	btLines, _ := l.runCmd("bt 16")
-	var frames []DebugFrame
-	for _, ln := range btLines {
-		m := reLLDBFrame.FindStringSubmatch(ln)
-		if len(m) < 3 {
+	// Where each thread is, and why the one that stopped did.
+	var threads []DebugGoroutine
+	reason := ""
+	listed, _ := l.runCmd("thread list")
+	for _, ln := range listed {
+		id, f, current, ok := lldbFields(ln, "thread")
+		if !ok || len(f) < 4 {
 			continue
 		}
-		idx, _ := strconv.Atoi(m[1])
-		fn := m[2]
-		fp := ""
-		lineNo := 1
-		if len(m) >= 5 && m[3] != "" {
-			fp = m[3]
-			if n, err := strconv.Atoi(m[4]); err == nil && n > 0 {
-				lineNo = n
-			}
+		g := DebugGoroutine{ID: id, State: "stopped", FuncName: f[1], FilePath: f[2], Current: current, WaitNote: f[0]}
+		g.Line, _ = strconv.Atoi(f[3])
+		if current {
+			reason = f[0]
 		}
-		frames = append(frames, DebugFrame{
-			Index: idx, FuncName: fn, FilePath: fp, Line: lineNo,
-		})
+		threads = append(threads, g)
 	}
 
-	if len(frames) > 0 {
-		if l.lang == analysis.LangASM {
-			regLines, _ := l.runCmd("register read")
-			for _, rl := range regLines {
-				if m := reLLDBReg.FindStringSubmatch(rl); len(m) == 3 {
-					frames[0].Vars = append(frames[0].Vars, DebugVariable{
-						Name: m[1], Type: "reg", Value: m[2], Scope: "reg",
-					})
-					if len(frames[0].Vars) >= 20 {
-						break
-					}
-				}
-			}
-		} else {
-			varLines, _ := l.runCmd("frame variable")
-			for _, vl := range varLines {
-				if m := reLLDBVar.FindStringSubmatch(strings.TrimSpace(vl)); len(m) == 4 {
-					frames[0].Vars = append(frames[0].Vars, DebugVariable{
-						Name: m[2], Type: m[1], Value: strings.TrimSpace(m[3]), Scope: "local",
-					})
-				}
-			}
+	var frames []DebugFrame
+	btLines, _ := l.runCmd(fmt.Sprintf("bt %d", lldbFrames))
+	for _, ln := range btLines {
+		idx, f, _, ok := lldbFields(ln, "frame")
+		if !ok || len(f) < 4 {
+			continue
 		}
+		fr := DebugFrame{Index: idx, FuncName: f[1], FilePath: f[2]}
+		if fr.Line, _ = strconv.Atoi(f[3]); fr.FuncName == "" {
+			fr.FuncName = f[0] // the address
+		}
+		frames = append(frames, fr)
+	}
+	if len(frames) == 0 {
+		note := fallbackNote
+		if said := lldbError(respLines); said != "" {
+			note = "lldb: " + said
+		}
+		return DebugStep{Note: note}, outLines, false
 	}
 
-	step := DebugStep{Note: fallbackNote, Frames: frames}
-	if len(frames) > 0 {
-		step.FilePath = frames[0].FilePath
-		step.Line = frames[0].Line
-		step.Note = fmt.Sprintf("lldb stopped at %s (%s:%d)", frames[0].FuncName, filepath.Base(frames[0].FilePath), frames[0].Line)
-		step.Goroutines = []DebugGoroutine{
-			{ID: 1, State: "stopped", FuncName: frames[0].FuncName, FilePath: frames[0].FilePath, Line: frames[0].Line, Current: true},
+	if l.lang == analysis.LangASM {
+		regLines, _ := l.runCmd("register read")
+		for _, rl := range regLines {
+			if m := reLLDBReg.FindStringSubmatch(rl); len(m) == 3 {
+				frames[0].Vars = append(frames[0].Vars, DebugVariable{
+					Name: m[1], Type: "reg", Value: lldbValue(m[2]), Scope: "reg",
+				})
+				if len(frames[0].Vars) >= 20 {
+					break
+				}
+			}
+		}
+	} else {
+		for i := range frames {
+			switch {
+			case frames[i].Line == 0: // code without its source: lldb knows no variables of it
+			case i < lldbFramesRead:
+				l.frame(frames[i].Index)
+				frames[i].Vars = l.variables()
+			default:
+				frames[i].Unread = true
+			}
+		}
+		l.frame(0)
+	}
+
+	top := frames[0]
+	note := fallbackNote
+	signal := ""
+	if sig, ok := strings.CutPrefix(reason, "signal "); ok {
+		signal = sig + ", "
+	}
+	if top.Line > 0 {
+		note = fmt.Sprintf("lldb: %sstopped at %s (%s:%d)", signal, top.FuncName, filepath.Base(top.FilePath), top.Line)
+	} else if reason != "" {
+		note = fmt.Sprintf("lldb: %s, in %s", reason, top.FuncName)
+	}
+	if said := lldbError(respLines); said != "" && strings.Contains(said, "condition") {
+		note += " · " + said // a condition that lldb cannot work out stops the program there
+	}
+	if returned != "" && l.inFunc != "" {
+		note += fmt.Sprintf(" · %s returned %s", l.inFunc, returned)
+	}
+	l.inFunc = top.FuncName
+	return DebugStep{Line: top.Line, FilePath: top.FilePath, Note: note, Frames: frames, Goroutines: threads}, outLines, false
+}
+
+// variables reads the arguments and the local variables of the frame that lldb has selected.
+func (l *lldbBackend) variables() []DebugVariable {
+	args, _ := l.runCmd("frame variable --no-locals")
+	locals, _ := l.runCmd("frame variable --no-args")
+	return append(lldbVariables(args, "arg"), lldbVariables(locals, "local")...)
+}
+
+// lldbVariables reads what lldb lists of variables: "(type) name = value" each, where a value
+// with parts goes on over the lines that follow, which are further in.
+func lldbVariables(lines []string, scope string) []DebugVariable {
+	var vars []DebugVariable
+	var whole []string
+	add := func() {
+		if len(whole) == 0 {
+			return
+		}
+		typ, rest, ok := lldbType(whole[0])
+		name, first, found := strings.Cut(rest, " = ")
+		if whole = append([]string{first}, whole[1:]...); ok && found {
+			vars = append(vars, DebugVariable{Name: strings.TrimSpace(name), Type: typ, Value: lldbValue(whole...), Scope: scope})
+		}
+		whole = nil
+	}
+	for _, ln := range lines {
+		switch {
+		case strings.HasPrefix(ln, "("):
+			add()
+			whole = []string{ln}
+		case len(whole) > 0 && (strings.HasPrefix(ln, " ") || strings.HasPrefix(ln, "}")):
+			whole = append(whole, ln)
+		default: // something else that lldb had to say
+			add()
 		}
 	}
-	return step, outLines, false
+	add()
+	return vars
+}
+
+// lldbType takes the type off the start of "(type) the rest". A type may have brackets of its own.
+func lldbType(line string) (typ, rest string, ok bool) {
+	depth := 0
+	for i, c := range line {
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return line[1:i], strings.TrimPrefix(line[i+1:], " "), true
+			}
+		}
+	}
+	return "", line, false
+}
+
+// lldbValue writes a value as the other debuggers do, which is what the tree of variables reads:
+// in one line, the parts of a structure or an array in braces, and an address without the zeros
+// before it. lldb writes "(x = 1, y = 2)" for a small one and
+//
+//	{
+//	  at = (x = 5, y = 6)
+//	  next = 0x00007fffffffd390
+//	}
+//
+// for a larger one. What is in quotes is left as it is.
+func lldbValue(lines ...string) string {
+	var joined strings.Builder
+	for _, ln := range lines {
+		ln = strings.TrimSpace(ln)
+		if s := joined.String(); s != "" && !strings.HasSuffix(s, "{") && !strings.HasPrefix(ln, "}") {
+			joined.WriteString(", ")
+		}
+		joined.WriteString(ln)
+	}
+	s := joined.String()
+	var out strings.Builder
+	var closers []byte
+	quote := byte(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && i+1 < len(s) {
+				out.WriteByte(c)
+				i++
+				c = s[i]
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '(':
+			before := strings.TrimRight(s[:i], " ")
+			if (before == "" || strings.HasSuffix(before, "=")) && reLLDBPart.MatchString(s[i:]) {
+				closers, c = append(closers, '}'), '{'
+			} else {
+				closers = append(closers, ')')
+			}
+		case c == ')' && len(closers) > 0:
+			c, closers = closers[len(closers)-1], closers[:len(closers)-1]
+		case c == '0' && strings.HasPrefix(s[i:], "0x") && (i == 0 || !isWordByte(s[i-1])):
+			j := i + 2
+			for j < len(s)-1 && s[j] == '0' && isHexByte(s[j+1]) {
+				j++
+			}
+			out.WriteString("0x")
+			i = j - 1
+			continue
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
+}
+
+func isHexByte(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 func (l *lldbBackend) readOutput() []string {
@@ -364,67 +677,61 @@ func (l *lldbBackend) readOutput() []string {
 	return strings.Split(raw, "\n")
 }
 
-func (l *lldbBackend) StepOver() (DebugStep, []string, bool, error) {
-	cmd := "thread step-over"
-	if l.lang == analysis.LangASM {
-		cmd = "thread step-inst-over"
-	}
+// resume lets the program run with a command of lldb, and tells where it stopped.
+func (l *lldbBackend) resume(cmd, note string) (DebugStep, []string, bool, error) {
+	l.frame(0)
 	lines, err := l.runCmd(cmd)
 	if err != nil {
 		return DebugStep{}, nil, true, err
 	}
-	step, out, exited := l.inspectStop(lines, "step-over")
+	step, out, exited := l.inspectStop(lines, note)
 	return step, out, exited, nil
+}
+
+func (l *lldbBackend) StepOver() (DebugStep, []string, bool, error) {
+	if l.lang == analysis.LangASM {
+		return l.resume("thread step-inst-over", "step-over")
+	}
+	return l.resume("thread step-over", "step-over")
 }
 
 func (l *lldbBackend) StepInto() (DebugStep, []string, bool, error) {
-	cmd := "thread step-in"
 	if l.lang == analysis.LangASM {
-		cmd = "thread step-inst"
+		return l.resume("thread step-inst", "step-in")
 	}
-	lines, err := l.runCmd(cmd)
-	if err != nil {
-		return DebugStep{}, nil, true, err
-	}
-	step, out, exited := l.inspectStop(lines, "step-in")
-	return step, out, exited, nil
+	return l.resume("thread step-in", "step-in")
 }
 
 func (l *lldbBackend) StepOut() (DebugStep, []string, bool, error) {
-	lines, err := l.runCmd("thread step-out")
-	if err != nil {
-		return DebugStep{}, nil, true, err
-	}
-	step, out, exited := l.inspectStop(lines, "step-out")
-	return step, out, exited, nil
+	return l.resume("thread step-out", "step-out")
 }
 
 func (l *lldbBackend) Continue() (DebugStep, []string, bool, error) {
-	lines, err := l.runCmd("process continue")
-	if err != nil {
-		return DebugStep{}, nil, true, err
-	}
-	step, out, exited := l.inspectStop(lines, "continue")
-	return step, out, exited, nil
+	return l.resume("process continue", "continue")
 }
 
 func (l *lldbBackend) Eval(expr string, frameIdx int) (string, string) {
-	if frameIdx > 0 {
-		_, _ = l.runCmd(fmt.Sprintf("frame select %d", frameIdx))
-	}
+	l.frame(frameIdx)
 	lines, err := l.runCmd("expression -- " + expr)
 	if err != nil {
 		return "", ""
 	}
-	for _, ln := range lines {
-		t := strings.TrimSpace(ln)
-		if t == "" || strings.HasPrefix(t, "error:") {
+	if said := lldbError(lines); said != "" {
+		return "err: " + said, "error"
+	}
+	for i, ln := range lines {
+		m := reLLDBResult.FindStringSubmatch(ln)
+		if m == nil {
 			continue
 		}
-		if eq := strings.Index(t, "="); eq >= 0 {
-			return strings.TrimSpace(t[eq+1:]), "lldb"
+		whole := []string{m[2]}
+		for _, more := range lines[i+1:] {
+			if !strings.HasPrefix(more, " ") && !strings.HasPrefix(more, "}") {
+				break
+			}
+			whole = append(whole, more)
 		}
-		return t, "lldb"
+		return lldbValue(whole...), "lldb"
 	}
 	return "", ""
 }
@@ -432,6 +739,13 @@ func (l *lldbBackend) Eval(expr string, frameIdx int) (string, string) {
 func (l *lldbBackend) Close() {
 	if !l.closing.CompareAndSwap(false, true) {
 		return
+	}
+	// lldb does not read commands while the program runs, and the program outlives an lldb that
+	// is killed.
+	if pid := int(l.pid.Load()); pid > 0 {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Kill()
+		}
 	}
 	_, _ = io.WriteString(l.stdin, "quit\n")
 	_ = l.stdin.Close()
