@@ -767,17 +767,25 @@ func CompleteNative(filePath, src string, line, col int, idx *ProjectIndex) []Co
 	}
 
 	prefix := extractTrailingIdent(before)
+	// In Python what follows a dot is a member of what stands before it. Of what type that is
+	// only Jedi knows: without it the methods of the project's classes are offered, and no
+	// builtin, module or keyword, none of which is a member of anything. A bare name, in turn,
+	// is not a method: that takes its object, and by itself is an undefined name.
+	member := lang == LangPython && strings.HasSuffix(before[:len(before)-len(prefix)], ".")
 	var items []CompletionItem
-	seen := make(map[string]bool)
+	seen := make(map[string]int) // the place in items, from 1
 	add := func(it CompletionItem) {
-		if seen[it.Label] {
-			return
-		}
 		if prefix != "" && !strings.HasPrefix(strings.ToLower(it.Label), strings.ToLower(prefix)) {
 			return
 		}
-		seen[it.Label] = true
+		if at := seen[it.Label]; at > 0 {
+			if it.Score > items[at-1].Score {
+				items[at-1] = it // of two of a name, the one of this file
+			}
+			return
+		}
 		items = append(items, it)
+		seen[it.Label] = len(items)
 	}
 
 	// Workspace symbols for same language
@@ -786,15 +794,26 @@ func CompleteNative(filePath, src string, line, col int, idx *ProjectIndex) []Co
 			if DetectLang(sym.FilePath) != lang || sym.Kind == SymField {
 				continue
 			}
+			if lang == LangPython && (sym.Kind == SymMethod) != member {
+				continue
+			}
 			ins := sym.Name
 			if sym.Kind == SymFunc || sym.Kind == SymMethod {
 				ins += "()"
 			}
+			score := scoreMatch(sym.Name, prefix) + 50
+			if sym.FilePath == filePath {
+				score += 40 // what the file itself declares comes before the rest of the project
+			}
 			add(CompletionItem{
 				Label: sym.Name, Kind: sym.Kind, Detail: sym.Signature, Doc: sym.Doc,
-				InsertText: ins, Score: scoreMatch(sym.Name, prefix) + 50,
+				InsertText: ins, Score: score,
 			})
 		}
+	}
+	if member {
+		sortCompletions(items)
+		return items[:min(len(items), 14)]
 	}
 
 	switch lang {

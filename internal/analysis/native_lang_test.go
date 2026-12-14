@@ -203,3 +203,53 @@ int process(struct Packet *pkt, Packet_t local_pkt) {
 		t.Fatalf("expected C dot member completion 'local_pkt.check' -> 'checksum_crc', got %+v", dotComps)
 	}
 }
+
+// Without Jedi a Python name is completed from the names of the project. What the file itself
+// declares comes first, a method is offered only after a dot, and after a dot nothing else is:
+// "to" used to give the method token of another file before the function total of this one,
+// and what it put in was an undefined name.
+func TestPythonGuessesKnowAMethodFromAName(t *testing.T) {
+	here, there := "/p/shapes.py", "/p/lexer.py"
+	idx := &ProjectIndex{Symbols: []Symbol{
+		{Name: "token", Kind: SymMethod, Receiver: "Lexer", FilePath: there},
+		{Name: "to_bytes", Kind: SymFunc, FilePath: there},
+		{Name: "total", Kind: SymFunc, FilePath: there, Signature: "def total()"},
+		{Name: "total", Kind: SymFunc, FilePath: here, Signature: "def total(shapes)"},
+		{Name: "area", Kind: SymMethod, Receiver: "Circle", FilePath: here},
+		{Name: "arc", Kind: SymFunc, FilePath: here},
+		{Name: "argument", Kind: SymMethod, Receiver: "Lexer", FilePath: there},
+	}}
+	labels := func(src string) (got []string, first CompletionItem) {
+		items := CompleteNative(here, src, 0, len(src), idx)
+		for _, it := range items {
+			got = append(got, it.Label)
+		}
+		if len(items) > 0 {
+			first = items[0]
+		}
+		return got, first
+	}
+
+	got, first := labels("    return x + to")
+	if first.Label != "total" || first.Detail != "def total(shapes)" {
+		t.Errorf("a name is completed first to %q (%s), of %v", first.Label, first.Detail, got)
+	}
+	for _, l := range got {
+		if l == "token" {
+			t.Errorf("a method is offered for a name: %v", got)
+		}
+	}
+	if strings.Join(got[:2], " ") != "total to_bytes" {
+		t.Errorf("the names of the project do not follow those of the file: %v", got)
+	}
+
+	got, _ = labels("        result += shape.ar")
+	if strings.Join(got, " ") != "area argument" {
+		t.Errorf("after a dot %v is offered, want the methods, that of this file first", got)
+	}
+	// A function of C needs no object: there the names of the project are all offered.
+	cIdx := &ProjectIndex{Symbols: []Symbol{{Name: "total", Kind: SymFunc, FilePath: "/p/a.c"}}}
+	if items := CompleteNative("/p/b.c", "    x = p.to", 0, 12, cIdx); len(items) == 0 || items[0].Label != "total" {
+		t.Errorf("C after a dot: %+v", items)
+	}
+}
