@@ -60,6 +60,12 @@ func (a *App) GotoTypeDefinition() {
 
 // jumpToSymbol opens the declaration of sym, remembering where the jump was made from.
 func (a *App) jumpToSymbol(from *editor.Buffer, sym *analysis.Symbol) {
+	// What is built into a language is known by its documentation only: print in Python,
+	// printf where its header is not installed. A jump to it opened a tab without a file.
+	if sym.FilePath == "" || !a.FS.Exists(sym.FilePath) {
+		a.StatusMsg = fmt.Sprintf("%s is built in: there is no source to go to  [K Docs]", sym.Name)
+		return
+	}
 	a.rememberPlace(from)
 	a.OpenFile(sym.FilePath)
 	if nextBuf := a.ActiveBuffer(); nextBuf != nil {

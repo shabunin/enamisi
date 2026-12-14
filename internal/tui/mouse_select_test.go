@@ -344,3 +344,36 @@ func TestWordAround(t *testing.T) {
 		}
 	}
 }
+
+// A jump from the name of something built into Python has nowhere to go: it says so. It used
+// to open a tab without a file. A jump from a name of the file goes to that name.
+func TestJumpFromABuiltinOpensNothing(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "shapes.py")
+	src := "def total(shapes):\n    return len(shapes)\n\n\nprint(total([]))\n"
+	if err := os.WriteFile(fp, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "other.py"), []byte("def total():\n    return 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(fs.NewOSFS(), 100, 30, OutputCallbacks{Write: func(string) {}}, root)
+	defer app.CloseTerminals()
+	app.OpenFile(fp)
+	tabs := len(app.OpenTabs)
+
+	app.ActiveBuffer().Cursor = editor.Pos{Line: 4, Col: 2} // print
+	app.GotoDefinition()
+	if len(app.OpenTabs) != tabs || app.ActiveFile != fp || app.ActiveBuffer().Cursor.Line != 4 {
+		t.Fatalf("a jump from print: %d tabs, in %q at %+v: %s", len(app.OpenTabs), app.ActiveFile, app.ActiveBuffer().Cursor, app.StatusMsg)
+	}
+	if !strings.Contains(app.StatusMsg, "built in") && !strings.Contains(app.StatusMsg, "not found") {
+		t.Errorf("a jump from print says %q", app.StatusMsg)
+	}
+
+	app.ActiveBuffer().Cursor = editor.Pos{Line: 4, Col: 8} // total
+	app.GotoDefinition()
+	if app.ActiveFile != fp || app.ActiveBuffer().Cursor != (editor.Pos{Line: 0, Col: 4}) {
+		t.Errorf("a jump from total lands in %q at %+v: %s", app.ActiveFile, app.ActiveBuffer().Cursor, app.StatusMsg)
+	}
+}
