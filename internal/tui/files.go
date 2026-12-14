@@ -104,6 +104,12 @@ func (a *App) writeBuffer(buf *editor.Buffer, force bool) (note string, err erro
 	a.dropRecovery(buf.FilePath)
 	a.recordLocalHistory(buf.FilePath, "save", content)
 	a.moduleSaved(buf.FilePath)
+	if buf.FilePath == a.keysPath() { // the user's shortcuts, as they are now
+		said := a.StatusMsg
+		a.loadKeys(true)
+		note += " · " + a.StatusMsg
+		a.StatusMsg = said
+	}
 	return note, nil
 }
 

@@ -257,6 +257,32 @@ build and start the program that the file belongs to, and `:target` chooses anot
 **Git** (`Space G`): stage files or single hunks, commit, branches, log, stashes, push and pull.
 Slow operations run in the background.
 
+### Your own shortcuts
+
+Every key can be given another, or taken away, in `~/.config/charm-ide/keys.json` (beside
+`config.json`; `:keys` makes it and opens it, and it is read again when it is saved). For each
+mode, the keys pressed and what they do instead: other keys of the editor as it has them by
+itself, or a command when it starts with `:`, or `<Nop>` for nothing.
+
+```json
+{
+  "normal": { "H": "gT", "L": "gt", "<C-p>": "<Space>f", "<F5>": ":run" },
+  "insert": { "jk": "<Esc>" },
+  "window": { "<C-h>": "h", "<C-l>": "l" },
+  "panel":  { "q": "<Esc>" },
+  "global": { "<F2>": ":wm minimize", "<A-1>": ":ws 1" }
+}
+```
+
+The modes are `normal`, `insert`, `visual`, `window` (`Space w`), `panel` (Project, Git, the
+tools, Tasks), `debug`, `terminal` (before the key goes to the shell) and `global` (all of them
+but insert and terminal, where the mode has no shortcut of the same keys). Keys are written as
+in Vim: `<C-x>`, `<A-x>`, `<S-Tab>`, `<Space>`, `<CR>`, `<Esc>`, `<BS>`, `<Del>`, `<Up>`,
+`<C-Up>`, `<PageUp>`, `<F1>`..`<F12>`, `<lt>` for `<`. Keys that start a longer shortcut wait a
+second for the rest. Where keys are text (a prompt, the character after `r` or `t`, a
+register) no shortcut takes them. A project cannot give keys of its own: what a key runs is
+yours to say.
+
 ## Workspaces
 
 Every panel is a pane of the tiling tree, as an editor window is: Project, Git, Problems,

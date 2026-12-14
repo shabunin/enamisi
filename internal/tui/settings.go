@@ -36,6 +36,7 @@ func (a *App) loadAndApplyConfig(applyLayout bool) config.LoadResult {
 	a.ProjectConfigLoaded = res.ProjectLoaded
 	a.applyConfig(applyLayout)
 	a.settingsOrigin = &settingsOrigin{global: res.Global, loaded: a.Settings, projectKeys: res.ProjectKeys}
+	a.loadKeys(false)
 	return res
 }
 

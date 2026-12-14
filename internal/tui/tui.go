@@ -205,11 +205,15 @@ type App struct {
 	runProgram      string    // the target of the C project that the user runs and debugs
 	runKind         string    // the kind of its background job
 	leftTerminalAt  time.Time
-	leftTerminalTab string     // the tab of the bottom panel that Ctrl+\ left: terminal or output
-	drawing         *ui.WMNode // the pane that is being drawn, whose title may be the tabs of its group
-	wmSelected      int64      // a container chosen above the focused pane in window mode (a)
-	wmMarked        []int64    // the nodes marked to be united (x, Alt+click on a title)
-	AutoStartShell  bool       // start the shell as soon as the Terminal tab shows
+	leftTerminalTab string        // the tab of the bottom panel that Ctrl+\ left: terminal or output
+	drawing         *ui.WMNode    // the pane that is being drawn, whose title may be the tabs of its group
+	wmSelected      int64         // a container chosen above the focused pane in window mode (a)
+	wmMarked        []int64       // the nodes marked to be united (x, Alt+click on a title)
+	Keys            config.Keymap // the user's shortcuts, from keys.json
+	keyPending      []string      // keys that may start a longer shortcut, waiting for the rest
+	keyPendingGen   int           // which wait for the rest of a shortcut is the last one
+	keymapFeeding   int           // keys being done for a shortcut, which no shortcut takes again
+	AutoStartShell  bool          // start the shell as soon as the Terminal tab shows
 	OutputLines     []string
 
 	// Persistent user & project settings + :settings modal state
@@ -1279,11 +1283,17 @@ func (a *App) handleKey(raw string) (pasted bool) {
 		!a.onlyMovesCursor(raw) {
 		a.Guard("analysis", a.settleAnalysis)
 	}
-	recording := a.macroRec != 0 && a.macroDepth == 0
+	// A macro keeps the keys pressed, not those that shortcuts made of them.
+	recording := a.macroRec != 0 && a.macroDepth == 0 && a.keymapFeeding == 0
 	switch {
 	case strings.HasPrefix(raw, "\x1b[200~") && strings.HasSuffix(raw, "\x1b[201~"):
+		if len(a.keyPending) > 0 {
+			a.flushKeys()
+		}
 		a.HandlePaste(raw[6 : len(raw)-6])
 		pasted = true
+	case a.applyKeymap(raw):
+		// one of the user's shortcuts took it
 	case len(raw) > 1 && raw[0] == 0x1b && raw[1] != '[' && raw[1] != 'O' && !a.paneHasKeyboard():
 		// Alt+key is for programs in the terminal; to the IDE it is Esc and then the key, typed quickly.
 		a.handleKey("\x1b")
