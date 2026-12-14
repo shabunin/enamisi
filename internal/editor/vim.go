@@ -100,23 +100,20 @@ func (v *VimState) ClearPending() {
 
 // EffectiveCount returns the combined numeric multiplier (default 1).
 func (v *VimState) EffectiveCount() int {
-	c1 := 1
-	if v.CountStr != "" {
-		if n, err := strconv.Atoi(v.CountStr); err == nil && n > 0 {
-			c1 = n
+	const most = 5000
+	// Each is kept to the most before they are multiplied: 2d and a count of 19 digits came to
+	// less than 0, and $ took a line before the first.
+	count := func(s string) int {
+		if s == "" {
+			return 1
 		}
-	}
-	c2 := 1
-	if v.OpCountStr != "" {
-		if n, err := strconv.Atoi(v.OpCountStr); err == nil && n > 0 {
-			c2 = n
+		n, err := strconv.Atoi(s)
+		if err != nil || n > most {
+			return most // too many digits for an int is a great many too
 		}
+		return max(n, 1)
 	}
-	total := c1 * c2
-	if total > 5000 {
-		total = 5000
-	}
-	return total
+	return min(count(v.CountStr)*count(v.OpCountStr), most)
 }
 
 // HasExplicitCount reports whether the user typed an explicit numeric count prefix.

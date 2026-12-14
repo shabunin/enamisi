@@ -483,3 +483,21 @@ func TestQuoteTextObjectsDotRepeatAndFindAll(t *testing.T) {
 		t.Fatalf("FindAll(İ) = %+v, want single exact match on line 2", ms)
 	}
 }
+
+// A count is kept to 5000, also when two are multiplied or one has too many digits for an int.
+func TestHugeCountsAreKept(t *testing.T) {
+	for _, c := range []struct{ count, opCount string }{
+		{"9999999999999999999", "2"}, {"2", "9999999999999999999"}, {"99999999999999999999999", ""}, {"5000", "5000"},
+	} {
+		v := NewVimState()
+		v.CountStr, v.OpCountStr = c.count, c.opCount
+		if n := v.EffectiveCount(); n != 5000 {
+			t.Errorf("counts %q and %q make %d", c.count, c.opCount, n)
+		}
+	}
+	b := NewBuffer("a.txt", "one\ntwo")
+	press(b, NewVimState(), runes("2d9999999999999999999$")...)
+	if b.Content() != "" {
+		t.Errorf("2d and a huge count of $ left %q", b.Content())
+	}
+}
