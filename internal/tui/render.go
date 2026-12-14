@@ -55,7 +55,7 @@ func (a *App) composeTiledCanvas() *ui.Canvas {
 	totalWins := a.WindowCount()
 	shown := a.WM.Shown()
 	if len(shown) == 0 {
-		bodyArea := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(minRows-2, a.Rows-2)}
+		bodyArea := a.workspaceArea()
 		a.renderEmptyWorkspace(canvas, bodyArea)
 	}
 	for _, node := range shown {
@@ -2069,6 +2069,14 @@ func (a *App) renderOverlay() string {
 
 func (a *App) renderHelixHintWindow() string {
 	title, hints := editor.HelixHintMenu(a.HelixLeader)
+	if a.HelixLeader == "panels" {
+		title, hints = "PANELS (Space l)", nil
+		for _, k := range panelKeys {
+			hints = append(hints, editor.HelixHint{Key: k.key, Label: k.label})
+		}
+		hints = append(hints, editor.HelixHint{Key: "q", Label: "Close This Pane"}, editor.HelixHint{Key: "w", Label: "Window Mode"},
+			editor.HelixHint{Key: "r", Label: "Reset Layout"})
+	}
 	// As many columns as it takes to show every key: a list that is cut at the bottom hides
 	// the keys below, and the menu is there to tell them.
 	maxRows := maxInt(2, a.Rows-7) // no dialog is lower than two rows within its frame

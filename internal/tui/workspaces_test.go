@@ -26,12 +26,19 @@ func TestWorkspaces(t *testing.T) {
 	app.executeExCommand("sidebar")
 	sidebar := app.SidebarVisible
 
-	// The second is made by going to it: the default layout, on the same file.
+	// The second is made by going to it: empty, as in i3, until something is opened in it.
 	app.executeExCommand("ws 2")
-	if app.workspaceCount() != 2 || app.wsIdx != 1 || app.ActiveFile != at("a.txt") || len(app.allWindows()) != 1 {
-		t.Fatalf("a new workspace: %d of them, shown %d, file %q, %d windows: %s", app.workspaceCount(), app.wsIdx, app.ActiveFile, len(app.allWindows()), app.StatusMsg)
+	if app.workspaceCount() != 2 || app.wsIdx != 1 || len(app.allWindows()) != 0 || len(app.WM.Leaves()) != 0 || app.Focus != "empty" {
+		t.Fatalf("a new workspace: %d of them, shown %d, %d windows, %d panes, focus %q: %s", app.workspaceCount(), app.wsIdx, len(app.allWindows()), len(app.WM.Leaves()), app.Focus, app.StatusMsg)
+	}
+	app.RenderFrame()
+	if frame := StripANSI(app.RenderFrame()); !strings.Contains(frame, "Space l") {
+		t.Errorf("the empty workspace does not tell how to open a panel:\n%s", frame)
 	}
 	app.executeExCommand("e b.txt")
+	if len(app.allWindows()) != 1 || app.Focus != "editor" {
+		t.Fatalf(":e in an empty workspace: %d windows, focus %q", len(app.allWindows()), app.Focus)
+	}
 	app.executeExCommand("vsplit c.txt")
 	app.ActiveBuffer().Cursor = editor.Pos{Line: 20}
 	app.executeExCommand("ws name code")
@@ -351,4 +358,61 @@ func n2s(n *ui.WMNode) string {
 		parts = append(parts, fmt.Sprintf("%.0f%%%s", c.Percent*100, n2s(c)))
 	}
 	return n.Layout.String() + "[" + strings.Join(parts, " ") + "]"
+}
+
+// Space l opens each panel, from wherever the focus is, and its menu tells the keys.
+func TestPanelsMenu(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "text\n"}, "a.txt")
+	app.RenderFrame()
+	app.HandleKey(" ")
+	app.HandleKey("l")
+	if frame := StripANSI(app.RenderFrame()); !strings.Contains(frame, "PANELS") || !strings.Contains(frame, "Terminal") {
+		t.Fatalf("the menu of Space l is not shown:\n%s", frame)
+	}
+	app.HandleKey("p")
+	if app.Focus != "bottom" || app.BottomTab != "problems" {
+		t.Fatalf("Space l p: focus %q, tab %q", app.Focus, app.BottomTab)
+	}
+	app.HandleKey("\x1b")
+	for _, c := range []struct{ key, focus, tab string }{
+		{"e", "explorer", ""}, {"g", "git", ""}, {"d", "bottom", "debugger"}, {"O", "bottom", "output"}, {"j", "tasks", ""},
+	} {
+		app.FocusPanel("editor")
+		app.HandleKey(" ")
+		app.HandleKey("l")
+		app.HandleKey(c.key)
+		if app.Focus != c.focus || c.tab != "" && app.BottomTab != c.tab {
+			t.Errorf("Space l %s: focus %q, tab %q", c.key, app.Focus, app.BottomTab)
+		}
+	}
+	// From an empty workspace too.
+	app.executeExCommand("ws new")
+	app.HandleKey(" ")
+	app.HandleKey("l")
+	app.HandleKey("E")
+	if len(app.allWindows()) != 1 || app.Focus != "editor" {
+		t.Fatalf("Space l E in an empty workspace: %d windows, focus %q", len(app.allWindows()), app.Focus)
+	}
+}
+
+// An empty workspace is saved, and opened again, empty.
+func TestEmptyWorkspaceIsSaved(t *testing.T) {
+	app, root := fileProject(t, map[string]string{"a.txt": "text\n"}, "a.txt")
+	app.RenderFrame()
+	app.executeExCommand("ws new spare")
+	app.executeExCommand("ws save")
+	app.executeExCommand("ws 1")
+	app.forgetWorkspaces()
+	app.resetWMTree(filepath.Join(root, "a.txt"))
+	if !app.LoadLayout(false) {
+		t.Fatalf("the layout is not loaded: %s", app.StatusMsg)
+	}
+	if app.workspaceCount() != 2 {
+		t.Fatalf("%d workspaces after loading", app.workspaceCount())
+	}
+	app.executeExCommand("ws spare")
+	if app.wsIdx != 1 || len(app.WM.Leaves()) != 0 {
+		t.Fatalf("the empty workspace came back as workspace %d with %d panes", app.wsIdx+1, len(app.WM.Leaves()))
+	}
+	app.RenderFrame()
 }

@@ -194,7 +194,7 @@ func (a *App) applyLayout(layout savedLayout) error {
 	if layout.Version != 1 {
 		return fmt.Errorf("it is of version %d, and version 1 is known here", layout.Version)
 	}
-	body := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(minRows-2, a.Rows-2)}
+	body := a.workspaceArea()
 	fallback := a.ActiveFile
 	var built []*workspace
 	for _, sw := range layout.Workspaces {
@@ -270,6 +270,12 @@ func (a *App) applyLayout(layout savedLayout) error {
 		}
 		leaves := tree.Leaves()
 		if len(leaves) == 0 {
+			if len(sw.Tree.Nodes) == 0 && len(sw.Floating) == 0 { // saved empty, as a new one is
+				ws.wm, ws.focus, ws.sidebar, ws.bottom, ws.tasks = tree, "empty", false, false, false
+				if built = append(built, ws); len(built) == maxWorkspaces {
+					break
+				}
+			}
 			continue
 		}
 		if focused == nil {

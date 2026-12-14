@@ -2071,7 +2071,7 @@ func TestEveryWindowClosableAndMouseDragResize(t *testing.T) {
 	if len(app.WM.Shown()) != 0 || app.WindowCount() != 0 {
 		t.Fatalf("expected 0 open windows after closing every window, got shown=%d wins=%d", len(app.WM.Shown()), app.WindowCount())
 	}
-	if !strings.Contains(emptyFrame, "All windows closed") {
+	if !strings.Contains(emptyFrame, "Nothing is open here") {
 		t.Fatalf("expected empty workspace recovery card when all windows are closed, got:\n%s", emptyFrame)
 	}
 

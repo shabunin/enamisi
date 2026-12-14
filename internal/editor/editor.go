@@ -1016,6 +1016,7 @@ func HelixHintMenu(leader string) (string, []HelixHint) {
 			{"k", "Docs Hover (K)"},
 			{"u", "References (gr)"},
 			{"T", "Terminal"},
+			{"l", "Panels…"},
 			{"q", "Toggle Bottom"},
 			{"Z", "Zen Mode"},
 			{",", "Settings"},

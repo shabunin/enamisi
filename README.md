@@ -39,6 +39,7 @@ for a block), registers, `.` repeat, macros, counts. No function keys or modifie
 | Key | Action |
 |---|---|
 | `Space` | Leader menu: files, symbols, buffers, run, debug, Git, settings… |
+| `Space l` | Panels: `e` project, `o` outline, `g` Git, `p` problems, `d` debugger, `f` profiler, `t` tests, `T` terminal, `O` output, `j` tasks, `E` editor; `q` closes the pane, `w` window mode, `r` resets the layout |
 | `g` | Go to: `gd` definition, `gy` type of the expression, `gr` references, `gI` implementations, `gh` call hierarchy, `g]`/`g[` next/previous reference or place found, `gb` back, `gt`/`gT` tabs |
 | `Space /` | Find text in the files of the project; `Space R` replace it, `Space *` find the word under the cursor |
 | `f` / `F` | Jump to any code token / any part of the UI by label |
@@ -266,7 +267,7 @@ one, the header shows them as numbers to click.
 | | |
 |---|---|
 | `:ws 2`, or `Space w` then `2` | show workspace 2; the next free number makes it |
-| `:ws new [name]`, `Space w n` | make a workspace, on the file that is worked in |
+| `:ws new [name]`, `Space w n` | make a workspace: it is empty, as in i3, until `:e` or `Space l` opens something in it |
 | `:ws next`, `:ws prev`, `:ws last` (`Space w` then `]`, `[`, `Tab`) | the next, the one before, the one shown before |
 | `:ws move 2`, `Space w M 2` | send the window there; this workspace stays shown, as in i3 |
 | `:ws name code`, then `:ws code` | name it, and jump by the name |

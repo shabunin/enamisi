@@ -37,7 +37,7 @@ func (a *App) ensureWM() {
 	win := a.ensureWinTree()
 	a.EditorWins[win.ID] = win
 
-	body := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(minRows-2, a.Rows-2)}
+	body := a.workspaceArea()
 	tree := ui.NewWMTree(body)
 	top := tree.NewContainer(tree.Root, ui.WMLayoutSplitH, 0.64)
 	if a.SidebarVisible {
@@ -297,7 +297,7 @@ func (a *App) insertTasksIntoWM() *ui.WMNode {
 // runs i3 tree layout over the workspace body area, and updates App.Layout + EditorWindow.Rects.
 func (a *App) syncWMLayout() {
 	a.ensureWM()
-	bodyArea := ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(minRows-2, a.Rows-2)}
+	bodyArea := a.workspaceArea()
 
 	// 1. Sync panel presence in WM tree
 	wantSidebar := a.SidebarVisible && a.Cols >= 72
@@ -746,10 +746,11 @@ func (a *App) renderEmptyWorkspace(canvas *ui.Canvas, area ui.Rect) {
 
 	body := []string{
 		"",
-		"  \x1b[38;5;250mAll windows closed. Open any window:\x1b[0m",
+		"  \x1b[38;5;250mNothing is open here. Open a window:\x1b[0m",
 		btnLine.String(),
 		"",
 		resetLine,
+		"  \x1b[38;5;244mSpace l: every panel · :e file · Space w: window mode\x1b[0m",
 	}
 	for i := 1; i < h-1; i++ {
 		content := ""
@@ -760,4 +761,9 @@ func (a *App) renderEmptyWorkspace(canvas *ui.Canvas, area ui.Rect) {
 	}
 	lines[h-1] = ui.BoxBottom(" \x1b[38;5;244mClick a button or press : Cmd\x1b[0m ", w, th.Accent)
 	canvas.Blit(rect, lines, bg)
+}
+
+// workspaceArea is where the panes of a workspace are tiled: all but the header and the status line.
+func (a *App) workspaceArea() ui.Rect {
+	return ui.Rect{X: 0, Y: 1, W: maxInt(40, a.Cols), H: maxInt(minRows-2, a.Rows-2)}
 }

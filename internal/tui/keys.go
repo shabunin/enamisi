@@ -91,6 +91,13 @@ func (a *App) handleIDEKey(raw string) {
 		return
 	}
 
+	// 2.5. Space l: the menu of the panels, the same wherever the focus is
+	if a.HelixLeader == "panels" {
+		a.HelixLeader = ""
+		a.dispatchPanelsLeader(raw)
+		return
+	}
+
 	// 3. Keys that work everywhere
 	switch raw {
 	case keyLeaveTerminal:

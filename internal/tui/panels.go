@@ -1400,6 +1400,8 @@ func (a *App) dispatchSpaceLeader(raw string) {
 		a.OpenDebugEval(false, "")
 	case "g":
 		a.ToggleGitBlame()
+	case "l":
+		a.HelixLeader = "panels"
 	case "G":
 		if a.SidebarVisible && a.SidebarTab == "git" && a.Focus == "git" {
 			a.FocusPanel("editor")
@@ -1450,4 +1452,48 @@ func (a *App) windowRightControls(maxGroup, maxPayload, closeKind, closePayload 
 		return maxBadge + " " + closeBadge
 	}
 	return closeBadge
+}
+
+// panelKeys are the keys of Space l, the menu of the panels: each opens its panel, or goes to
+// it where it is, in the layout of the workspace that is shown.
+var panelKeys = []struct{ key, panel, label string }{
+	{"e", "explorer", "Project (files)"},
+	{"o", "outline", "Outline"},
+	{"g", "git", "Git"},
+	{"p", "problems", "Problems"},
+	{"d", "debugger", "Debugger"},
+	{"f", "profiler", "Profiler / Flame"},
+	{"t", "tests", "Tests"},
+	{"T", "terminal", "Terminal"},
+	{"O", "output", "Output"},
+	{"j", "tasks", "Tasks (jobs)"},
+	{"E", "editor", "Editor"},
+}
+
+// dispatchPanelsLeader runs the key pressed after Space l.
+func (a *App) dispatchPanelsLeader(raw string) {
+	for _, k := range panelKeys {
+		if raw == k.key {
+			if k.panel == "editor" && len(a.allWindows()) == 0 {
+				a.OpenEditorWindow(a.ActiveFile)
+				return
+			}
+			a.FocusPanel(k.panel)
+			return
+		}
+	}
+	switch raw {
+	case "q":
+		if !a.WMClosePane("") {
+			a.StatusMsg = "No pane to close"
+		}
+	case "w":
+		a.EnterWindowMode()
+	case "r":
+		a.resetWMTree(a.ActiveFile)
+		a.StatusMsg = "Reset the layout of this workspace"
+	case "\x1b":
+	default:
+		a.StatusMsg = fmt.Sprintf("Space l %s opens no panel", raw)
+	}
 }

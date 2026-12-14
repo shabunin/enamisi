@@ -100,8 +100,8 @@ func (a *App) SwitchWorkspace(i int) {
 	a.StatusMsg = fmt.Sprintf("Workspace %s of %d", a.workspaceLabel(i), len(a.workspaces))
 }
 
-// NewWorkspace makes a workspace with the layout that the editor starts with, on the file
-// that is worked in, and shows it.
+// NewWorkspace makes an empty workspace, as a new workspace of i3 is, and shows it: what it
+// holds is opened into it, with the keys that the empty workspace shows.
 func (a *App) NewWorkspace(name string) bool {
 	if a.workspaceCount() >= maxWorkspaces {
 		a.StatusMsg = fmt.Sprintf("There are %d workspaces already: :ws close closes one", maxWorkspaces)
@@ -111,12 +111,15 @@ func (a *App) NewWorkspace(name string) bool {
 	a.wsLast = a.wsIdx
 	a.workspaces = append(a.workspaces, &workspace{name: name})
 	a.wsIdx = len(a.workspaces) - 1
-	a.EditorWins, a.WM, a.WMInitialized, a.ActiveWinID = make(map[int]*EditorWindow), nil, false, 0
-	a.TasksOpen, a.MaximizedPanel, a.Focus = false, "", "editor"
+	a.EditorWins, a.ActiveWinID = make(map[int]*EditorWindow), 0
+	a.WM, a.WMInitialized = ui.NewWMTree(a.workspaceArea()), true
+	a.SidebarVisible, a.BottomVisible = false, false
+	a.TasksOpen, a.MaximizedPanel, a.Focus = false, "", "empty"
 	a.Overlay, a.PanelPendingG, a.HelixLeader = OverlayNone, false, ""
-	a.ensureWinTree()
-	a.ensureWM()
-	a.StatusMsg = fmt.Sprintf("Workspace %s of %d (new)", a.workspaceLabel(a.wsIdx), len(a.workspaces))
+	if a.isWindowMode() {
+		a.ExitWindowMode()
+	}
+	a.StatusMsg = fmt.Sprintf("Workspace %s of %d (new, empty): Space l opens a panel, :e a file", a.workspaceLabel(a.wsIdx), len(a.workspaces))
 	return true
 }
 
@@ -169,14 +172,11 @@ func (a *App) MoveWindowToWorkspace(i int) {
 	moved, from := *win, a.wsIdx
 	a.CloseWindowByID(win.ID)
 	if i == count {
-		// A new one starts with a window of its own: that becomes the window that is moved.
+		// A new one is empty: the window that is moved is its first.
 		if !a.NewWorkspace("") {
 			return
 		}
-		if first := a.activeWindow(); first != nil {
-			first.FilePath, first.Cursor, first.ScrollTop, first.ScrollLeft = moved.FilePath, moved.Cursor, moved.ScrollTop, moved.ScrollLeft
-			a.showWindow(first)
-		}
+		a.adoptWindow(moved)
 	} else {
 		a.stashWorkspace()
 		a.takeWorkspace(i)
