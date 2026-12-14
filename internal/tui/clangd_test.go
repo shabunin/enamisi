@@ -101,20 +101,25 @@ func TestClangdInTheEditor(t *testing.T) {
 	app.HandleKey(")")
 	app.HandleKey("\x1b")
 
-	// A missing semicolon, and how to mend it.
+	// A missing semicolon, and how to mend it. What clangd said of the line while it was typed
+	// stays with the line until it has looked at the text as it is: that fix is for another
+	// text, and does not apply.
 	var fix *analysis.QuickFix
+	var mended []string
 	if !pumpUntil(app, func() bool {
 		for _, d := range app.Diagnostics[file] {
 			if d.Fix != nil && strings.Contains(d.Fix.Title, ";") {
-				fix = d.Fix
+				if lines, ok := d.Fix.Apply(buf.Lines); ok {
+					fix, mended = d.Fix, lines
+				}
 			}
 		}
 		return fix != nil
 	}) {
 		t.Fatalf("no fix: %+v", app.Diagnostics[file])
 	}
-	if lines, ok := fix.Apply(buf.Lines); !ok || lines[7] != "\tb.next->count = add(1, 2);" {
-		t.Errorf("the fix: %v %+v", ok, fix)
+	if mended[7] != "\tb.next->count = add(1, 2);" {
+		t.Errorf("the fix: %+v", fix)
 	}
 
 	cursorAt(t, buf, "add(b", 0)
