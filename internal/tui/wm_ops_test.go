@@ -235,3 +235,75 @@ func TestMarkedWindowsAreUnited(t *testing.T) {
 		t.Fatalf("the layout of the new container: %v", b.Parent.Layout)
 	}
 }
+
+// fileShape is treeShape with the files of editor windows in place of their IDs, which are
+// given anew when a layout is loaded.
+func fileShape(app *App) string {
+	var walk func(n *ui.WMNode) string
+	walk = func(n *ui.WMNode) string {
+		if n.Leaf() {
+			if w := app.findWindowByPaneID(n.Pane.ID); w != nil {
+				return filepath.Base(w.FilePath)
+			}
+			return n.Pane.ID
+		}
+		var parts []string
+		for _, c := range n.Nodes {
+			parts = append(parts, walk(c))
+		}
+		return n.Layout.String() + "[" + strings.Join(parts, " ") + "]"
+	}
+	return walk(app.WM.Root)
+}
+
+func TestMinimizedWindowsAreSavedInTheLayout(t *testing.T) {
+	app, at := threeFiles(t)
+	root := filepath.Dir(at("a.txt"))
+	// c.txt floating, then minimized with the tools and b.txt.
+	c := app.paneOfFile(at("c.txt"))
+	app.WM.SetFloating(c, true)
+	rect := c.Parent.FloatRect
+	whole := fileShape(app)
+	app.WMMinimizeBox("terminal")
+	app.WMMinimize(app.paneOfFile(at("b.txt")))
+	app.WMMinimize(c)
+	app.RenderFrame()
+	shown := fileShape(app)
+
+	app.executeExCommand("ws save")
+	if got := fileShape(app); got != shown || len(app.WM.Minimized) != 3 {
+		t.Fatalf("saving changed the layout:\n%s\nwas:\n%s", got, shown)
+	}
+	raw, _ := app.FS.ReadFile(filepath.Join(root, layoutFile))
+	if strings.Count(raw, `"minimized": true`) != 3 {
+		t.Fatalf("the file does not say what is minimized:\n%s", raw)
+	}
+
+	fresh := NewApp(app.FS, 120, 40, OutputCallbacks{Write: func(string) {}}, root)
+	t.Cleanup(fresh.CloseTerminals)
+	fresh.RenderFrame()
+	if got := fileShape(fresh); got != shown || len(fresh.WM.Minimized) != 3 {
+		t.Fatalf("loaded:\n%s\nwas:\n%s (%d minimized)", got, shown, len(fresh.WM.Minimized))
+	}
+	if fresh.BottomVisible || len(fresh.panesOf(bottomTabOrder)) != 0 {
+		t.Fatal("the minimized tools came back by themselves")
+	}
+	// Restored, each goes where it was.
+	for len(fresh.WM.Minimized) > 0 {
+		fresh.WMRestore(0)
+	}
+	fresh.RenderFrame()
+	got := fileShape(fresh)
+	if got != whole {
+		t.Fatalf("restored after loading:\n%s\nwas:\n%s", got, whole)
+	}
+	var cw *ui.WMNode
+	for _, w := range fresh.EditorWins {
+		if filepath.Base(w.FilePath) == "c.txt" {
+			cw = fresh.WM.FindByPaneID(editorPaneID(w.ID))
+		}
+	}
+	if cw == nil || !fresh.WM.IsFloating(cw) || cw.Parent.FloatRect != rect {
+		t.Fatalf("c.txt does not float where it did: %v", cw)
+	}
+}

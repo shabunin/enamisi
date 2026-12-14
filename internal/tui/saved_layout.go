@@ -55,7 +55,9 @@ type savedNode struct {
 	Col     int    `json:"col,omitempty"`
 	Top     int    `json:"top,omitempty"`
 	Focused bool   `json:"focused,omitempty"`
-	Rect    []int  `json:"rect,omitempty"` // of a floating pane: x, y, width, height
+	// Minimized: the pane or container is minimized, and comes back here when restored.
+	Minimized bool  `json:"minimized,omitempty"`
+	Rect      []int `json:"rect,omitempty"` // of a floating pane: x, y, width, height
 }
 
 func (a *App) layoutPath() string { return filepath.Join(a.ProjectRoot, layoutFile) }
@@ -69,9 +71,10 @@ func (a *App) layoutNow() savedLayout {
 			continue
 		}
 		focused := ws.wm.Focused()
+		var minimized map[*ui.WMNode]bool
 		var tell func(n *ui.WMNode) savedNode
 		tell = func(n *ui.WMNode) savedNode {
-			sn := savedNode{Percent: n.Percent}
+			sn := savedNode{Percent: n.Percent, Minimized: minimized[n]}
 			if !n.Leaf() {
 				sn.Layout = n.Layout.String()
 				for _, c := range n.Nodes {
@@ -92,14 +95,19 @@ func (a *App) layoutNow() savedLayout {
 			}
 			return sn
 		}
-		sw := savedWorkspace{Name: ws.name, Sidebar: ws.sidebar, Bottom: ws.bottom, Tasks: ws.tasks, Maximized: ws.maximized, Tree: tell(ws.wm.Root)}
-		for _, f := range ws.wm.Root.Floating {
-			for _, leaf := range leavesOf(f) {
-				sn := tell(leaf)
-				sn.Rect = []int{f.FloatRect.X, f.FloatRect.Y, f.FloatRect.W, f.FloatRect.H}
-				sw.Floating = append(sw.Floating, sn)
+		sw := savedWorkspace{Name: ws.name, Sidebar: ws.sidebar, Bottom: ws.bottom, Tasks: ws.tasks, Maximized: ws.maximized}
+		// The minimized are saved where they come back to, and said to be minimized.
+		ws.wm.WithMinimizedShown(func(m map[*ui.WMNode]bool) {
+			minimized = m
+			sw.Tree = tell(ws.wm.Root)
+			for _, f := range ws.wm.Root.Floating {
+				for _, leaf := range leavesOf(f) {
+					sn := tell(leaf)
+					sn.Rect = []int{f.FloatRect.X, f.FloatRect.Y, f.FloatRect.W, f.FloatRect.H}
+					sw.Floating = append(sw.Floating, sn)
+				}
 			}
-		}
+		})
 		out.Workspaces = append(out.Workspaces, sw)
 	}
 	return out
@@ -204,6 +212,7 @@ func (a *App) applyLayout(layout savedLayout) error {
 		tree.Area = body
 		seen := map[string]bool{}
 		var focused *ui.WMNode
+		var toMinimize []*ui.WMNode // minimized when saved: minimized again once all is built
 		// leaf makes the pane of a saved one, or none if it is of no use: one that is
 		// there already, or of a kind that is not known.
 		leaf := func(sn savedNode, parent *ui.WMNode) *ui.WMNode {
@@ -230,6 +239,9 @@ func (a *App) applyLayout(layout savedLayout) error {
 				n := g.Nodes[0]
 				if sn.Focused {
 					focused = n
+				}
+				if sn.Minimized {
+					toMinimize = append(toMinimize, g)
 				}
 				return n
 			case kind == "tasks" || isSideKind(kind) || isToolKind(kind):
@@ -258,6 +270,9 @@ func (a *App) applyLayout(layout savedLayout) error {
 			if sn.Focused {
 				focused = n
 			}
+			if sn.Minimized && sn.Rect == nil { // a floating one is minimized once it floats
+				toMinimize = append(toMinimize, n)
+			}
 			return n
 		}
 		var build func(sn savedNode, parent *ui.WMNode, depth int)
@@ -275,6 +290,8 @@ func (a *App) applyLayout(layout savedLayout) error {
 			}
 			if len(c.Nodes) == 0 {
 				tree.Remove(c)
+			} else if sn.Minimized {
+				toMinimize = append(toMinimize, c)
 			}
 		}
 		tree.Root.Layout = parseWMLayout(sw.Tree.Layout)
@@ -291,11 +308,22 @@ func (a *App) applyLayout(layout savedLayout) error {
 			if n := leaf(sn, tree.Root); n != nil {
 				n.FloatRect = ui.Rect{X: sn.Rect[0], Y: sn.Rect[1], W: sn.Rect[2], H: sn.Rect[3]}
 				tree.SetFloating(n, true)
+				if sn.Minimized {
+					toMinimize = append(toMinimize, n)
+				}
 			}
+		}
+		for _, n := range toMinimize {
+			if isWithin(n, tree.Root) {
+				tree.Minimize(n)
+			}
+		}
+		if focused != nil && !isWithin(focused, tree.Root) {
+			focused = nil // it is minimized
 		}
 		leaves := tree.Leaves()
 		if len(leaves) == 0 {
-			if len(sw.Tree.Nodes) == 0 && len(sw.Floating) == 0 { // saved empty, as a new one is
+			if len(sw.Tree.Nodes) == 0 && len(sw.Floating) == 0 || len(tree.Minimized) > 0 { // saved empty, as a new one is, or with all minimized
 				ws.wm, ws.focus, ws.sidebar, ws.bottom, ws.tasks = tree, "empty", false, false, false
 				if built = append(built, ws); len(built) == maxWorkspaces {
 					break
@@ -332,9 +360,15 @@ func (a *App) applyLayout(layout savedLayout) error {
 			}
 		}
 		// What is there says what is shown: a pane is not said to be shown and not there.
-		ws.sidebar = ws.sidebar || slices.ContainsFunc(sideKinds, func(k string) bool { return seen[k] })
-		ws.bottom = ws.bottom || slices.ContainsFunc(bottomTabOrder, func(k string) bool { return seen[k] })
-		ws.tasks = seen["tasks"]
+		// Panels that are minimized are not shown: shown, they would be restored.
+		there := func(k string) bool { return tree.FindByPaneID(k) != nil }
+		if slices.ContainsFunc(sideKinds, func(k string) bool { return seen[k] }) {
+			ws.sidebar = slices.ContainsFunc(sideKinds, there)
+		}
+		if slices.ContainsFunc(bottomTabOrder, func(k string) bool { return seen[k] }) {
+			ws.bottom = slices.ContainsFunc(bottomTabOrder, there)
+		}
+		ws.tasks = there("tasks")
 		switch sw.Maximized {
 		case "explorer", "bottom", "tasks", "editor":
 			ws.maximized = sw.Maximized

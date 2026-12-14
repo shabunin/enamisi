@@ -363,3 +363,31 @@ func (t *WMTree) Unite(ns []*WMNode, l WMLayout) *WMNode {
 	t.Focus(wmDescend(c))
 	return c
 }
+
+// WithMinimizedShown calls fn with the minimized nodes put back where they were, then minimizes
+// them again, with the focus where it was: to see the whole layout, as to save it. fn is told
+// which nodes are minimized.
+func (t *WMTree) WithMinimizedShown(fn func(minimized map[*WMNode]bool)) {
+	ms := slices.Clone(t.Minimized)
+	if len(ms) == 0 {
+		fn(nil)
+		return
+	}
+	focused := t.focused
+	shown := map[*WMNode]bool{}
+	// The last minimized first: each goes back into the layout as it was when it left it.
+	for i := len(ms) - 1; i >= 0; i-- {
+		if t.Restore(ms[i]) {
+			shown[ms[i]] = true
+		}
+	}
+	fn(shown)
+	for _, m := range ms {
+		if shown[m] {
+			t.Minimize(m)
+		}
+	}
+	if focused != nil && t.attached(focused) {
+		t.Focus(focused)
+	}
+}
