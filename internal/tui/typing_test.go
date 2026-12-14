@@ -20,7 +20,7 @@ import (
 // The tests look at what a key did as soon as it is handled, on machines of any speed and under
 // the race detector: no file is too slow for them, unless a test says so.
 func init() {
-	slowAnalysis, slowGoCheck = time.Hour, time.Hour
+	slowAnalysis, slowGoCheck, slowRefresh = time.Hour, time.Hour, time.Hour
 }
 
 // heavy makes every file too slow to analyze at each key, until the test ends.
@@ -725,5 +725,96 @@ func TestCAndPythonKeysReadNoWholeFile(t *testing.T) {
 				t.Fatalf("once typing paused, the outline is %v, of\n%s", found(), strings.Join(buf.Lines, "\n"))
 			}
 		})
+	}
+}
+
+// A workspace of few files is refreshed at once, for it is quick. Few files may be large,
+// though: one that took long is refreshed in the background from then on, and what is typed
+// meanwhile does not wait for it.
+func TestSlowWorkspaceIsRefreshedInTheBackground(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module demo\n\ngo 1.21\n")
+	write("main.go", "package main\n\nfunc main() {}\n")
+	app := NewApp(fs.NewOSFS(), 100, 30, OutputCallbacks{Write: func(string) {}}, root)
+	defer app.CloseTerminals()
+	wrong := func(name string) int { return errorsOf(app, filepath.Join(root, name)) }
+
+	write("a.go", "package main\n\nfunc a() int { return \"a\" }\n")
+	if app.RefreshWorkspace(); wrong("a.go") == 0 || app.slowToRefresh != "" {
+		t.Fatalf("a quick workspace: %d errors in a.go at once, slow %q", wrong("a.go"), app.slowToRefresh)
+	}
+
+	was := slowRefresh
+	slowRefresh = 0 // this one takes long
+	defer func() { slowRefresh = was }()
+	if app.RefreshWorkspace(); app.slowToRefresh != root {
+		t.Fatal("a refresh that took long is not remembered")
+	}
+	write("b.go", "package main\n\nfunc b() int { return \"b\" }\n")
+	if app.RefreshWorkspace(); wrong("b.go") != 0 {
+		t.Fatal("a workspace that is slow to refresh was refreshed at once")
+	}
+	if !pumpUntil(app, func() bool { return wrong("b.go") > 0 }) {
+		t.Fatal("the errors of b.go never came")
+	}
+}
+
+// The check of a large Go file runs in the background, where the inspections and the signature
+// of a call may be at work on its package at the same moment. It waits for them. It used to be
+// told that the package was not ready, which was taken for packages that are not loaded: they
+// were loaded and the workspace was refreshed, every three seconds of typing.
+func TestBackgroundCheckDoesNotReloadThePackages(t *testing.T) {
+	root := t.TempDir()
+	fp := filepath.Join(root, "main.go")
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fp, []byte(typingSource("go", 6000)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wasA, wasG := slowAnalysis, slowGoCheck
+	slowAnalysis, slowGoCheck = 0, 0 // a file that waits for a pause, in a package checked in the background
+	defer func() { slowAnalysis, slowGoCheck = wasA, wasG }()
+	app := NewApp(fs.NewOSFS(), 100, 30, OutputCallbacks{Write: func(string) {}}, root)
+	defer app.CloseTerminals()
+	app.OpenFile(fp)
+	buf := app.ActiveBuffer()
+	pumpUntil(app, func() bool { return !app.goWarmInFlight && len(app.Events) == 0 })
+	app.goWarmKey = ""
+	refreshed := app.refreshSeq
+
+	at := len(buf.Lines) / 2
+	for !strings.Contains(buf.Lines[at], "return a + b") {
+		at++
+	}
+	buf.Cursor = editor.Pos{Line: at}
+	app.HandleKey("O")
+	for _, k := range "v := f1(" {
+		app.HandleKey(string(k))
+	}
+	// Checks, inspections and signatures of the same package, one upon another.
+	for round := 0; round < 12; round++ {
+		app.HandleKey("1")
+		app.HandleKey(",")
+		app.Render()
+		for i := 0; i < 4; i++ {
+			app.checkGoInBackground(fp, 0)
+			app.scheduleGoVet(fp)
+		}
+		pumpUntil(app, func() bool { return len(app.Events) == 0 && app.signatureTip() != nil })
+	}
+	pumpUntil(app, func() bool { return len(app.Events) == 0 && !app.goWarmInFlight })
+	if app.goWarmKey != "" || app.refreshSeq != refreshed {
+		t.Fatalf("typing in a file whose packages are loaded: packages loaded again for %q, the workspace refreshed %d times",
+			app.goWarmKey, app.refreshSeq-refreshed)
+	}
+	if app.panicCount != 0 {
+		t.Fatalf("internal error: %s", app.StatusMsg)
 	}
 }

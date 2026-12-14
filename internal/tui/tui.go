@@ -280,6 +280,7 @@ type App struct {
 	found           []PaletteItem // places that g] and g[ go to
 	foundIdx        int           // where they went last, or -1
 	slowGoDirs      map[string]bool
+	slowToRefresh   string          // the project that took too long to refresh inline
 	heavyFiles      map[string]bool // files whose analysis is too slow to do at each key
 	// markLines are the lines of a file as they were when what is known of its lines was
 	// worked out or last moved: its problems, its outline, what can be run in it and what Git

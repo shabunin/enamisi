@@ -14,6 +14,13 @@ import (
 // background. A variable for the tests, which cannot depend on how fast the machine is.
 var slowGoCheck = 5 * time.Millisecond
 
+// slowRefresh is how long a refresh of the workspace may take inline. A workspace is refreshed
+// inline for having few files, and few files may still be large: one that took longer is
+// refreshed in the background from then on. One file of a hundred thousand lines stopped the
+// keys for 220 ms when its packages were loaded while it was typed in. A variable for the
+// tests, which cannot depend on how fast the machine is.
+var slowRefresh = 40 * time.Millisecond
+
 const (
 	// syncAnalysisFiles is the largest workspace analyzed inline; bigger ones are analyzed in the background.
 	syncAnalysisFiles = 30
@@ -83,7 +90,13 @@ func (a *App) RefreshWorkspace() {
 		app: a, root: a.ProjectRoot, files: files,
 		overrides: a.openBufferOverrides(""), live: a.Settings.LiveDiagnostics,
 	}
-	if sources <= syncAnalysisFiles {
+	if sources <= syncAnalysisFiles && a.slowToRefresh != a.ProjectRoot {
+		start := time.Now()
+		defer func() {
+			if time.Since(start) > slowRefresh {
+				a.slowToRefresh = a.ProjectRoot
+			}
+		}()
 		res := job.scan()
 		job.check(&res, false)
 		if len(res.stale) <= fewLints {
@@ -283,7 +296,9 @@ func (a *App) scheduleGoTypeWarm(files []string) {
 			if a.Settings.LiveDiagnostics {
 				a.RefreshWorkspace()
 			}
-			if a.ActiveFile != "" {
+			if fp := a.ActiveFile; a.heavyFiles[fp] || a.slowGoDirs[path.Dir(fp)] {
+				a.checkGoInBackground(fp, 0) // what takes long does not stop the keys for this either
+			} else if fp != "" {
 				a.reanalyzeActive()
 			}
 			a.Render()
@@ -313,7 +328,12 @@ func (a *App) checkGoInBackground(fp string, delay time.Duration) {
 		a.background("type check", func() {
 			start := time.Now()
 			diags := analysis.AnalyzeFile(fp, src)
-			typeDiags, missing := analysis.AnalyzeGoPackage(fsys, root, fp, src, overrides, false)
+			// Here there is time to wait for another check of the package to end, and to load
+			// what the file imports. Asked not to wait, this check was told "not ready" whenever
+			// the inspections or the signature of a call were at work on the package, which was
+			// taken for packages that are not loaded: they were loaded again and the whole
+			// workspace refreshed, every three seconds of typing in a large file.
+			typeDiags, missing := analysis.AnalyzeGoPackage(fsys, root, fp, src, overrides, true)
 			diags = analysis.MergeDiagnostics(diags, typeDiags)
 			var decor *semDecor
 			if decorate {
