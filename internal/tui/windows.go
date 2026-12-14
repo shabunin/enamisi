@@ -605,11 +605,7 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 	codeAreaW := maxInt(1, innerW-gutterWEstimate-1)
 	if buf != nil && winCursor.Line >= 0 && winCursor.Line < len(buf.Lines) {
 		curDispCol := byteColToDisplayCol(buf.Lines[winCursor.Line], winCursor.Col, currentTabWidth())
-		if curDispCol < winScrollLeft {
-			winScrollLeft = curDispCol
-		} else if curDispCol >= winScrollLeft+codeAreaW {
-			winScrollLeft = curDispCol - codeAreaW + 1
-		}
+		winScrollLeft = scrolledLeft(winScrollLeft, curDispCol, codeAreaW)
 	}
 	if winScrollLeft < 0 {
 		winScrollLeft = 0

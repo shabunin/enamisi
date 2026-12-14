@@ -501,11 +501,7 @@ func (a *App) renderZenEditor(r Rect) []string {
 		scrollLeft = buf.ScrollLeft
 		if buf.Cursor.Line >= 0 && buf.Cursor.Line < len(buf.Lines) {
 			curDispCol := byteColToDisplayCol(buf.Lines[buf.Cursor.Line], buf.Cursor.Col, currentTabWidth())
-			if curDispCol < scrollLeft {
-				scrollLeft = curDispCol
-			} else if curDispCol >= scrollLeft+codeAreaW {
-				scrollLeft = curDispCol - codeAreaW + 1
-			}
+			scrollLeft = scrolledLeft(scrollLeft, curDispCol, codeAreaW)
 		}
 		if scrollLeft < 0 {
 			scrollLeft = 0

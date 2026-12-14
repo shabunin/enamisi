@@ -386,3 +386,25 @@ func (a *App) renderModal(out *strings.Builder, x, y, w, h int, title string, co
 	r := a.fitDialog(ui.Rect{X: x, Y: y, W: w, H: h})
 	ui.RenderModal(out, r.X, r.Y, r.W, r.H, title, contentFn)
 }
+
+// scrolledLeft is how far a window is scrolled sideways for the cursor to be in it: was is how
+// far it was, cur the cell of the cursor in its line, and width how many cells of a line the
+// window shows.
+//
+// It stays as it was while the cursor is in view, and goes as far as the cursor needs when the
+// cursor leaves to the right. When the cursor leaves to the left, which it does most often by
+// going from the end of a long line to a shorter line below, the window goes back to the start
+// of the lines if the cursor is in view from there, and else puts the cursor in its middle. It
+// used to stop with the cursor at its left edge: after the end of one long line, the start of
+// every line and its indentation stayed out of sight until the cursor was in the first column.
+func scrolledLeft(was, cur, width int) int {
+	switch {
+	case cur >= was+width:
+		return cur - width + 1
+	case cur >= was:
+		return maxInt(0, was)
+	case cur < width:
+		return 0
+	}
+	return maxInt(0, cur-width/2)
+}
