@@ -168,6 +168,7 @@ type App struct {
 	VimpPrefix    string
 	RefsSymbol    string
 	CodeActionCtx analysis.SelectionContext
+	menuDo        map[string]func() // what the items of a menu shown there do, by their ID
 	CodeActionIdx int
 	RenameOld     string
 	RenameQuery   string

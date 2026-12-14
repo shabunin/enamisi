@@ -104,28 +104,22 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 	}
 
 	// Check registered interactive hitboxes top-down (overlays & floating panes are appended last so they win)
-	for i := len(a.Hitboxes) - 1; i >= 0; i-- {
-		if topIsFloating && a.wmFloatHitboxStart >= 0 && i < a.wmFloatHitboxStart {
-			break
-		}
-		hb := a.Hitboxes[i]
-		if hb.Row == row && col >= hb.ColStart && col <= hb.ColEnd {
-			a.executeHitbox(hb)
-			// Dragging a floating window by its title focus badge also moves the floating window
-			if topIsFloating && topWMNode != nil && row == topWMNode.WinRect.Y && (hb.Kind == "panel-focus" || hb.Kind == "win-focus") {
-				a.mouseDrag = mouseDragState{
-					Active:  true,
-					Mode:    "move-float",
-					PaneID:  topWMNode.Pane.ID,
-					LastCol: col,
-					LastRow: row,
-				}
+	if hb, ok := a.hitboxAt(col, row, topIsFloating); ok {
+		a.executeHitbox(hb)
+		// Dragging a floating window by its title focus badge also moves the floating window
+		if topIsFloating && topWMNode != nil && row == topWMNode.WinRect.Y && (hb.Kind == "panel-focus" || hb.Kind == "win-focus") {
+			a.mouseDrag = mouseDragState{
+				Active:  true,
+				Mode:    "move-float",
+				PaneID:  topWMNode.Pane.ID,
+				LastCol: col,
+				LastRow: row,
 			}
-			if a.InIDE {
-				a.Render()
-			}
-			return
 		}
+		if a.InIDE {
+			a.Render()
+		}
+		return
 	}
 
 	// Clicking outside an open Settings modal cleanly closes it without mutating the editor behind it.
@@ -300,6 +294,20 @@ func (a *App) handleEditorBodyClick(targetRect Rect, col, row int, shiftKey bool
 // menuAt is the right button on the text: the actions for what is under the mouse, as Enter
 // gives them for what is under the cursor. On what is selected they are the actions for the
 // selection, which stays; anywhere else the cursor goes there first.
+// hitboxAt finds what is clickable at a cell: the last drawn wins, and under a floating pane
+// nothing of the panes behind it is.
+func (a *App) hitboxAt(col, row int, floating bool) (Hitbox, bool) {
+	for i := len(a.Hitboxes) - 1; i >= 0; i-- {
+		if floating && a.wmFloatHitboxStart >= 0 && i < a.wmFloatHitboxStart {
+			break
+		}
+		if hb := a.Hitboxes[i]; hb.Row == row && col >= hb.ColStart && col <= hb.ColEnd {
+			return hb, true
+		}
+	}
+	return Hitbox{}, false
+}
+
 func (a *App) menuAt(col, row int) {
 	if a.Overlay == OverlayCodeActions {
 		a.Overlay = OverlayNone
@@ -309,6 +317,15 @@ func (a *App) menuAt(col, row int) {
 	}
 	if a.Overlay != OverlayNone || a.isDebugMode() {
 		return // DEBUG mode changes no text
+	}
+	floating := false
+	if !a.ZenMode && a.WM != nil && row > 0 && row < a.Rows-1 {
+		top := a.WM.HitTest(col, row)
+		floating = top != nil && a.WM.IsFloating(top)
+	}
+	if hb, ok := a.hitboxAt(col, row, floating); ok && a.menuOf(hb) {
+		a.Render()
+		return
 	}
 	pane, ok := a.editorPaneAt(col, row)
 	if !ok {

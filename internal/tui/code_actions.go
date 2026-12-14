@@ -108,6 +108,12 @@ func (a *App) handleCodeActionsKey(raw string) {
 }
 
 func (a *App) executeCodeAction(act analysis.CodeAction) {
+	if act.Kind == actionKindMenu {
+		if do := a.menuDo[act.ID]; do != nil {
+			do()
+		}
+		return
+	}
 	buf := a.ActiveBuffer()
 	if buf == nil {
 		return
