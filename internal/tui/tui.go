@@ -475,6 +475,7 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	a.VimMode = editor.VimNormal
 	a.RefreshWorkspace()
 
+	named := initialFile // the file that the editor was started on, if it was started on one
 	if initialFile == "" {
 		initialFile = a.firstFile()
 	}
@@ -488,7 +489,6 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	} else {
 		a.resetWinTree("")
 	}
-
 	// Do not block startup running slow native compilers/tests; run real go test & pprof on demand
 	a.TestReport = nil
 	a.FlameProfile = nil
@@ -499,6 +499,15 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 		a.StatusMsg = fmt.Sprintf("Opened %s (%d files, %d symbols indexed)", a.ProjectRoot, len(a.Files), n)
 	}
 
+	// The layout that is saved in the project is taken up. A file that the editor was
+	// started on is shown in it, in the window that is worked in.
+	if a.LoadLayout(false) && named != "" {
+		if a.FS.Exists(named) {
+			a.OpenFile(named)
+		} else {
+			a.NewFile(named)
+		}
+	}
 	a.announceRecovery()
 
 	a.prevCanvasValid = false

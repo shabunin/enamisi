@@ -271,6 +271,14 @@ one, the header shows them as numbers to click.
 | `:ws move 2`, `Space w M 2` | send the window there; this workspace stays shown, as in i3 |
 | `:ws name code`, then `:ws code` | name it, and jump by the name |
 | `:ws close` | close it: its files stay open |
+| `:ws save` | write the layout into the project, as `.charm-ide-layout.json`: the project opens with it |
+| `:ws load`, `:ws forget` | take the saved layout up again; remove it |
+
+The saved layout holds the workspaces, how the panes of each are tiled (splits with their
+shares, tabbed and stacked groups, floating panes), and the file and the place of each editor
+window, named from the project folder: it can be kept with the project or left out of it. It is
+written only by `:ws save`: it is what the project is to open with, not the last state of the
+editor (a session keeps that). A window whose file is gone shows the file that is worked in.
 
 ## Sessions: detach and attach
 

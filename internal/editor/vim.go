@@ -1019,6 +1019,7 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "ws next", InsertText: "ws next", Description: "The next workspace (prev, last: the one before, the one shown before)", Category: "Window"},
 		{Cmd: "ws move N", InsertText: "ws move ", Description: "Send the window to workspace N (this one stays shown)", Category: "Window"},
 		{Cmd: "ws name <name>", InsertText: "ws name ", Description: "Name the workspace that is shown", Category: "Window"},
+		{Cmd: "ws save", InsertText: "ws save", Description: "Write the layout of the workspaces into the project: it opens with it (load takes it up again, forget removes it)", Category: "Window"},
 		{Cmd: "ws close", InsertText: "ws close", Description: "Close the workspace that is shown (its files stay open)", Category: "Window"},
 		{Cmd: "vsplit [file]", InsertText: "vsplit ", Description: "Vertical split (:vs)", Category: "Window"},
 		{Cmd: "hsplit [file]", InsertText: "hsplit ", Description: "Horizontal split (:sp)", Category: "Window"},

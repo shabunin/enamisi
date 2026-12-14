@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"charm-ide/internal/editor"
+	"charm-ide/internal/ui"
 )
 
 // Workspaces are layouts of their own: each has its windows, with their files and cursors,
@@ -205,4 +207,120 @@ func TestClosedWindowLeavesTheOtherAsItWas(t *testing.T) {
 	if app.ActiveBuffer().Cursor.Line != 7 {
 		t.Fatalf("the window that is left of two on one file is at line %d", app.ActiveBuffer().Cursor.Line+1)
 	}
+}
+
+// The layout is written into the project and taken up again: the workspaces, how their
+// panes are tiled, the files of their windows and the places in them.
+func TestLayoutIsSavedInTheProject(t *testing.T) {
+	text := strings.Repeat("a line of the text\n", 40)
+	app, root := fileProject(t, map[string]string{"a.txt": text, "b.txt": text, "sub/c.txt": text}, "a.txt")
+	at := func(name string) string { return filepath.Join(root, name) }
+	shape := func(a *App) string {
+		var b strings.Builder
+		for i := range a.workspaceCount() {
+			a.executeExCommand("ws " + string(rune('1'+i)))
+			a.RenderFrame()
+			b.WriteString(a.workspaceLabel(i) + ":")
+			for _, n := range a.WM.Leaves() {
+				b.WriteString(" " + n.Pane.Kind)
+				if w := a.findWindowByPaneID(n.Pane.ID); w != nil {
+					b.WriteString("=" + strings.TrimPrefix(w.FilePath, a.ProjectRoot+"/") + "@" + string(rune('0'+w.Cursor.Line/10)) + string(rune('0'+w.Cursor.Line%10)))
+				}
+				if a.WM.IsFloating(n) {
+					b.WriteString("(floating)")
+				}
+			}
+			b.WriteString(" | " + n2s(a.WM.Root) + "\n")
+		}
+		return b.String()
+	}
+	app.executeExCommand("ws load")
+	if !strings.Contains(app.StatusMsg, "No layout is saved") {
+		t.Fatalf(":ws load with nothing saved: %s", app.StatusMsg)
+	}
+
+	// Workspace 1: a.txt beside b.txt, at lines 10 and 20. Workspace 2 "wide": c.txt alone,
+	// with no sidebar, and the bottom panel floating.
+	app.ActiveBuffer().Cursor = editor.Pos{Line: 9}
+	app.executeExCommand("vsplit b.txt")
+	app.ActiveBuffer().Cursor = editor.Pos{Line: 19}
+	app.executeExCommand("ws new wide")
+	app.executeExCommand("e sub/c.txt")
+	app.ActiveBuffer().Cursor = editor.Pos{Line: 30}
+	app.executeExCommand("sidebar")
+	app.FocusPanel("bottom")
+	app.executeExCommand("wm float")
+	app.FocusPanel("editor")
+	app.executeExCommand("ws 1")
+	was := shape(app)
+	app.executeExCommand("ws 1")
+	app.executeExCommand("ws save")
+	if !strings.Contains(app.StatusMsg, "Layout saved in .charm-ide-layout.json (2 workspaces)") || !app.FS.Exists(at(layoutFile)) {
+		t.Fatalf(":ws save: %s", app.StatusMsg)
+	}
+	if raw, _ := app.FS.ReadFile(at(layoutFile)); strings.Contains(raw, root) || !strings.Contains(raw, `"file": "sub/c.txt"`) {
+		t.Fatalf("the files are not named from the project:\n%s", raw)
+	}
+
+	// Changed, and taken up again by :ws load.
+	app.executeExCommand("only")
+	app.executeExCommand("ws 2")
+	app.executeExCommand("ws close")
+	app.executeExCommand("ws load")
+	if got := shape(app); got != was {
+		t.Fatalf("after :ws load:\n%s\nwas:\n%s", got, was)
+	}
+
+	// Another editor on the project opens with it; started on a file, it shows that file
+	// in the window that is worked in.
+	fresh := NewApp(app.FS, 110, 34, OutputCallbacks{Write: func(string) {}}, root)
+	t.Cleanup(fresh.CloseTerminals)
+	if got := shape(fresh); got != was {
+		t.Fatalf("a fresh editor:\n%s\nwas:\n%s", got, was)
+	}
+	named := NewProjectApp(app.FS, 110, 34, OutputCallbacks{Write: func(string) {}}, root, at("sub/c.txt"))
+	t.Cleanup(named.CloseTerminals)
+	if named.workspaceCount() != 2 || named.ActiveFile != at("sub/c.txt") || len(named.allWindows()) != 2 {
+		t.Fatalf("an editor started on a file: %d workspaces, %q, %d windows", named.workspaceCount(), named.ActiveFile, len(named.allWindows()))
+	}
+
+	// A file of the layout that is gone, and a layout that is of no use.
+	if err := app.FS.Remove(at("b.txt")); err != nil {
+		t.Fatal(err)
+	}
+	gone := NewApp(app.FS, 110, 34, OutputCallbacks{Write: func(string) {}}, root)
+	t.Cleanup(gone.CloseTerminals)
+	gone.RenderFrame()
+	if gone.workspaceCount() != 2 || len(gone.allWindows()) != 2 {
+		t.Fatalf("with a file gone: %d workspaces, %d windows: %s", gone.workspaceCount(), len(gone.allWindows()), gone.StatusMsg)
+	}
+	for _, w := range gone.allWindows() {
+		if w.FilePath == at("b.txt") {
+			t.Fatal("a window shows a file that is gone")
+		}
+	}
+	if err := app.FS.WriteFile(at(layoutFile), `{"version": 1, "workspaces": [{"tree": {"nodes": [{"pane": "nonsense"}]}}]}`); err != nil {
+		t.Fatal(err)
+	}
+	before := shape(app)
+	app.executeExCommand("ws load")
+	if !strings.Contains(app.StatusMsg, "is not taken up") || shape(app) != before {
+		t.Fatalf("a layout of no use: %s", app.StatusMsg)
+	}
+	app.executeExCommand("ws forget")
+	if app.FS.Exists(at(layoutFile)) {
+		t.Fatalf(":ws forget: %s", app.StatusMsg)
+	}
+}
+
+// n2s tells how a tree is tiled: the layouts of its containers and the shares of what is in them.
+func n2s(n *ui.WMNode) string {
+	if n.Leaf() {
+		return n.Pane.Kind
+	}
+	parts := make([]string, 0, len(n.Nodes))
+	for _, c := range n.Nodes {
+		parts = append(parts, fmt.Sprintf("%.0f%%%s", c.Percent*100, n2s(c)))
+	}
+	return n.Layout.String() + "[" + strings.Join(parts, " ") + "]"
 }

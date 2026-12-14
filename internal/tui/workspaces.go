@@ -265,6 +265,12 @@ func (a *App) ExecuteWorkspaceCommand(arg string) {
 		a.SwitchWorkspace(a.wsLast)
 	case "close", "kill":
 		a.CloseWorkspace()
+	case "save":
+		a.SaveLayout()
+	case "load", "restore":
+		a.LoadLayout(true)
+	case "forget":
+		a.ForgetLayout()
 	case "move", "send":
 		n := 0
 		if len(fields) > 1 {
@@ -296,7 +302,7 @@ func (a *App) ExecuteWorkspaceCommand(arg string) {
 				return
 			}
 		}
-		a.StatusMsg = "Usage: :ws [N | new [name] | next | prev | last | move N | name <name> | close]"
+		a.StatusMsg = "Usage: :ws [N | new [name] | next | prev | last | move N | name <name> | close | save | load | forget]"
 	}
 }
 
