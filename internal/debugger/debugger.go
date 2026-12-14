@@ -58,6 +58,15 @@ type DebugFrame struct {
 	Unread   bool // its variables are read when the user looks at it
 }
 
+// Where names a frame: its number, its function, and the file and line if the debugger knows
+// them. It does not for code that has no source, as that of the C library.
+func (f DebugFrame) Where() string {
+	if f.FilePath == "" || f.Line <= 0 {
+		return fmt.Sprintf("#%d %s", f.Index, f.FuncName)
+	}
+	return fmt.Sprintf("#%d %s (%s:%d)", f.Index, f.FuncName, filepath.Base(f.FilePath), f.Line)
+}
+
 // DebugGoroutine captures a live goroutine or OS thread state.
 type DebugGoroutine struct {
 	ID       int

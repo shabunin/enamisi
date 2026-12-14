@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"path"
 	"strings"
 
 	"charm-ide/internal/analysis"
@@ -221,7 +220,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			a.Debug.MoveStackFrame(1)
 			a.syncEditorToActiveDebugFrame()
 			if fr := a.Debug.ActiveFrame(); fr != nil {
-				a.StatusMsg = fmt.Sprintf("(%s) up -> #%d %s (%s:%d)", a.Debug.BackendName, fr.Index, fr.FuncName, path.Base(fr.FilePath), fr.Line)
+				a.StatusMsg = fmt.Sprintf("(%s) up -> %s", a.Debug.BackendName, fr.Where())
 			}
 		}
 	case "d": // down call stack frame (callee)
@@ -229,7 +228,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			a.Debug.MoveStackFrame(-1)
 			a.syncEditorToActiveDebugFrame()
 			if fr := a.Debug.ActiveFrame(); fr != nil {
-				a.StatusMsg = fmt.Sprintf("(%s) down -> #%d %s (%s:%d)", a.Debug.BackendName, fr.Index, fr.FuncName, path.Base(fr.FilePath), fr.Line)
+				a.StatusMsg = fmt.Sprintf("(%s) down -> %s", a.Debug.BackendName, fr.Where())
 			}
 		}
 	case "p": // print variable under cursor

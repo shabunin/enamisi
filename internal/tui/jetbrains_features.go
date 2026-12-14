@@ -1154,7 +1154,7 @@ func (a *App) renderDebugEvalOverlay() string {
 	if a.Debug != nil {
 		backend = a.Debug.BackendName
 		if fr := a.Debug.ActiveFrame(); fr != nil {
-			frameInfo = fmt.Sprintf("frame #%d %s (%s:%d)", fr.Index, fr.FuncName, path.Base(fr.FilePath), fr.Line)
+			frameInfo = "frame " + fr.Where()
 		}
 	}
 	title := fmt.Sprintf(" Evaluate [%s · %s] ", backend, frameInfo)

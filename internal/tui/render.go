@@ -1073,7 +1073,7 @@ func (a *App) renderDebuggerBody(startRow, startCol, width, height int) ([]strin
 				if rowIdx == a.Debug.SelectedFrame {
 					mark = "\x1b[1;38;5;81m▶ \x1b[0m"
 				}
-				left = fmt.Sprintf("%s#%d %s (%s:%d)", mark, f.Index, f.FuncName, path.Base(f.FilePath), f.Line)
+				left = mark + f.Where()
 				a.addHitbox(screenRow, startCol, startCol+leftW-1, "dbg-frame", strconv.Itoa(rowIdx), f.Line)
 			}
 			right := ""
