@@ -208,7 +208,7 @@ type App struct {
 	leftTerminalTab string     // the tab of the bottom panel that Ctrl+\ left: terminal or output
 	drawing         *ui.WMNode // the pane that is being drawn, whose title may be the tabs of its group
 	wmSelected      int64      // a container chosen above the focused pane in window mode (a)
-	wmMarked        []int64    // the nodes marked to be united (x, Shift+click on a title)
+	wmMarked        []int64    // the nodes marked to be united (x, Alt+click on a title)
 	AutoStartShell  bool       // start the shell as soon as the Terminal tab shows
 	OutputLines     []string
 

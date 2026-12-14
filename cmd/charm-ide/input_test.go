@@ -66,6 +66,8 @@ func TestMouseKind(t *testing.T) {
 	}{
 		{"\x1b[<0;10;5M", "click", false, true},
 		{"\x1b[<4;10;5M", "click", true, true},
+		{"\x1b[<8;10;5M", "alt-click", false, true},
+		{"\x1b[<40;10;5M", "drag", false, true}, // moved with Alt held: a drag as any other
 		{"\x1b[<32;10;5M", "drag", false, true},
 		{"\x1b[<0;10;5m", "release", false, true},
 		{"\x1b[<64;10;5M", "wheel-up", false, true},

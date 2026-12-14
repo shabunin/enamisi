@@ -435,5 +435,8 @@ func mouseKind(button int, press bool) (kind string, shift, ok bool) {
 	case motion:
 		return "drag", shift, true
 	}
+	if button&8 != 0 {
+		return "alt-click", shift, true // the left button with Alt (Meta): marks a window
+	}
 	return "click", shift, true
 }

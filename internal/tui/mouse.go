@@ -24,9 +24,15 @@ func (a *App) addHitbox(row, colStart, colEnd int, kind, payload string, line in
 }
 
 // HandleMouse handles click, drag, release, and wheel events at 0-indexed (col, row).
+// An "alt-click" is a click with Alt held: on the title of a window it marks the window, to be
+// united with others (Space w g); anywhere else it is a click.
 func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 	if !a.InIDE {
 		return
+	}
+	altKey := kind == "alt-click"
+	if altKey {
+		kind = "click"
 	}
 	if kind == "release" {
 		if a.mouseDrag.Active && a.mouseDrag.Mode == "move-pane" && a.WM != nil {
@@ -115,8 +121,8 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		}
 	}
 
-	// Shift+click on the title of a window marks it, to unite it with others (Space w g).
-	if shiftKey && topWMNode != nil && topWMNode.Leaf() && row == topWMNode.WinRect.Y {
+	// Alt+click on the title of a window marks it, to unite it with others (Space w g).
+	if altKey && topWMNode != nil && topWMNode.Leaf() && row == topWMNode.WinRect.Y {
 		n := topWMNode
 		if hb, ok := a.hitboxAt(col, row, topIsFloating); ok && hb.Kind == "wm-focus" {
 			if t := a.WM.FindByPaneID(hb.Payload); t != nil {

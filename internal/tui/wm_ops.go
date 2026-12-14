@@ -261,7 +261,7 @@ func (a *App) WMUnite(l ui.WMLayout) bool {
 	}
 	c := a.WM.Unite(ns, l)
 	if c == nil {
-		a.StatusMsg = "Mark two windows or more to unite them: x in window mode, or Shift+click on their titles"
+		a.StatusMsg = "Mark two windows or more to unite them: x in window mode, or Alt+click on their titles"
 		return false
 	}
 	a.wmMarked = nil

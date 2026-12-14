@@ -200,12 +200,19 @@ func TestPanesAreMovedByDraggingTheirTabs(t *testing.T) {
 
 func TestMarkedWindowsAreUnited(t *testing.T) {
 	app, at := threeFiles(t)
-	// Shift+click on the title of the tools and on a tab of the editors marks them.
+	// Alt+click on the title of the tools and on a tab of the editors marks them.
 	tab, _ := app.hitboxOf("wm-focus", "terminal")
-	app.HandleMouse("click", tab.ColStart, tab.Row, true)
+	app.HandleMouse("click", tab.ColStart, tab.Row, true) // Shift+click is the terminal's own
+	app.HandleMouse("release", tab.ColStart, tab.Row, false)
+	if len(app.wmMarked) != 0 {
+		t.Fatal("Shift+click marked a window")
+	}
+	app.FocusPanel("editor") // the click focused the Terminal, which takes the keys
+	app.RenderFrame()
+	app.HandleMouse("alt-click", tab.ColStart, tab.Row, false)
 	app.RenderFrame()
 	tab, _ = app.hitboxOf("wm-focus", app.paneOfFile(at("b.txt")).Pane.ID)
-	app.HandleMouse("click", tab.ColStart, tab.Row, true)
+	app.HandleMouse("alt-click", tab.ColStart, tab.Row, false)
 	if len(app.wmMarked) != 2 || !strings.Contains(StripANSI(app.RenderFrame()), "◉") {
 		t.Fatalf("%d marked", len(app.wmMarked))
 	}

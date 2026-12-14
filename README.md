@@ -277,7 +277,7 @@ the same group, the same place among its tabs, the same share.
 |---|---|
 | `a`, `A` | choose the container above the window, and down again: the next key acts on all of it |
 | `i`, `u` | minimize what is chosen; restore the last minimized |
-| `x`, then `g` | mark windows (or Shift+click their titles), then unite them in a new tabbed container above them, where the first was; `e` changes its layout |
+| `x`, then `g` | mark windows (or Alt+click their titles), then unite them in a new tabbed container above them, where the first was; `e` changes its layout |
 | `f` | float, and tile back in place |
 
 The same are `:wm parent`, `:wm minimize`, `:wm restore`, `:wm mark` and `:wm unite [splith|splitv|stacked]`.
