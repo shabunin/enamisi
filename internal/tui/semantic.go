@@ -152,20 +152,45 @@ func (a *App) refreshC(fp string) {
 	})
 }
 
-// showClangDiagnostics shows what clangd has found wrong with a file.
+// showClangDiagnostics shows what clangd has found wrong with a file. What it found is read, and
+// what the compiler said of the same text looked for, in the background: to look for that, the
+// text is hashed and the directories of the project are read for how the file is built. That
+// was 1 ms of the interface in a file of 10,000 lines each time clangd answered, and 18 ms
+// every two seconds in a project that is not in a repository.
 func (a *App) showClangDiagnostics(fp string) {
-	diags, src, ok := analysis.CDiagnostics(a.ProjectRoot, fp)
-	if buf := a.Buffers[fp]; !ok || buf == nil || !buf.TextIs(src) {
+	if a.Buffers[fp] == nil {
 		return
 	}
-	if a.VetDiagnostics == nil {
-		a.VetDiagnostics = make(map[string]vetResult)
+	if a.clangNews == nil {
+		a.clangNews = make(map[string]uint64)
 	}
-	a.VetDiagnostics[fp] = vetResult{src, diags}
-	if known, ok := analysis.LookupCachedNativeDiagnostics(fp, src); ok && a.Settings.LiveDiagnostics {
-		a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, known))
-		a.Render()
-	}
+	a.clangNews[fp]++
+	seq, root, live := a.clangNews[fp], a.ProjectRoot, a.Settings.LiveDiagnostics
+	a.background("clangd", func() {
+		diags, src, ok := analysis.CDiagnostics(root, fp)
+		if !ok {
+			return
+		}
+		var known []analysis.Diagnostic
+		shown := false
+		if live {
+			known, shown = analysis.LookupCachedNativeDiagnostics(fp, src)
+		}
+		a.PostAsync(func() {
+			// Not what an answer that came before this one found, if this one is the slower.
+			if buf := a.Buffers[fp]; seq != a.clangNews[fp] || buf == nil || !buf.TextIs(src) {
+				return
+			}
+			if a.VetDiagnostics == nil {
+				a.VetDiagnostics = make(map[string]vetResult)
+			}
+			a.VetDiagnostics[fp] = vetResult{src, diags}
+			if shown && a.Settings.LiveDiagnostics {
+				a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, known))
+				a.Render()
+			}
+		})
+	})
 }
 
 func computeSemDecor(sem analysis.Sem, fp, src string) (*semDecor, bool) {

@@ -280,7 +280,8 @@ type App struct {
 	FatalMsg        string // printed after the terminal is restored
 	refreshSeq      uint64
 	goDiagSeq       uint64
-	cSeq            uint64 // counts the questions about C files
+	cSeq            uint64            // counts the questions about C files
+	clangNews       map[string]uint64 // counts, for each file, what clangd has said of it
 	Find            findState
 	found           []PaletteItem // places that g] and g[ go to
 	foundIdx        int           // where they went last, or -1
