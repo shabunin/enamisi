@@ -92,6 +92,11 @@ func (a *App) UseClangd() {
 func (a *App) UseJedi() {
 	analysis.UseJedi()
 	a.jediStarting = false
+	// Jedi is started for the file that is open, now: what a Python file is asked next is
+	// answered by it. The analysis below starts it only a moment after, when typing pauses.
+	if buf := a.ActiveBuffer(); buf != nil && analysis.DetectLang(buf.FilePath) == analysis.LangPython {
+		a.warmPython(buf.FilePath, buf.Content())
+	}
 	a.reanalyzeActive()
 }
 
