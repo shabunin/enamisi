@@ -818,3 +818,66 @@ func TestBackgroundCheckDoesNotReloadThePackages(t *testing.T) {
 		t.Fatalf("internal error: %s", app.StatusMsg)
 	}
 }
+
+// When typing pauses in a large file its lines are joined into one text for the analysis. That
+// is done in the background as well: in a file of 100,000 lines it took 3 to 4.6 ms, for which
+// a key typed just then waited.
+func TestPauseJoinsTheLinesInTheBackground(t *testing.T) {
+	for name, added := range map[string]string{
+		"main.go": "func added() {}",
+		"prog.c":  "int added(void) { return 0; }",
+		"tool.py": "def added(): pass",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			fp := filepath.Join(root, name)
+			kind := strings.TrimPrefix(filepath.Ext(name), ".")
+			if err := os.WriteFile(fp, []byte(typingSource(kind, 400)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\ngo 1.21\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			app := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{Write: func(string) {}}, root)
+			defer app.CloseTerminals()
+			app.OpenFile(fp)
+			heavy(t)
+			analysisPause = time.Hour // the pause of a Go file is made by the test
+			buf := app.ActiveBuffer()
+			app.HandleKey("G")
+			app.HandleKey("o")
+			for _, r := range added {
+				app.HandleKey(string(r))
+			}
+			if buf.ContentJoined() {
+				t.Fatal("a key joined the lines of a file whose analysis waits for a pause")
+			}
+			later := buf.Later() // the copy of the lines that all who ask from now on share
+			if kind == "go" {
+				app.settleWhenPaused(fp, app.analysisSeq)
+				if buf.ContentJoined() {
+					t.Fatal("the pause joined the lines before anything else was done")
+				}
+			}
+			outlined := func() bool {
+				for _, s := range app.Index.ByFile[fp] {
+					if s.Name == "added" {
+						return true
+					}
+				}
+				return false
+			}
+			if !pumpUntil(app, func() bool { return buf.ContentJoined() && outlined() }) {
+				t.Fatalf("the analysis never came: joined %v, outlined %v", buf.ContentJoined(), outlined())
+			}
+			// The buffer joins its lines into a copy of its own. That it has those which were
+			// taken for later tells that it joined nothing: the text came from the background.
+			if &buf.LinesRead()[0] != &later.Lines()[0] {
+				t.Error("the lines were joined between two keys, and not in the background")
+			}
+			if app.panicCount != 0 {
+				t.Fatalf("internal error: %s", app.StatusMsg)
+			}
+		})
+	}
+}

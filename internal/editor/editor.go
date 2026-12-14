@@ -149,6 +149,7 @@ type Buffer struct {
 	spare            []string // a list of lines that nothing holds any more, to be written over
 	joined           string   // Content, as it was last asked for
 	joinedOf         []string // the lines joined holds
+	later            *Later   // a text that was asked for and is joined elsewhere
 }
 
 // NewBuffer initializes an editor buffer from source text.
@@ -230,18 +231,75 @@ func (b *Buffer) Content() string {
 	return b.joined
 }
 
-// TextLater returns what gives the text of the buffer as it is now, to be called on any
-// goroutine, any number of times. Lines that Content has joined cost nothing. Of others only
-// the slice is copied here, a tenth of the work of joining them, and they are joined where the
-// text is asked for: in the background, and not between two keys.
-func (b *Buffer) TextLater() func() string {
+// Later is the text of a buffer as it was at one moment. Its lines are joined where the text
+// is first asked for, which may be on any goroutine.
+type Later struct {
+	lines []string
+	text  func() string
+}
+
+// Text returns the text, joined once.
+func (l *Later) Text() string { return l.text() }
+
+// Lines returns the lines of the text. They are never written to.
+func (l *Later) Lines() []string { return l.lines }
+
+// Later returns the text of the buffer as it is now, to be joined later. Lines that Content
+// has joined cost nothing. Of others only the slice is copied here, a tenth of the work of
+// joining them: in a file of 100,000 lines joining took 3 to 4.6 ms between two keys, each
+// time that typing paused. Asked again of lines that did not change, it answers with the same
+// text, which is joined once for all who asked.
+func (b *Buffer) Later() *Later {
 	if b.ContentJoined() {
 		text := b.joined
-		return func() string { return text }
+		return &Later{lines: b.joinedOf, text: func() string { return text }}
+	}
+	if b.later != nil && SameLines(b.Lines, b.later.lines) {
+		return b.later
 	}
 	lines := slices.Clone(b.Lines)
-	return sync.OnceValue(func() string { return strings.Join(lines, "\n") })
+	b.later = &Later{lines: lines, text: sync.OnceValue(func() string { return strings.Join(lines, "\n") })}
+	return b.later
 }
+
+// Holds tells whether the buffer still has the lines of a text taken earlier. If it has, and
+// that text was joined meanwhile, Content answers with it from now on and joins nothing.
+func (b *Buffer) Holds(l *Later) bool {
+	if !SameLines(b.Lines, l.lines) {
+		return false
+	}
+	if !b.ContentJoined() {
+		b.joined, b.joinedOf = l.Text(), l.lines
+	}
+	b.later = nil
+	return true
+}
+
+// TextIs tells whether text is the text of the buffer, and joins nothing to tell. An answer
+// that comes from the background is of the text it was asked about: to see that the buffer
+// has another by now, its 100,000 lines were joined between two keys, for up to 4 ms.
+func (b *Buffer) TextIs(text string) bool {
+	if b.ContentJoined() {
+		return b.joined == text
+	}
+	for i, line := range b.Lines {
+		if i > 0 {
+			if text == "" || text[0] != '\n' {
+				return false
+			}
+			text = text[1:]
+		}
+		if !strings.HasPrefix(text, line) {
+			return false
+		}
+		text = text[len(line):]
+	}
+	return text == ""
+}
+
+// TextLater returns what gives the text of the buffer as it is now, to be called on any
+// goroutine, any number of times.
+func (b *Buffer) TextLater() func() string { return b.Later().Text }
 
 // ContentJoined tells whether Content would answer with a text that it has already: whether
 // anything has asked for the text of the lines as they are now.

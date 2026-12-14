@@ -342,7 +342,7 @@ func (a *App) checkGoInBackground(fp string, delay time.Duration) {
 			took := time.Since(start)
 			a.PostAsync(func() {
 				a.goCheckTook(path.Dir(fp), took)
-				if seq != a.goDiagSeq || a.readCurrentContent(fp) != src {
+				if seq != a.goDiagSeq || !a.textIs(fp, src) {
 					return
 				}
 				a.Diagnostics[fp] = a.withInspections(fp, a.withCompilerDiags(fp, diags))

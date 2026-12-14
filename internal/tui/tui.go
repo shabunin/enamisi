@@ -541,6 +541,15 @@ func (a *App) readCurrentContent(fp string) string {
 	return raw
 }
 
+// textIs tells whether src is what the file has now, in its buffer if it is open.
+func (a *App) textIs(fp, src string) bool {
+	if buf, ok := a.Buffers[fp]; ok {
+		return buf.TextIs(src)
+	}
+	raw, _ := a.FS.ReadFile(fp)
+	return raw == src
+}
+
 func (a *App) ensureTab(fp string) *editor.Buffer {
 	buf, ok := a.Buffers[fp]
 	if !ok {
@@ -761,29 +770,27 @@ func (a *App) scheduleNativeDiagWarm(buf *editor.Buffer) {
 			if a.nativeDiagSeq != seq || a.Buffers[fp] != buf {
 				return
 			}
-			// The lines are joined here, once, and not at each key for a check that the next
-			// key calls off.
-			src := buf.Content()
-			switch analysis.DetectLang(fp) {
-			case analysis.LangASM:
-				analysis.AsmSyntaxOf(fp, src) // for colors and comments
-			case analysis.LangPython:
-				a.warmPython(fp, src) // if Jedi is not there yet: it is started once
+			// The lines are joined once, and not at each key for a check that the next key
+			// calls off: in the background, where no key waits for it.
+			later := buf.Later()
+			if analysis.DetectLang(fp) == analysis.LangASM {
+				analysis.AsmSyntaxOf(fp, later.Text()) // for colors and comments, which are drawn now
 			}
-			a.background("diagnostics", func() { a.nativeDiagWarm(fp, src, seq) })
+			a.background("diagnostics", func() { a.nativeDiagWarm(fp, later, seq) })
 		})
 	})
 }
 
-func (a *App) nativeDiagWarm(fp, src string, seq uint64) {
+func (a *App) nativeDiagWarm(fp string, later *editor.Later, seq uint64) {
+	src := later.Text()
 	diags := analysis.AnalyzeFile(fp, src)
 	syms := analysis.ExtractFileSymbols(fp, src)
 	targets := analysis.FindRunTargets(fp, src)
 	a.PostAsync(func() {
-		if a.nativeDiagSeq != seq {
-			return
+		if analysis.DetectLang(fp) == analysis.LangPython {
+			a.warmPython(fp, src) // if Jedi is not there yet: it is started once
 		}
-		if a.readCurrentContent(fp) != src {
+		if buf := a.Buffers[fp]; a.nativeDiagSeq != seq || buf == nil || !buf.Holds(later) {
 			return
 		}
 		if a.Settings.LiveDiagnostics {
@@ -1015,14 +1022,15 @@ func (a *App) settleWhenPaused(fp string, seq uint64) {
 		a.Render()
 		return
 	}
-	src := buf.Content()
+	// The lines are joined in the background as well: a key typed just then waited for that.
+	later := buf.Later()
 	a.background("outline", func() {
 		start := time.Now()
-		done := readOffText(fp, src)
+		done := readOffText(fp, later.Text())
 		took := time.Since(start)
 		a.PostAsync(func() {
 			cur := a.Buffers[fp]
-			if seq != a.analysisSeq || a.analysisPending != fp || cur == nil || cur.Content() != src {
+			if seq != a.analysisSeq || a.analysisPending != fp || cur == nil || !cur.Holds(later) {
 				return // typed on, or done already for a command
 			}
 			a.analysisPending = ""

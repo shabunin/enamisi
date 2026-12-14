@@ -265,3 +265,64 @@ func TestJumpShowsWhatFollows(t *testing.T) {
 		}
 	}
 }
+
+// The text of a buffer can be taken to be joined elsewhere: taking it joins nothing, all who
+// take it of the same lines share one text, and the buffer has it for its own once it is told
+// that the text is there, unless it was changed meanwhile.
+func TestTextJoinedLater(t *testing.T) {
+	b := NewBuffer("a.txt", "one\ntwo\nthree")
+	b.Lines[1] = "2" // as a key does: nothing has joined these lines
+	later := b.Later()
+	if b.ContentJoined() {
+		t.Fatal("taking the text for later joined it")
+	}
+	if b.Later() != later {
+		t.Error("the same lines were taken twice")
+	}
+	if got := later.Text(); got != "one\n2\nthree" {
+		t.Fatalf("the text is %q", got)
+	}
+	if !b.Holds(later) || !b.ContentJoined() || b.Content() != "one\n2\nthree" {
+		t.Fatalf("the buffer does not have the text that was joined for it: joined %v, %q", b.ContentJoined(), b.Content())
+	}
+	if again := b.Later(); again.Text() != later.Text() || &again.Lines()[0] != &b.LinesRead()[0] {
+		t.Error("lines that are joined were copied again")
+	}
+
+	b.Lines[0] = "1"
+	old := later
+	later = b.Later()
+	b.Lines = append(b.Lines, "four")
+	if b.Holds(later) || b.Holds(old) || b.ContentJoined() {
+		t.Fatal("a text of other lines was taken for that of the buffer")
+	}
+	if got := later.Text(); got != "1\n2\nthree" {
+		t.Errorf("a text taken earlier changed with the buffer: %q", got)
+	}
+	if got := b.Content(); got != "1\n2\nthree\nfour" {
+		t.Errorf("the buffer has %q", got)
+	}
+}
+
+// Whether a text is that of the buffer is told without joining its lines.
+func TestTextIs(t *testing.T) {
+	b := NewBuffer("a.txt", "one\ntwo\n")
+	b.Lines[1] = "2"
+	for text, want := range map[string]bool{
+		"one\n2\n": true, "one\n2": false, "one\n2\n\n": false, "one\n2\nx": false, "one2\n": false,
+		"one\ntwo\n": false, "": false, "one\n2 \n": false, "\none\n2\n": false,
+	} {
+		if got := b.TextIs(text); got != want {
+			t.Errorf("TextIs(%q) = %v", text, got)
+		}
+	}
+	if b.ContentJoined() {
+		t.Fatal("the lines were joined to compare them")
+	}
+	if text := b.Content(); !b.TextIs(text) || b.TextIs(text+"\n") {
+		t.Error("the text that was joined is not known for that of the buffer")
+	}
+	if e := NewBuffer("e.txt", ""); !e.TextIs("") || e.TextIs("\n") {
+		t.Error("an empty buffer")
+	}
+}

@@ -198,7 +198,7 @@ func (a *App) completeLater(buf *editor.Buffer) {
 				a.Overlay != OverlayNone && a.Overlay != OverlayComplete {
 				return
 			}
-			if buf.Cursor != at || buf.Content() != src {
+			if buf.Cursor != at || !buf.TextIs(src) {
 				// More was typed meanwhile: what is there now is to be completed.
 				if buf.Cursor.Line == at.Line && buf.Cursor.Col > at.Col && identPrefix(buf) != "" && a.Overlay == OverlayNone {
 					a.openCompletions()

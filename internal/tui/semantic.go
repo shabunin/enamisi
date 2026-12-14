@@ -127,10 +127,11 @@ func (a *App) refreshC(fp string) {
 			if seq != a.cSeq || buf == nil {
 				return
 			}
-			sem, src, files := a.sem(), buf.Content(), a.Files
-			sem.Wait = 30 * time.Second
+			later, files := a.semLater(fp), a.Files // the text is joined where no key waits for it
 			warm := !analysis.ClangdReady(a.ProjectRoot)
 			a.background("clangd", func() {
+				sem, src := later()
+				sem.Wait = 30 * time.Second
 				if warm {
 					analysis.WarmC(sem.FS, sem.Root, files)
 				}
@@ -149,7 +150,7 @@ func (a *App) refreshC(fp string) {
 // showClangDiagnostics shows what clangd has found wrong with a file.
 func (a *App) showClangDiagnostics(fp string) {
 	diags, src, ok := analysis.CDiagnostics(a.ProjectRoot, fp)
-	if buf := a.Buffers[fp]; !ok || buf == nil || buf.Content() != src {
+	if buf := a.Buffers[fp]; !ok || buf == nil || !buf.TextIs(src) {
 		return
 	}
 	if a.VetDiagnostics == nil {
@@ -389,7 +390,7 @@ func (a *App) withInspections(fp string, diags []analysis.Diagnostic) []analysis
 	if !ok || len(v.diags) == 0 || !a.Settings.CodeInspections {
 		return diags
 	}
-	if buf := a.Buffers[fp]; buf != nil && buf.Content() != v.src {
+	if buf := a.Buffers[fp]; buf != nil && !buf.TextIs(v.src) {
 		return diags
 	}
 	if analysis.DetectLang(fp) == analysis.LangC {
@@ -479,7 +480,7 @@ func (a *App) askGopls(mode, root, fp, src string, unsaved map[string]string, go
 	a.PostAsync(func() {
 		// It holds for the text it was asked about, whatever was asked since.
 		v, ok := a.VetDiagnostics[fp]
-		if ok && v.src != src || !ok && a.readCurrentContent(fp) != src {
+		if ok && v.src != src || !ok && !a.textIs(fp, src) {
 			return
 		}
 		diags := slices.DeleteFunc(slices.Clone(v.diags), func(d analysis.Diagnostic) bool { return strings.HasPrefix(d.Code, "GOPLS-") })
