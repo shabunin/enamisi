@@ -231,10 +231,16 @@ func (b *Buffer) Content() string {
 	return b.joined
 }
 
-// Later is the text of a buffer as it was at one moment. Its lines are joined where the text
-// is first asked for, which may be on any goroutine.
+// Later is the text of a buffer as it was at one moment. Its lines are put together and joined
+// where they are first asked for, which may be on any goroutine.
 type Later struct {
-	lines []string
+	// The lines are those of an earlier text, but for the ones between its first head and its
+	// last tail lines. A text that is not taken after another has only lines between.
+	was        []string
+	head, tail int
+	between    []string
+
+	lines func() []string
 	text  func() string
 }
 
@@ -242,34 +248,57 @@ type Later struct {
 func (l *Later) Text() string { return l.text() }
 
 // Lines returns the lines of the text. They are never written to.
-func (l *Later) Lines() []string { return l.lines }
+func (l *Later) Lines() []string { return l.lines() }
+
+// has tells whether the text has these lines, without putting its own together.
+func (l *Later) has(lines []string) bool {
+	n := l.head + len(l.between) + l.tail
+	return len(lines) == n && SameLines(lines[:l.head], l.was[:l.head]) &&
+		SameLines(lines[l.head:n-l.tail], l.between) && SameLines(lines[n-l.tail:], l.was[len(l.was)-l.tail:])
+}
 
 // Later returns the text of the buffer as it is now, to be joined later. Lines that Content
-// has joined cost nothing. Of others only the slice is copied here, a tenth of the work of
-// joining them: in a file of 100,000 lines joining took 3 to 4.6 ms between two keys, each
-// time that typing paused. Asked again of lines that did not change, it answers with the same
-// text, which is joined once for all who asked.
+// has joined cost nothing. Of others only what changed is copied here: joining a file of
+// 100,000 lines took 3 to 4.6 ms between two keys, each time that typing paused. Asked again
+// of lines that did not change, it answers with the same text, which is joined once for all
+// who asked.
+//
+// The lines are not copied whole either. A copy of 100,000 of them is 1.6 MB of memory that
+// holds pointers: asked for while the garbage collector is at work, which it often is after a
+// pause, that memory took 3 to 5 ms and once 12 ms. The text that was joined last has nearly
+// all of the lines, the very same strings, so only the lines between what the two share are
+// copied, and the rest is put together from both where the text is joined.
 func (b *Buffer) Later() *Later {
 	if b.ContentJoined() {
-		text := b.joined
-		return &Later{lines: b.joinedOf, text: func() string { return text }}
+		lines, text := b.joinedOf, b.joined
+		return &Later{between: lines, lines: func() []string { return lines }, text: func() string { return text }}
 	}
-	if b.later != nil && SameLines(b.Lines, b.later.lines) {
+	if b.later != nil && b.later.has(b.Lines) {
 		return b.later
 	}
-	lines := slices.Clone(b.Lines)
-	b.later = &Later{lines: lines, text: sync.OnceValue(func() string { return strings.Join(lines, "\n") })}
-	return b.later
+	l := &Later{was: b.joinedOf} // nil if nothing was joined yet: all lines are copied then
+	l.head, l.tail = SameEnds(l.was, b.Lines)
+	l.between = slices.Clone(b.Lines[l.head : len(b.Lines)-l.tail])
+	l.lines = sync.OnceValue(func() []string {
+		if l.head+l.tail == 0 {
+			return l.between
+		}
+		lines := append(make([]string, 0, l.head+len(l.between)+l.tail), l.was[:l.head]...)
+		return append(append(lines, l.between...), l.was[len(l.was)-l.tail:]...)
+	})
+	l.text = sync.OnceValue(func() string { return strings.Join(l.lines(), "\n") })
+	b.later = l
+	return l
 }
 
 // Holds tells whether the buffer still has the lines of a text taken earlier. If it has, and
 // that text was joined meanwhile, Content answers with it from now on and joins nothing.
 func (b *Buffer) Holds(l *Later) bool {
-	if !SameLines(b.Lines, l.lines) {
+	if !l.has(b.Lines) {
 		return false
 	}
 	if !b.ContentJoined() {
-		b.joined, b.joinedOf = l.Text(), l.lines
+		b.joined, b.joinedOf = l.Text(), l.lines()
 	}
 	b.later = nil
 	return true

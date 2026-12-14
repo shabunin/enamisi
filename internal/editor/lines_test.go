@@ -3,7 +3,9 @@ package editor
 import (
 	"fmt"
 	"math/rand"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -301,6 +303,55 @@ func TestTextJoinedLater(t *testing.T) {
 	}
 	if got := b.Content(); got != "1\n2\nthree\nfour" {
 		t.Errorf("the buffer has %q", got)
+	}
+}
+
+// A text taken for later after another copies only the lines between what the two share, and
+// is the text of the buffer all the same, whatever was edited between them.
+func TestTextTakenAfterAnother(t *testing.T) {
+	var src []string
+	for i := 0; i < 100000; i++ {
+		src = append(src, "line "+strconv.Itoa(i))
+	}
+	b := NewBuffer("a.txt", strings.Join(src, "\n"))
+	b.Content()
+	edits := []func(){
+		func() { b.Lines[50000] += "x" },
+		func() { b.Lines = slices.Insert(b.Lines, 50001, "new", "lines") },
+		func() { b.Lines = slices.Delete(b.Lines, 10, 13) },
+		func() { b.Lines[0], b.Lines[len(b.Lines)-1] = "first", "last" },
+		func() { b.Lines = append(b.Lines[:1:1], "only") },
+		func() { b.Lines = []string{""} },
+	}
+	var before *Later
+	for i, edit := range edits {
+		edit()
+		var m0, m1 runtime.MemStats
+		runtime.ReadMemStats(&m0)
+		later := b.Later()
+		runtime.ReadMemStats(&m1)
+		if got := m1.TotalAlloc - m0.TotalAlloc; i < 3 && got > 64<<10 {
+			t.Errorf("edit %d: taking the text of %d lines allocated %d bytes", i, len(b.Lines), got)
+		}
+		want := slices.Clone(b.Lines)
+		b.Lines = append(b.Lines, "typed on") // the buffer goes on, the text taken does not
+		b.Lines = b.Lines[:len(b.Lines)-1]
+		if i%2 == 1 {
+			// As when the answer of the background comes back: the text is the buffer's now.
+			if !slices.Equal(later.Lines(), want) || later.Text() != strings.Join(want, "\n") {
+				t.Fatalf("edit %d: the text taken is not that of the buffer", i)
+			}
+			if !b.Holds(later) || b.Content() != strings.Join(want, "\n") {
+				t.Fatalf("edit %d: the buffer does not hold its own text", i)
+			}
+		} else if before != nil && b.Holds(before) {
+			t.Fatalf("edit %d: the buffer holds a text taken before the edit", i)
+		}
+		// A text that was never joined is what the next is taken after, all the same.
+		before = later
+	}
+	if got := before.Text(); got != "" {
+		t.Errorf("the last text is %q", got)
 	}
 }
 
