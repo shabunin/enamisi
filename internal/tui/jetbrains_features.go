@@ -824,8 +824,13 @@ func (a *App) ShowGitDiff() {
 	if !a.autoSave() {
 		return
 	}
-	diffLines, summary := vcs.GitFileDiff(a.ProjectRoot, a.ActiveFile)
-	a.OutputLines = append([]string{fmt.Sprintf("⎇ Git Diff · %s", path.Base(a.ActiveFile))}, diffLines...)
+	a.showGitDiffOf(a.ActiveFile)
+}
+
+// showGitDiffOf shows in Output how a file differs from what Git has of it.
+func (a *App) showGitDiffOf(fp string) {
+	diffLines, summary := vcs.GitFileDiff(a.ProjectRoot, fp)
+	a.OutputLines = append([]string{fmt.Sprintf("⎇ Git Diff · %s", path.Base(fp))}, diffLines...)
 	a.BottomVisible = true
 	a.BottomTab = "output"
 	a.StatusMsg = summary

@@ -49,9 +49,12 @@ for a block), registers, `.` repeat, macros, counts. No function keys or modifie
 
 **Mouse**: a click puts the cursor, a drag selects, a double click takes a word, the wheel scrolls.
 The right button opens a menu for what it is pressed on: the quick actions on the text, the same
-for a line of the outline or of the problems, and on a file of the sidebar or a tab what is done
-with a file. Rename and Delete there type `:mv old new` or `:rm file` for you to read and run with
-`Enter`; `:mv` and `:rm` can be typed as well.
+for a line of the outline or of the problems, on a file of the sidebar or a tab what is done with
+a file and with its folder, on a row of the Git panel what is done with a change, a branch, a
+commit or a stash, and in the terminal Copy and Paste (what is dragged over there is copied as
+it is). Rename and Delete type `:mv old new` or `:rm file` for you to read and run with `Enter`;
+`:mv` and `:rm` can be typed as well, and take a folder too. A folder that they leave empty is
+removed.
 
 **Find and replace in files** (`Space /`, `Space R`, or `:grep text`) leaves out what `.gitignore` does,
 and looks at unsaved files as they are in the editor. Small letters also find capital ones. `Tab` goes to the next field, such as which files to look in (`*.go, !*_test.go`),
@@ -247,8 +250,10 @@ Slow operations run in the background.
 - Unsaved edits survive a crash or a closed terminal: reopen the file and run `:recover`.
 - Every save is kept in local history (`Space H`): the last 30 of a file, and for a month after
   the file is gone. A file of another branch, or of a drive that is not plugged in, is not gone.
-- `:rm` deletes only a file of the project that is named in full, never a directory, and puts
-  its text into local history first: `:e` that name and `Space H` bring it back.
+- `:rm` deletes only what is named in full and is in the project, and puts the text into local
+  history first: `:e` that name and `Space H` bring it back. A folder with files in it takes
+  `:rm!`, after the line has told how many they are. One with more than 500 files, or with a Git
+  repository in it, is not deleted from here.
 - `u` takes back up to 2,000 changes of a file; `U` or `Ctrl+R` redoes them.
 
 ## Development

@@ -385,8 +385,8 @@ func (a *App) terminalMouse(button, col, row int, press bool) bool {
 		p.selecting = false
 		if p.sel.X0 == p.sel.X1 && p.sel.Y0 == p.sel.Y1 {
 			p.sel = nil
-		} else if text := p.sess.SelectedText(p.off, *p.sel); text != "" && a.CB.CopyClip != nil {
-			a.CB.CopyClip(text)
+		} else if text := p.sess.SelectedText(p.off, *p.sel); text != "" {
+			a.copyText(text) // also where p pastes from in the editor, and Paste here
 			a.StatusMsg = fmt.Sprintf("Copied %d characters", utf8.RuneCountInString(text))
 		}
 		return true
@@ -398,6 +398,10 @@ func (a *App) terminalMouse(button, col, row int, press bool) bool {
 	tab := a.BottomTab
 	a.focusWMNode(a.WM.HitTest(col, row))
 	a.Focus, a.BottomTab = "bottom", tab
+	if button&3 == 2 && !toProgram && !a.isDebugMode() {
+		a.openTerminalMenu(p) // the right button: what is selected stays so
+		return true
+	}
 	p.sel = nil
 	if toProgram {
 		p.dragging = p.sess.Mouse(button, x, y, press)

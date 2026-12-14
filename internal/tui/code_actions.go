@@ -110,6 +110,7 @@ func (a *App) handleCodeActionsKey(raw string) {
 func (a *App) executeCodeAction(act analysis.CodeAction) {
 	if act.Kind == actionKindMenu {
 		if do := a.menuDo[act.ID]; do != nil {
+			a.StatusMsg = "" // not the line that said how the menu is used, if nothing else is told
 			do()
 		}
 		return

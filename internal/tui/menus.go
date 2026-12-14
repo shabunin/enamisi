@@ -5,14 +5,16 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"charm-ide/internal/analysis"
 )
 
 // The right button of the mouse opens a menu for what it is pressed on: on the text the
 // actions for that place, on a file of the sidebar or a tab what is done with a file, on a
-// line of the outline, the problems or a list of places the actions for the place it names.
-// The menus are drawn and run as the actions are.
+// line of the outline, the problems or a list of places the actions for the place it names,
+// on a row of the Git panel what is done with a change, a branch, a commit or a stash, and in
+// the terminal what is done with its text. The menus are drawn and run as the actions are.
 
 // actionKindMenu is the kind of an item of such a menu: what it does is in menuDo, by its ID.
 const actionKindMenu analysis.CodeActionKind = "menu"
@@ -68,7 +70,7 @@ func (a *App) openFileMenu(fp string, tab bool) {
 		menuItem{"Edit", "Delete…", "Types :rm — Enter deletes the file, Esc leaves it", func() {
 			a.openCommandLine("rm " + word)
 		}},
-		menuItem{"Edit", "New file beside it…", "Types :e " + dir, func() {
+		menuItem{"Edit", "New file beside it…", "Types :e " + dir + " — a name with / makes a folder", func() {
 			a.openCommandLine("e " + dir)
 		}},
 		menuItem{"Edit", "Copy its path", rel, func() {
@@ -76,8 +78,159 @@ func (a *App) openFileMenu(fp string, tab bool) {
 			a.StatusMsg = "Copied " + rel
 		}},
 	)
+	if !tab && dir != "" {
+		// The list has files and no folders: what is done with a folder is asked on a file of it.
+		folder := quoteArg(strings.TrimSuffix(dir, "/"))
+		items = append(items,
+			menuItem{"Folder", "Rename or move its folder…", "Types :mv " + folder + " — change the new name, then Enter", func() {
+				a.openCommandLine("mv " + folder + " " + folder)
+			}},
+			menuItem{"Folder", "Delete its folder…", "Types :rm " + folder + " — Enter tells how many files it holds", func() {
+				a.openCommandLine("rm " + folder)
+			}},
+		)
+	}
 	a.showInExplorer(fp)
 	a.openMenu("file "+rel, items)
+}
+
+// openGitMenu shows what can be done with a row of the Git panel, which it selects, so that
+// the panel shows what the row is of. What cannot be taken back asks first, as its button
+// does. Git may tell the panel other rows while the menu is open: what is picked is done with
+// the row that the menu was opened on, wherever it is by then, or not at all.
+func (a *App) openGitMenu(idx int) bool {
+	if idx < 0 || idx >= a.gitCurrentListLen() {
+		return false
+	}
+	a.Focus, a.SidebarTab = "git", "git"
+	a.Git.Idx, a.Git.HunkIdx = idx, 0
+	a.refreshGitPreview()
+	tab := a.Git.Tab
+	// on runs what is picked for the row that has the name the menu was opened on.
+	on := func(name string, nameOf func(i int) string, do func(i int)) func() {
+		return func() {
+			if a.Git.Tab == tab {
+				for i := 0; i < a.gitCurrentListLen(); i++ {
+					if nameOf(i) == name {
+						a.Git.Idx = i
+						do(i)
+						return
+					}
+				}
+			}
+			a.StatusMsg = name + " is not in the list any more"
+		}
+	}
+	copyIt := func(what, text string) menuItem {
+		return menuItem{"Edit", "Copy its " + what, text, func() {
+			a.copyText(text)
+			a.StatusMsg = "Copied " + text
+		}}
+	}
+	var items []menuItem
+	summary := ""
+	switch tab {
+	case gitTabChanges:
+		f := a.Git.Status.Files[idx]
+		summary = "change " + f.RelPath
+		row := func(do func(i int)) func() {
+			return on(f.RelPath, func(i int) string { return a.Git.Status.Files[i].RelPath }, do)
+		}
+		stage := "Unstage"
+		if f.Unstaged || f.Untracked {
+			stage = "Stage"
+		}
+		items = append(items, menuItem{"Git", stage, "", row(a.gitToggleStageAt)})
+		if a.FS.Exists(f.AbsPath) {
+			items = append(items, menuItem{"Nav", "Open the file", "", row(func(int) { a.gitActionOpenSelectedFile() })})
+		}
+		if !f.Untracked {
+			items = append(items, menuItem{"Nav", "Show its diff in Output", "", row(func(int) { a.showGitDiffOf(f.AbsPath) })})
+		}
+		if f.Unstaged || f.Untracked {
+			discard := "Discard its changes…"
+			if f.Untracked {
+				discard = "Delete it…" // Git has no version of it to go back to
+			}
+			items = append(items, menuItem{"Git", discard, "Asks first", row(func(int) {
+				a.Git.PromptMode, a.Git.PromptInput, a.Git.LastError = "discard", "", ""
+			})})
+		}
+		items = append(items, copyIt("path", f.RelPath))
+	case gitTabBranches:
+		b := a.Git.Branches[idx]
+		summary = "branch " + b.Name
+		row := func(do func(i int)) func() {
+			return on(b.Name, func(i int) string { return a.Git.Branches[i].Name }, do)
+		}
+		if !b.Current {
+			items = append(items,
+				menuItem{"Git", "Check out", "", row(a.gitActionCheckoutBranchAt)},
+				menuItem{"Git", "Delete…", "Asks first", row(func(int) { a.gitActionDeleteSelected() })})
+		}
+		items = append(items, copyIt("name", b.Name))
+	case gitTabLog:
+		c := a.Git.Commits[idx]
+		summary = "commit " + c.Hash
+		items = append(items, copyIt("hash", c.Hash), copyIt("subject", c.Subject))
+	case gitTabStash:
+		st := a.Git.Stashes[idx]
+		summary = "stash " + st.Ref
+		row := func(do func(i int)) func() {
+			return on(st.Ref, func(i int) string { return a.Git.Stashes[i].Ref }, do)
+		}
+		items = append(items,
+			menuItem{"Git", "Apply", "Keeps the stash", row(func(int) { a.gitActionStash("apply") })},
+			menuItem{"Git", "Pop", "Applies the stash and drops it", row(func(int) { a.gitActionStash("pop") })},
+			menuItem{"Git", "Drop…", "Asks first", row(func(int) { a.gitActionDeleteSelected() })},
+			copyIt("name", st.Ref))
+	default:
+		return false
+	}
+	a.openMenu(summary, items)
+	return true
+}
+
+// openTerminalMenu shows what can be done with the text of the terminal or of the program in
+// Output. What is dragged over is copied when the button is let go, and stays chosen here.
+func (a *App) openTerminalMenu(p *termPane) {
+	var items []menuItem
+	if p.sel != nil && (p.sel.X0 != p.sel.X1 || p.sel.Y0 != p.sel.Y1) {
+		if text := p.sess.SelectedText(p.off, *p.sel); text != "" {
+			items = append(items, menuItem{"Edit", "Copy what is selected", firstLine(text), func() {
+				a.copyText(text)
+				a.StatusMsg = fmt.Sprintf("Copied %d characters", utf8.RuneCountInString(text))
+			}})
+		}
+	}
+	if clip := a.Clipboard; clip != "" && p.live() {
+		items = append(items, menuItem{"Edit", "Paste", firstLine(clip), func() {
+			p.off, p.sel = 0, nil
+			p.sess.Paste(clip)
+		}})
+	}
+	items = append(items, menuItem{"Edit", "Copy all of its text", "", func() {
+		text := strings.TrimRight(strings.Join(p.sess.Text(false), "\n"), "\n")
+		a.copyText(text)
+		a.StatusMsg = fmt.Sprintf("Copied %d lines", strings.Count(text, "\n")+1)
+	}})
+	what := "the terminal"
+	if a.BottomTab == "output" {
+		what = "the output"
+	}
+	a.openMenu(what, items)
+}
+
+// firstLine is the start of a text, for the line of a menu that says what the text is.
+func firstLine(text string) string {
+	line, _, more := strings.Cut(strings.TrimSpace(text), "\n")
+	if r := []rune(line); len(r) > 40 {
+		line, more = string(r[:40]), true
+	}
+	if more {
+		line += "…"
+	}
+	return line
 }
 
 // copyText puts a text where what is yanked goes: the unnamed register and the clipboard.
@@ -97,6 +250,8 @@ func (a *App) menuOf(hb Hitbox) bool {
 		a.openFileMenu(hb.Payload, false)
 	case "tab":
 		a.openFileMenu(hb.Payload, true)
+	case "git-select", "git-toggle-stage", "git-discard", "git-checkout":
+		return a.openGitMenu(hb.Line)
 	case "outline", "problem", "goto":
 		// These name a place in the text: the menu is that of the place, once it is shown.
 		a.executeHitbox(hb)
