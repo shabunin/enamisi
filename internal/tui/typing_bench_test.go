@@ -40,6 +40,33 @@ func typingSource(kind string, lines int) string {
 	return b.String()
 }
 
+// typingBusy is the longest that the interface was busy with one answer of the background
+// between the keys of openForTyping. A key typed at that moment waits that long.
+var typingBusy time.Duration
+
+// useEngines has clangd or Jedi answer for a C or a Python file, if it is installed, as in a
+// session, and waits until it is up: pump handles what the background sends back, for a time.
+// Without them the keys of these files are measured with nothing to wait for. It returns what
+// stops the program, and whether it answers.
+func useEngines(app *App, kind string, pump func(time.Duration)) (stop func(), on bool) {
+	switch kind {
+	case "c":
+		app.UseClangd()
+		_, missing := exec.LookPath("clangd")
+		for end := time.Now().Add(10 * time.Second); missing == nil && !analysis.ClangdReady(app.ProjectRoot) && time.Now().Before(end); {
+			pump(50 * time.Millisecond) // it is started a moment after the file is looked at
+		}
+		return analysis.StopClangd, analysis.ClangdReady(app.ProjectRoot)
+	case "py":
+		app.UseJedi()
+		for end := time.Now().Add(10 * time.Second); app.jediStarting && time.Now().Before(end); {
+			pump(50 * time.Millisecond)
+		}
+		return analysis.StopJedi, analysis.JediReady()
+	}
+	return func() {}, false
+}
+
 // openForTyping opens a file of a kind and a size with the cursor on a new line in its middle,
 // and gives what types the next key there and tells how long the key took.
 func openForTyping(b *testing.B, kind string, lines int) (*App, func(i int) time.Duration) {
@@ -80,7 +107,9 @@ func openForTypingIn(b *testing.B, kind string, lines int, tracked bool) (*App, 
 		for {
 			select {
 			case fn := <-app.Events:
+				start := time.Now()
 				fn()
+				typingBusy = max(typingBusy, time.Since(start))
 			default:
 				return
 			}
@@ -190,17 +219,39 @@ func BenchmarkTypingBySize(b *testing.B) {
 		for _, lines := range sizes {
 			b.Run(fmt.Sprintf("%s/%d", kind, lines), func(b *testing.B) {
 				app, key := openForTyping(b, kind, lines)
+				native := kind == "c" || kind == "py"
+				pump := func(d time.Duration) { // what the background and the timers send back
+					for end := time.Now().Add(d); time.Now().Before(end); {
+						select {
+						case fn := <-app.Events:
+							start := time.Now()
+							fn()
+							typingBusy = max(typingBusy, time.Since(start))
+						case <-time.After(time.Millisecond):
+						}
+					}
+				}
+				stop, engine := useEngines(app, kind, pump)
+				defer stop()
 				// The first keys find out how heavy the file is, as in a session.
 				var first time.Duration
 				for i := 0; i < 16; i++ {
 					first = max(first, key(i))
 				}
 				took := make([]time.Duration, 0, b.N)
+				typingBusy = 0
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
 					took = append(took, key(i))
+					// A C or a Python file is looked at a moment after a key, and clangd and Jedi
+					// are asked then. Keys that come one right after the other call all of that
+					// off: every tenth waits, so that these keys are typed while it is done.
+					if native && i%10 == 9 {
+						pump(70 * time.Millisecond)
+					}
 				}
 				b.StopTimer()
+				event := typingBusy
 				// A key that adds a line moves what is known of the lines below it.
 				var newline []time.Duration
 				for i := 0; i < 15; i++ {
@@ -215,7 +266,6 @@ func BenchmarkTypingBySize(b *testing.B) {
 				// A C or Python file has nothing put off that way: its text is joined and
 				// handed to the background a moment after the last key, which is timed as well.
 				var firstPause, pause, command time.Duration
-				native := kind == "c" || kind == "py"
 				for round := 0; round < 2 && (app.analysisPending != "" || native); round++ {
 					firstPause, pause = max(firstPause, pause), 0
 					start := time.Now()
@@ -264,6 +314,12 @@ func BenchmarkTypingBySize(b *testing.B) {
 				b.ReportMetric(us(pause), "pause-µs")
 				b.ReportMetric(us(move), "move-µs")
 				b.ReportMetric(us(command), "command-µs")
+				if native {
+					// event is the longest that an answer of the background kept the interface
+					// between the keys, and engine whether clangd or Jedi gave such answers.
+					b.ReportMetric(us(event), "event-µs")
+					b.ReportMetric(map[bool]float64{true: 1}[engine], "engine")
+				}
 				b.ReportMetric(0, "ns/op")
 				app.StopStatusTicker()
 				app.CloseTerminals()
@@ -291,16 +347,6 @@ func BenchmarkTypingInACall(b *testing.B) {
 			app, _ := openForTyping(b, c.kind, c.lines)
 			defer app.CloseTerminals()
 			defer app.StopStatusTicker()
-			// As in a session: clangd and Jedi answer for C and Python, if they are installed.
-			// Without them the keys of these files were measured with nothing to wait for.
-			switch c.kind {
-			case "c":
-				app.UseClangd()
-				defer analysis.StopClangd()
-			case "py":
-				app.UseJedi()
-				defer analysis.StopJedi()
-			}
 			var busy time.Duration
 			settle := func(d time.Duration) { // what the background and the timers send back
 				for end := time.Now().Add(d); time.Now().Before(end); {
@@ -333,12 +379,9 @@ func BenchmarkTypingInACall(b *testing.B) {
 			}
 			buf.Cursor = editor.Pos{Line: at}
 			app.HandleKey("O")
-			settle(400 * time.Millisecond) // the file is found heavy or not, as in a session
-			_, clangd := exec.LookPath("clangd")
-			for end := time.Now().Add(10 * time.Second); time.Now().Before(end) &&
-				(c.kind == "py" && app.jediStarting || c.kind == "c" && clangd == nil && !analysis.ClangdReady(app.ProjectRoot)); {
-				settle(50 * time.Millisecond) // until the other program is up
-			}
+			settle(400 * time.Millisecond)             // the file is found heavy or not, as in a session
+			stop, _ := useEngines(app, c.kind, settle) // clangd or Jedi, as in a session
+			defer stop()
 			var plain, call []time.Duration
 			busy = 0
 			for i := 0; i < 60; i++ {
