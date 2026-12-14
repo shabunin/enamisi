@@ -244,3 +244,24 @@ func TestUndoAndRedoCopyNoFile(t *testing.T) {
 		}
 	}
 }
+
+// After a jump the line jumped to is shown with what follows it, not on the last row.
+func TestJumpShowsWhatFollows(t *testing.T) {
+	b := NewBuffer("a.txt", strings.Repeat("line\n", 99))
+	for _, c := range []struct{ top, cursor, want int }{
+		{0, 5, 0},    // in view: the view stays
+		{0, 19, 0},   // on its last row
+		{0, 20, 14},  // just below it: a third of the way down
+		{40, 39, 33}, // just above it
+		{0, 70, 64},
+		{50, 0, 0},
+		{0, 99, 80}, // the end of the file fills the view
+		{0, 85, 79},
+		{0, 95, 80},
+	} {
+		b.ScrollTop, b.Cursor = c.top, Pos{Line: c.cursor}
+		if b.EnsureVisible(20); b.ScrollTop != c.want {
+			t.Errorf("from %d, a jump to line %d shows from %d, want %d", c.top, c.cursor, b.ScrollTop, c.want)
+		}
+	}
+}

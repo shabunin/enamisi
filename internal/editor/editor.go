@@ -305,9 +305,18 @@ func StepColRight(line string, col, count int) int {
 	return col
 }
 
-// EnsureVisible adjusts ScrollTop so Cursor.Line is visible inside viewportHeight.
+// EnsureVisible shows the cursor after a jump: to a declaration, a problem, a match, the line a
+// program stopped at. Where the cursor is in view the view stays. Where it is not, its line is
+// put a third of the way down, with what follows it below: the view used to move only as far
+// as it had to, which left a function jumped to on the last row, and none of it to be seen.
+// Moving the cursor with keys scrolls line by line, with EnsureVisibleWithMargin.
 func (b *Buffer) EnsureVisible(viewportHeight int) {
-	b.EnsureVisibleWithMargin(viewportHeight, 0)
+	viewportHeight = max(1, viewportHeight)
+	if b.ScrollTop >= 0 && slices.Contains(b.VisibleLines(b.ScrollTop, viewportHeight), b.Cursor.Line) {
+		return
+	}
+	b.ScrollTop = b.NextVisible(b.Cursor.Line, -(viewportHeight / 3)) // a closed fold counts as a line
+	b.ScrollTop = max(0, min(b.ScrollTop, len(b.Lines)-viewportHeight))
 }
 
 // EnsureVisibleWithMargin adjusts ScrollTop keeping up to scrollOff context lines above and below Cursor.Line.

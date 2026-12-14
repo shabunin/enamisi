@@ -330,7 +330,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 	}
 
 	if buf != nil {
-		buf.EnsureVisible(a.editorViewportHeight())
+		a.ensureBufVisible(buf) // the keys above move the cursor line by line
 		a.syncActiveWindowFromBuffer()
 	}
 }
