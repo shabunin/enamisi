@@ -36,7 +36,7 @@ func (a *App) EnterDebugMode(targetName string) {
 	if buf := a.ActiveBuffer(); buf != nil {
 		buf.Anchor = nil
 	}
-	a.StatusMsg = "DEBUG MODE (read-only) — n:Next · s:Step · o:Out · c:Cont · C:ToCursor · r:Back · b:Brk · m:SetVar · W:Watch · u/d:Stack · p:Print · x:Stop · Hold q:Normal"
+	a.StatusMsg = "DEBUG mode (read-only)"
 }
 
 // ExitDebugMode leaves read-only DEBUG mode back to NORMAL editing mode.
@@ -255,7 +255,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			a.Debug.ActiveSubView = "vars"
 			a.Focus = "bottom"
 			a.ensureDebugVarVisible()
-			a.StatusMsg = "Variables list — ↑/↓ select · Enter/→ expand · ← parent · m set · w watch · > console · Esc editor"
+			a.StatusMsg = "Variables"
 		}
 	case "t": // threads / goroutines subview
 		if a.Debug != nil {

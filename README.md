@@ -257,6 +257,14 @@ build and start the program that the file belongs to, and `:target` chooses anot
 **Git** (`Space G`): stage files or single hunks, commit, branches, log, stashes, push and pull.
 Slow operations run in the background.
 
+### Keys in popups
+
+The keys are told in popups, as the menus of `Space` and `g` are, and not in the status bar:
+those of window mode and of DEBUG mode for as long as you are in them, and those of a panel
+(Project, Outline, Git, Problems, Tests, Profiler, Output, Debugger, Tasks, Terminal) when it is
+given the focus, until the next key. `F1` hides them, or tells them again. Dialogs tell their
+keys on their bottom line.
+
 ### Your own shortcuts
 
 Every key can be given another, or taken away, in `~/.config/charm-ide/keys.json` (beside
@@ -282,7 +290,7 @@ in Vim: `<C-x>`, `<A-x>`, `<S-Tab>`, `<Space>`, `<CR>`, `<Esc>`, `<BS>`, `<Del>`
 second for the rest, and their menu is shown meanwhile. The menus of keys (`Space`, `g`,
 `Space l`) show your shortcuts in them, their keys in blue: one that goes on from the menu's
 keys (`<Space>z`), and after a key of the editor yours that do the same (`Find File  <C-p>`).
-Window mode tells yours first, in the line at the bottom. Where keys are text (a prompt, the character after `r` or `t`, a
+The popups of window mode, DEBUG mode and the panels have yours too. Where keys are text (a prompt, the character after `r` or `t`, a
 register) no shortcut takes them. A project cannot give keys of its own: what a key runs is
 yours to say.
 

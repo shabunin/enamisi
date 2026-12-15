@@ -38,7 +38,7 @@ func (a *App) openMenu(summary string, items []menuItem) {
 	a.CodeActionCtx = ctx
 	a.CodeActionIdx = 0
 	a.Overlay = OverlayCodeActions
-	a.StatusMsg = fmt.Sprintf("Menu of %s — 1-9 / j/k / Enter · Esc close", summary)
+	a.StatusMsg = fmt.Sprintf("Menu of %s", summary)
 }
 
 // openFileMenu shows what can be done with a file. Renaming and deleting type their command

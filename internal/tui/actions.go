@@ -319,7 +319,7 @@ func (a *App) startDebugger(targetName string, attach int) {
 				}
 			}()
 			langTag := analysis.LangBadge(analysis.DetectLang(entryFile))
-			a.StatusMsg = fmt.Sprintf("◆ DEBUG [%s via %s] (%s) — n:Next · s:Step · o:Out · c:Cont · C:ToCursor · r:Back · b:Brk · m:SetVar · W:Watch · u/d:Stack · p:Print · x:Stop", langTag, a.Debug.BackendName, targetName)
+			a.StatusMsg = fmt.Sprintf("◆ DEBUG [%s via %s] (%s)", langTag, a.Debug.BackendName, targetName)
 		}
 	})
 }

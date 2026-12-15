@@ -312,7 +312,7 @@ func (a *App) moveMarks(file string, before, now []string) {
 func (a *App) OpenBreakpointsOverlay() {
 	a.OverlayIdx = 0
 	a.Overlay = OverlayBreakpoints
-	a.StatusMsg = fmt.Sprintf("Breakpoints (%d) — j/k move · Enter jump · Space off/on · d remove · D remove all", len(a.breakpointList()))
+	a.StatusMsg = fmt.Sprintf("Breakpoints (%d)", len(a.breakpointList()))
 }
 
 func (a *App) handleBreakpointsKey(raw string) {

@@ -461,7 +461,7 @@ func (a *App) OpenBgTasks() {
 	} else {
 		a.Focus = "tasks"
 	}
-	a.StatusMsg = "Tasks pane — j/k select · x stop · Space w window · q close"
+	a.StatusMsg = "Tasks"
 }
 
 // WaitForBgJobs drains app.Events until all running background jobs complete or timeout expires.

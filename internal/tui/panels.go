@@ -243,7 +243,7 @@ func (a *App) FocusPanel(target string) {
 		a.SidebarTab = "project"
 		a.Focus = "explorer"
 		a.ensureExplorerVisible()
-		a.StatusMsg = "Explorer · Enter open · s outline · Esc editor"
+		a.StatusMsg = "Explorer"
 	case "outline", "symbols":
 		a.ZenMode = false
 		if a.MaximizedPanel != "" && a.MaximizedPanel != "explorer" {
@@ -253,7 +253,7 @@ func (a *App) FocusPanel(target string) {
 		a.SidebarTab = "project"
 		a.Focus = "outline"
 		a.ensureOutlineVisible()
-		a.StatusMsg = "Outline · Enter jump · s files · Esc editor"
+		a.StatusMsg = "Outline"
 	case "git", "vcs", "scm":
 		a.OpenGitPanel(a.Git.Tab)
 	case "editor", "code":
@@ -272,7 +272,7 @@ func (a *App) FocusPanel(target string) {
 		}
 		a.BottomVisible = true
 		a.Focus = "bottom"
-		a.StatusMsg = fmt.Sprintf("%s · [/] tabs · Esc editor", strings.ToUpper(a.BottomTab))
+		a.StatusMsg = a.panelTitle(a.BottomTab)
 	case "problems", "diagnostics", "errors":
 		a.ZenMode = false
 		if a.MaximizedPanel != "" && a.MaximizedPanel != "bottom" {
@@ -282,7 +282,7 @@ func (a *App) FocusPanel(target string) {
 		a.BottomTab = "problems"
 		a.Focus = "bottom"
 		a.ensureProblemsVisible()
-		a.StatusMsg = fmt.Sprintf("Problems (%d) · Enter jump · Esc editor", a.problemCount())
+		a.StatusMsg = fmt.Sprintf("Problems (%d)", a.problemCount())
 	case "tests", "test", "bench", "race":
 		a.ZenMode = false
 		if a.MaximizedPanel != "" && a.MaximizedPanel != "bottom" {
@@ -319,7 +319,7 @@ func (a *App) FocusPanel(target string) {
 		a.BottomTab = "terminal"
 		a.Focus = "bottom"
 		a.ensureTerminal()
-		a.StatusMsg = `Terminal · Ctrl+\ editor`
+		a.StatusMsg = "Terminal"
 	case "output":
 		a.ZenMode = false
 		if a.MaximizedPanel != "" && a.MaximizedPanel != "bottom" {
@@ -328,7 +328,7 @@ func (a *App) FocusPanel(target string) {
 		a.BottomVisible = true
 		a.BottomTab = "output"
 		a.Focus = "bottom"
-		a.StatusMsg = "Output · [/] tabs · Esc editor"
+		a.StatusMsg = "Output"
 	case "tasks", "jobs":
 		a.ZenMode = false
 		if a.MaximizedPanel != "" && a.MaximizedPanel != "tasks" {
@@ -336,7 +336,7 @@ func (a *App) FocusPanel(target string) {
 		}
 		a.TasksOpen = true
 		a.Focus = "tasks"
-		a.StatusMsg = "Tasks · x stop · q close"
+		a.StatusMsg = "Tasks"
 	default:
 		a.StatusMsg = "Usage: :focus <explorer|outline|editor|problems|tests|debugger|profiler|terminal|output|tasks>"
 	}
@@ -669,7 +669,7 @@ func (a *App) cycleBottomTab(delta int) {
 		return
 	}
 	a.focusWMNode(next)
-	a.StatusMsg = fmt.Sprintf("%s · [/] tabs · Esc editor", strings.ToUpper(a.paneLabel(next)))
+	a.StatusMsg = a.paneLabel(next)
 }
 
 func (a *App) openSelectedDiagnostic(keepFocus bool) {

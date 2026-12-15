@@ -161,6 +161,8 @@ func (a *App) RenderFrame() string {
 		out.WriteString(a.renderHelixHintWindow())
 	} else if title, hints := a.pendingHints(); len(hints) > 0 {
 		out.WriteString(a.renderKeyHints(title, hints))
+	} else if title, hints := a.placeKeysShown(); len(hints) > 0 {
+		out.WriteString(a.renderKeyHintsIn(title, hints, 8)) // low, in columns: it stays a while
 	} else if a.Vim != nil && a.Vim.PendingReg {
 		out.WriteString(a.renderVimRegisterHintWindow())
 	}
@@ -175,7 +177,7 @@ func (a *App) Render() {
 	a.keepFolds()
 	a.keepBreakpoints()
 	hasOverlay := a.Overlay != OverlayNone || a.HelixLeader != "" || (a.Vim != nil && a.Vim.PendingReg) || a.gitPromptWindowed() ||
-		(len(a.keyPending) > 0 && a.pendingHintsShown())
+		(len(a.keyPending) > 0 && a.pendingHintsShown()) || a.placeKeysOn()
 	if !a.ZenMode && !hasOverlay {
 		a.Hitboxes = a.Hitboxes[:0]
 		a.hidePanes()
@@ -1479,27 +1481,7 @@ func (a *App) renderStatusBar() string {
 	_ = undoInfo
 	activeTasks := a.ActiveTaskCount()
 	var right string
-	if mode == editor.VimWindow {
-		// The user's own keys first, and as many of the editor's as there is room for.
-		yours := a.yourKeysHint("window")
-		extra := VisibleWidth(yours)
-		if a.Cols >= 150+extra {
-			right = "\x1b[38;5;81mh/j/k/l\x1b[38;5;248m:Focus  \x1b[38;5;81mH/J/K/L\x1b[38;5;248m:Move  \x1b[38;5;81m+/-\x1b[38;5;248m:Resize  \x1b[38;5;81mv/s\x1b[38;5;248m:Split  \x1b[38;5;81mf\x1b[38;5;248m:Float  \x1b[38;5;81mm\x1b[38;5;248m:Max  \x1b[38;5;81mi/u\x1b[38;5;248m:Min/Restore  \x1b[38;5;81ma\x1b[38;5;248m:Parent  \x1b[38;5;81mx\x1b[38;5;248m:Mark  \x1b[38;5;81mg\x1b[38;5;248m:Unite  \x1b[38;5;81mq\x1b[38;5;248m:Close  \x1b[38;5;252mEsc:Done\x1b[0m "
-		} else if a.Cols >= 106+extra {
-			right = "\x1b[38;5;81mh/j/k/l\x1b[38;5;248m:Focus  \x1b[38;5;81mH/J/K/L\x1b[38;5;248m:Move  \x1b[38;5;81mf\x1b[38;5;248m:Float  \x1b[38;5;81mi\x1b[38;5;248m:Min  \x1b[38;5;81ma\x1b[38;5;248m:Parent  \x1b[38;5;81mx\x1b[38;5;248m:Mark  \x1b[38;5;81mg\x1b[38;5;248m:Unite  \x1b[38;5;81mq\x1b[38;5;248m:Close  \x1b[38;5;252mEsc:Done\x1b[0m "
-		} else {
-			right = "\x1b[38;5;81mhjkl\x1b[38;5;248m:Focus \x1b[38;5;81mHJKL\x1b[38;5;248m:Move \x1b[38;5;81m+/-\x1b[38;5;248m:Size \x1b[38;5;81mv/s\x1b[38;5;248m:Split \x1b[38;5;81mq\x1b[38;5;248m:Close \x1b[38;5;252mEsc:Done\x1b[0m "
-		}
-		right = yours + right
-	} else if mode == editor.VimDebug && activeTasks == 0 {
-		if a.Cols >= 122 {
-			tasksCluster := a.renderBgJobsStatusBadge(a.Rows-1, a.Cols-1)
-			sysChip := a.renderSysStatsChip(true)
-			right = fmt.Sprintf("\x1b[38;5;214m%s\x1b[0m  %s  \x1b[38;5;250mn:Next s:Step o:Out c:Cont b:Brk p:Print x:Stop\x1b[0m %s ", posInfo, sysChip, tasksCluster)
-		} else {
-			right = fmt.Sprintf("\x1b[38;5;214m%s\x1b[0m  \x1b[38;5;250mn:Next s:Step o:Out c:Cont r:Back b:Brk u/d:Stack p:Print x:Stop\x1b[0m ", posInfo)
-		}
-	} else {
+	{ // the keys of window and DEBUG mode are in a popup (keyhelp.go)
 		tasksCluster := a.renderBgJobsStatusBadge(a.Rows-1, a.Cols-1)
 		sysChip := a.renderSysStatsChip(a.Cols < 112 || activeTasks > 0)
 		if activeTasks > 0 {
@@ -2046,6 +2028,11 @@ func (a *App) renderHelixHintWindow() string {
 // renderKeyHints draws a menu of keys: the keys of the user's own shortcuts in blue, and after
 // a key of the editor the user's keys that do the same.
 func (a *App) renderKeyHints(title string, hints []keyHint) string {
+	return a.renderKeyHintsIn(title, hints, 0)
+}
+
+// renderKeyHintsIn is renderKeyHints in rows at most, if rows is more than 0.
+func (a *App) renderKeyHintsIn(title string, hints []keyHint, rows int) string {
 	keyW := 3
 	for _, h := range hints {
 		keyW = maxInt(keyW, VisibleWidth(h.Key))
@@ -2060,15 +2047,21 @@ func (a *App) renderKeyHints(title string, hints []keyHint) string {
 	// As many columns as it takes to show every key: a list that is cut at the bottom hides
 	// the keys below, and the menu is there to tell them.
 	maxRows := maxInt(2, a.Rows-7) // no dialog is lower than two rows within its frame
+	widest := 0
+	for _, h := range hints {
+		widest = maxInt(widest, VisibleWidth(label(h))+keyW+3)
+	}
+	room := maxInt(1, a.Cols-6-2)
+	if rows > 0 {
+		// Low, but taller rather than with its labels cut, if the screen is not as wide.
+		rows = maxInt(rows, (len(hints)+maxInt(1, room/maxInt(1, widest))-1)/maxInt(1, room/maxInt(1, widest)))
+		maxRows = minInt(maxRows, rows)
+	}
 	cols := (len(hints) + maxRows - 1) / maxRows
 	w := minInt(56, a.Cols-6)
 	cellW := w - 2
 	if cols > 1 {
-		cellW = 0
-		for _, h := range hints {
-			cellW = maxInt(cellW, VisibleWidth(label(h))+keyW+3)
-		}
-		room := maxInt(1, a.Cols-6-2)
+		cellW = widest
 		if cols*cellW > room {
 			cellW = maxInt(14, room/cols) // labels are cut before keys are left out
 			cols = maxInt(1, minInt(cols, room/cellW))

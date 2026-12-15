@@ -198,7 +198,7 @@ func (a *App) OpenGitPanel(initialTab int) {
 	} else if !a.Git.Status.InRepo {
 		a.StatusMsg = "Not a Git repo — click [git init] or press I in the Git panel"
 	} else {
-		a.StatusMsg = fmt.Sprintf("Git Panel (%s · +%d staged · ~%d unstaged) — click checkboxes/buttons, m max, +/- resize, Esc editor",
+		a.StatusMsg = fmt.Sprintf("Git Panel (%s · +%d staged · ~%d unstaged) ",
 			a.Git.Status.Branch, a.Git.Status.StagedCount(), a.Git.Status.UnstagedCount())
 	}
 }

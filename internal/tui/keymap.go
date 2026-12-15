@@ -291,11 +291,18 @@ type keyHint struct {
 
 // menuHints are the keys that go on from keys pressed: those of the editor's own menu, if the
 // keys open one, with the user's shortcuts in them; title says what the menu is.
-func (a *App) menuHints(prefix []string, mode string) (title string, hints []keyHint) {
+func (a *App) menuHints(prefix []string, mode string) (string, []keyHint) {
 	title, builtin := builtinMenu(leaderOf(prefix))
 	if title == "" {
 		title = "KEYS " + config.FormatKeys(prefix)
 	}
+	return a.mergeHints(title, builtin, prefix, mode)
+}
+
+// mergeHints are the editor's own keys that go on from prefix, with the user's shortcuts of a
+// mode that do so in them.
+func (a *App) mergeHints(title string, builtin []editor.HelixHint, prefix []string, mode string) (string, []keyHint) {
+	var hints []keyHint
 	bs := a.bindingsOf(mode)
 	for _, h := range builtin {
 		kh := keyHint{Key: h.Key, Label: h.Label}
@@ -377,15 +384,6 @@ func (a *App) pendingHints() (string, []keyHint) {
 		return "", nil
 	}
 	return a.menuHints(a.keyPending, mode)
-}
-
-// yourKeysHint is the user's shortcuts of a mode, for a line of hints, before the editor's own.
-func (a *App) yourKeysHint(mode string) string {
-	var b strings.Builder
-	for _, k := range a.bindingsOf(mode) {
-		fmt.Fprintf(&b, "\x1b[38;5;117m%s\x1b[38;5;248m:%s  ", config.FormatKeys(k.Keys), a.bindingLabel(k))
-	}
-	return b.String()
 }
 
 // pendingHintsShown tells whether keys that wait for the rest of a shortcut show its menu.

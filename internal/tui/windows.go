@@ -417,7 +417,7 @@ func (a *App) EnterWindowMode() {
 	a.Vim.ClearPending()
 	a.Vim.Mode = editor.VimWindow
 	a.VimMode = editor.VimWindow
-	a.StatusMsg = "WINDOW · h/j/k/l focus · H/J/K/L move · f float · i minimize · a parent · x mark, g unite · q close · 1-9 workspace · Esc"
+	a.StatusMsg = ""
 }
 
 // ExitWindowMode returns from WINDOW mode to NORMAL mode on whichever pane is currently focused.

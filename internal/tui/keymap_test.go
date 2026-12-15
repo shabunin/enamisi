@@ -3,9 +3,11 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"charm-ide/internal/editor"
 	"charm-ide/internal/ui"
 )
 
@@ -174,10 +176,10 @@ func TestHintsShowTheUsersShortcuts(t *testing.T) {
 	if app.BottomTab != "problems" {
 		t.Fatalf("Space l p: %q", app.BottomTab)
 	}
-	// Window mode says the user's keys first.
+	// The popup of window mode has the user's keys of it.
 	app.FocusPanel("editor")
 	pressKeys(app, " ", "w")
-	if s := screen(); !strings.Contains(s, "<C-h>:h") {
+	if s := screen(); !regexp.MustCompile(`<C-h> +h`).MatchString(s) {
 		t.Errorf("window mode does not tell <C-h>:\n%s", s)
 	}
 	pressKeys(app, "\x1b")
@@ -219,4 +221,68 @@ func wholeScreen(app *App) string {
 	app.Render()
 	app.CB.Write = write
 	return ui.StripANSI(out.String())
+}
+
+// The keys of where the user is are in a popup, not in the status bar.
+func TestKeysOfWhereYouAreAreInAPopup(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "a\n"}, "a.txt")
+	statusBar := func() string {
+		lines := strings.Split(strings.TrimRight(frame(app), "\n"), "\n")
+		return lines[len(lines)-1]
+	}
+	// Window mode: its keys while it lasts, F1 hides them and shows them again.
+	pressKeys(app, " ", "w")
+	if s := wholeScreen(app); !strings.Contains(s, "WINDOW · F1 hides") || !strings.Contains(s, "Unite the Marked") {
+		t.Fatalf("no popup in window mode:\n%s", s)
+	}
+	if sb := statusBar(); strings.Contains(sb, "h/j/k/l") || strings.Contains(sb, "Focus") {
+		t.Errorf("the status bar still tells keys: %q", sb)
+	}
+	pressKeys(app, "l", "h") // keys of the mode keep it shown
+	if !strings.Contains(wholeScreen(app), "WINDOW · F1 hides") {
+		t.Fatal("the popup went away after a key of the mode")
+	}
+	pressKeys(app, "\x1bOP")
+	if strings.Contains(wholeScreen(app), "WINDOW · F1 hides") {
+		t.Fatal("F1 does not hide it")
+	}
+	pressKeys(app, "\x1bOP")
+	if !strings.Contains(wholeScreen(app), "WINDOW · F1 hides") {
+		t.Fatal("F1 does not show it again")
+	}
+	pressKeys(app, "\x1b")
+	if strings.Contains(wholeScreen(app), "WINDOW · F1 hides") {
+		t.Fatal("the popup stays after window mode")
+	}
+	// A panel tells its keys when it is given the focus, till the next key; F1 tells them again.
+	app.FocusPanel("editor")
+	pressKeys(app, " ", "l", "p")
+	if s := wholeScreen(app); !strings.Contains(s, "F1 hides") || !strings.Contains(s, "Go There") {
+		t.Fatalf("no popup when Problems is given the focus:\n%s", s)
+	}
+	if strings.Contains(app.StatusMsg, "Enter jump") {
+		t.Errorf("the status still tells keys: %q", app.StatusMsg)
+	}
+	pressKeys(app, "j")
+	if strings.Contains(wholeScreen(app), "F1 hides") {
+		t.Fatal("the popup of the panel stays after a key")
+	}
+	pressKeys(app, "\x1b[11~")
+	if !strings.Contains(wholeScreen(app), "F1 hides") {
+		t.Fatal("F1 does not tell the keys of the panel")
+	}
+	// The editor has none of its own: the leader tells them.
+	pressKeys(app, "\x1b")
+	if app.Focus != "editor" || strings.Contains(wholeScreen(app), "F1 hides") {
+		t.Fatalf("a popup in the editor: focus %q", app.Focus)
+	}
+	// DEBUG mode tells its keys too, and not in the status bar.
+	app.VimMode = editor.VimDebug
+	app.Vim.Mode = editor.VimDebug
+	if s := wholeScreen(app); !strings.Contains(s, "DEBUG · F1 hides") || !strings.Contains(s, "Step Over") {
+		t.Fatalf("no popup in DEBUG mode:\n%s", s)
+	}
+	if sb := statusBar(); strings.Contains(sb, "n:Next") {
+		t.Errorf("the status bar still tells keys: %q", sb)
+	}
 }

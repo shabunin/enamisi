@@ -214,6 +214,8 @@ type App struct {
 	keyPending      []string      // keys that may start a longer shortcut, waiting for the rest
 	keyPendingGen   int           // which wait for the rest of a shortcut is the last one
 	keymapFeeding   int           // keys being done for a shortcut, which no shortcut takes again
+	placeKeysFor    string        // the panel whose keys are shown, till the next key (keyhelp.go)
+	placeKeysHidden bool          // F1 hid the keys of window and DEBUG mode
 	AutoStartShell  bool          // start the shell as soon as the Terminal tab shows
 	OutputLines     []string
 
@@ -1284,6 +1286,10 @@ func (a *App) handleKey(raw string) (pasted bool) {
 		!a.onlyMovesCursor(raw) {
 		a.Guard("analysis", a.settleAnalysis)
 	}
+	// The keys of a panel are told when a key gives it the focus, till the next key.
+	if a.keymapFeeding == 0 && raw != "\x1bOP" && raw != "\x1b[11~" {
+		defer a.keysAfterKey(a.keysPlace())
+	}
 	// A macro keeps the keys pressed, not those that shortcuts made of them.
 	recording := a.macroRec != 0 && a.macroDepth == 0 && a.keymapFeeding == 0
 	switch {
@@ -1295,6 +1301,8 @@ func (a *App) handleKey(raw string) (pasted bool) {
 		pasted = true
 	case a.applyKeymap(raw):
 		// one of the user's shortcuts took it
+	case (raw == "\x1bOP" || raw == "\x1b[11~") && a.keymapFeeding == 0 && !a.paneHasKeyboard():
+		a.toggleKeys() // F1: the keys of where the user is
 	case len(raw) > 1 && raw[0] == 0x1b && raw[1] != '[' && raw[1] != 'O' && !a.paneHasKeyboard():
 		// Alt+key is for programs in the terminal; to the IDE it is Esc and then the key, typed quickly.
 		a.handleKey("\x1b")

@@ -185,7 +185,7 @@ func (a *App) OpenSettings() {
 	a.SettingsIdx = 0
 	a.SettingsScroll = 0
 	a.HelixLeader = ""
-	a.StatusMsg = "Settings · j/k move · Enter change · / filter · e edit JSON · Esc close"
+	a.StatusMsg = "Settings"
 }
 
 // OpenConfigFile creates the persistent config.json if needed and opens it in the editor.

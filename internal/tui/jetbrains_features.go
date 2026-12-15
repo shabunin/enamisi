@@ -272,7 +272,7 @@ func (a *App) OpenRecentLocations() {
 	}
 	a.Overlay = OverlayRecentLocations
 	a.OverlayIdx = 0
-	a.StatusMsg = fmt.Sprintf("Recent Locations (%d) — j/k navigate · Enter jump · Esc close", len(a.RecentLocations))
+	a.StatusMsg = fmt.Sprintf("Recent Locations (%d)", len(a.RecentLocations))
 }
 
 func (a *App) handleRecentLocationsKey(raw string) {
@@ -998,7 +998,7 @@ func (a *App) OpenDebugEval(isCond bool, initialExpr string) {
 		a.DebugEvalResult = ""
 		a.DebugEvalType = ""
 		a.Overlay = OverlayDebugEval
-		a.StatusMsg = fmt.Sprintf("Conditional Breakpoint at Ln %d — type condition (e.g. i == 5), Enter save, Esc cancel", lineNum)
+		a.StatusMsg = fmt.Sprintf("Conditional Breakpoint at Ln %d: type the condition (i == 5)", lineNum)
 		return
 	}
 
@@ -1012,7 +1012,7 @@ func (a *App) OpenDebugEval(isCond bool, initialExpr string) {
 	a.DebugEvalQuery = expr
 	a.evaluateDebugModalQuery()
 	a.Overlay = OverlayDebugEval
-	a.StatusMsg = "Evaluate · Enter eval · Ctrl+W watch · Esc close"
+	a.StatusMsg = "Evaluate"
 }
 
 // SetConditionalBreakpoint sets or clears a breakpoint condition on the active line and syncs with debugger backends.
@@ -1460,7 +1460,7 @@ func (a *App) OpenBookmarksOverlay() {
 	a.TodosShowBookmarks = true
 	a.OverlayIdx = 0
 	a.Overlay = OverlayTodosBookmarks
-	a.StatusMsg = fmt.Sprintf("Bookmarks (%d) & TODOs (%d) — Tab switch · j/k move · d delete bookmark · Enter jump", len(a.Bookmarks), len(a.TodoItems))
+	a.StatusMsg = fmt.Sprintf("Bookmarks (%d) & TODOs (%d)", len(a.Bookmarks), len(a.TodoItems))
 }
 
 // OpenTodosOverlay opens the interactive Bookmarks & TODOs modal focused on workspace TODO/FIXME items (:todo / :todos).

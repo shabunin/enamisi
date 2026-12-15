@@ -34,6 +34,9 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 	if altKey {
 		kind = "click"
 	}
+	if kind == "click" { // a click that gives a panel the focus tells its keys
+		defer a.keysAfterKey(a.keysPlace())
+	}
 	if kind == "release" {
 		if a.mouseDrag.Active && a.mouseDrag.Mode == "move-pane" && a.WM != nil {
 			a.dropPane(col, row)
@@ -748,9 +751,9 @@ func (a *App) executeHitbox(hb Hitbox) {
 				a.Focus = "bottom"
 				if hb.Payload == "vars" || hb.Payload == "stack" {
 					a.ensureDebugVarVisible()
-					a.StatusMsg = "Variables list — ↑/↓ select · Enter/→ expand · ← parent · m set · w watch · > console · Esc editor"
+					a.StatusMsg = "Variables"
 				} else {
-					a.StatusMsg = fmt.Sprintf("Focused Debugger %s — Esc editor", hb.Payload)
+					a.StatusMsg = fmt.Sprintf("Focused Debugger %s", hb.Payload)
 				}
 			}
 		}
@@ -773,7 +776,7 @@ func (a *App) executeHitbox(hb Hitbox) {
 						a.StatusMsg = fmt.Sprintf("Collapsed `%s` ▸", row.Path)
 					}
 				} else {
-					a.StatusMsg = fmt.Sprintf("Selected %s (%s) = %s  (↑/↓ move · m set · w watch · Esc editor)", row.Path, row.Type, row.Value)
+					a.StatusMsg = fmt.Sprintf("Selected %s (%s) = %s", row.Path, row.Type, row.Value)
 				}
 			}
 			a.ensureDebugVarVisible()

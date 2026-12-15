@@ -55,7 +55,7 @@ func (a *App) OpenCodeActions() {
 	a.CodeActionCtx = ctx
 	a.CodeActionIdx = 0
 	a.Overlay = OverlayCodeActions
-	a.StatusMsg = fmt.Sprintf("⚡ Actions for %s — 1-9 / j/k / Enter · Esc close", ctx.Summary)
+	a.StatusMsg = fmt.Sprintf("⚡ Actions for %s", ctx.Summary)
 }
 
 func (a *App) handleCodeActionsKey(raw string) {
@@ -367,7 +367,7 @@ func (a *App) askRename(name string) {
 	a.RenameOld = name
 	a.RenameQuery = name
 	a.Overlay = OverlayRename
-	a.StatusMsg = fmt.Sprintf("Rename `%s` -> type new name, Enter to apply, Esc to cancel", name)
+	a.StatusMsg = fmt.Sprintf("Rename `%s`: type the new name", name)
 }
 
 // renameCommand implements `:rename [name]` for the name under the cursor.
