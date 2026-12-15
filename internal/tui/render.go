@@ -1811,7 +1811,7 @@ func (a *App) renderOverlay() string {
 		if !a.SearchForward {
 			prompt = "?"
 		}
-		a.renderModal(&out, x, 3, w, 4, " Search (n/N next/prev) ", func(innerW, innerH int) []string {
+		a.renderModal(&out, x, 3, w, 4, " Search ", func(innerW, innerH int) []string {
 			return []string{ui.PromptInput("\x1b[1;38;5;221m"+prompt+"\x1b[0m", a.OverlayQuery, "\x1b[48;5;221m")}
 		})
 		return out.String()

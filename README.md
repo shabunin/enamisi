@@ -265,7 +265,7 @@ those of window mode and of DEBUG mode for as long as you are in them, and those
 given the focus, until the next key. `F1` hides them, or tells them again. Dialogs tell theirs
 the same way when they open (Quick Actions, Breakpoints, Find in Files, Call Hierarchy, Local
 History, Rename, Evaluate, About, the prompts of Git, the command line, Go to File, Go to
-Symbol, Buffers, References, Targets, Search Everywhere…), also when one opens late, after its
+Symbol, Buffers, References, Targets, Search Everywhere, the prompt of `/` and `?`…), also when one opens late, after its
 search, and again when what they are at changes their keys, as the list of Find does.
 
 A message that has a key to go on with tells it the same way: "Recording @a" with `q` to stop,

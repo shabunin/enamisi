@@ -449,3 +449,25 @@ func TestPickersAndTheCommandLineTellTheirKeys(t *testing.T) {
 		t.Fatalf("Go to File: overlay %q\n%s", app.Overlay, s)
 	}
 }
+
+// The prompt of / tells its keys in a popup, and its title names none.
+func TestTheSearchPromptTellsItsKeys(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "abc\n"}, "a.txt")
+	pressKeys(app, "/")
+	s := wholeScreen(app)
+	if app.Overlay != OverlayFind || !strings.Contains(s, "SEARCH · F1 hides") || !strings.Contains(s, "Next / Previous, After") {
+		t.Fatalf("no keys of /: overlay %q\n%s", app.Overlay, s)
+	}
+	if strings.Contains(s, "n/N next/prev") {
+		t.Fatal("the title of / names keys")
+	}
+	pressKeys(app, "b")
+	if strings.Contains(wholeScreen(app), "SEARCH · F1 hides") {
+		t.Fatal("the keys stay while the text is typed")
+	}
+	pressKeys(app, "\x1b")
+	app.Overlay = OverlayGotoLine
+	if !strings.Contains(wholeScreen(app), "GO TO LINE · F1 hides") {
+		t.Fatal("no keys of Go to Line")
+	}
+}
