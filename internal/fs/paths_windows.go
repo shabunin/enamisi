@@ -40,3 +40,9 @@ func diskName(p string) (string, bool) {
 		size = n
 	}
 }
+
+// KnownAs is for systems where programs name a file by where it is, and not as they were told.
+func KnownAs(string) {}
+
+// Real returns the name of a file as it is given.
+func Real(p string) string { return p }

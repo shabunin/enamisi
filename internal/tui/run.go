@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -233,7 +232,7 @@ func (a *App) runPiped(kind, label, header string, cmd debugger.Command) {
 			c := platform.Command(ctx, argv)
 			c.Dir = cmd.Dir
 			if len(cmd.Env) > 0 {
-				c.Env = append(os.Environ(), cmd.Env...)
+				c.Env = platform.EnvIn(cmd.Dir, cmd.Env...)
 			}
 			platform.ConfigureProcessGroup(c)
 			var said []byte

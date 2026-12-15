@@ -32,7 +32,8 @@ func Rel(root, p string) string {
 
 // Native returns a full name of a file, as a compiler or a debugger has written it, in the one
 // spelling that the editor knows files by. On Windows such programs write C:/a/b.c, c:\a\b.c and
-// mixtures of both.
+// mixtures of both. Elsewhere they write where a file really is, when a link is on the way to its
+// project: see KnownAs.
 func Native(p string) string { return nativeName(p) }
 
 // onDisk spells the name of a file that may not be there yet as the disk spells what is there.

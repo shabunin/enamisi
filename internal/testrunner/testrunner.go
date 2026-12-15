@@ -277,7 +277,7 @@ func note(format string, args ...any) *SuiteReport {
 func run(ctx context.Context, dir string, env []string, argv ...string) ([]string, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = platform.EnvIn(dir, env...)
 	platform.ConfigureProcessGroup(cmd)
 	out, err := cmd.CombinedOutput()
 	return outputLines(out), err

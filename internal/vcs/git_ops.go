@@ -164,7 +164,7 @@ func GitStatus(projectRoot string) GitRepoStatus {
 		return st
 	}
 	st.InRepo = true
-	st.RepoRoot = strings.TrimSpace(topOut)
+	st.RepoRoot = asGiven(projectRoot, strings.TrimSpace(topOut))
 
 	out, _, err := runGit(st.RepoRoot, 5*time.Second, "", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z")
 	if err != nil {

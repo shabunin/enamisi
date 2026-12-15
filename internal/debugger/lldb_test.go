@@ -89,8 +89,11 @@ int main(void) {
 
 	s, _ = launch(t, "c.c", "", nil, map[string]string{"c.c": "int main(void) {\n\tint *p = 0;\n\treturn *p;\n}\n"})
 	diedOf := "SIGSEGV"
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		diedOf = "access violation reading location 0x00000000"
+	case "darwin":
+		diedOf = "EXC_BAD_ACCESS at 0x0"
 	}
 	if msg := s.Continue(); s.Exited || !strings.Contains(msg, diedOf) || s.CurrentStep().Line != 3 {
 		t.Errorf("crash: %s", msg)
@@ -104,6 +107,8 @@ func TestLLDBAssembly(t *testing.T) {
 	case runtime.GOARCH == "amd64" && runtime.GOOS == "linux" && !missing("as"):
 	case runtime.GOARCH == "amd64" && runtime.GOOS == "windows" && platform.ForMicrosoft(platform.ResolveTool("clang")):
 		end = "\tsub $40, %rsp\n\txor %ecx, %ecx\n\tcall ExitProcess\n"
+	case runtime.GOARCH == "amd64" && runtime.GOOS == "darwin":
+		end = "\tmov $0x2000001, %rax\n\txor %rdi, %rdi\n\tsyscall\n"
 	default:
 		t.Skip()
 	}
@@ -130,7 +135,11 @@ func TestLLDBAssembly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		call, note = "\tlea text(%rip), %rcx\n\tcall printf\n", ""
 	}
-	s, tty := launch(t, "b.s", "", []int{7}, map[string]string{"b.s": ".globl main\n.text\nmain:\n\tsub $40, %rsp\n\tmov $7, %rbx\n" + call + "\tadd $40, %rsp\n\txor %eax, %eax\n\tret\n.data\ntext:\t.asciz \"hello\n\"\n" + note})
+	b := ".globl main\n.text\nmain:\n\tsub $40, %rsp\n\tmov $7, %rbx\n" + call + "\tadd $40, %rsp\n\txor %eax, %eax\n\tret\n.data\ntext:\t.asciz \"hello\n\"\n" + note
+	if runtime.GOOS == "darwin" {
+		b = strings.NewReplacer("main", "_main", "printf@PLT", "_printf", note, "").Replace(b)
+	}
+	s, tty := launch(t, "b.s", "", []int{7}, map[string]string{"b.s": b})
 	at(t, s, "start", 4)
 	at(t, s, s.Continue(), 7)
 	if msg := s.Continue(); !s.Exited {

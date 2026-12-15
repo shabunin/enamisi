@@ -169,7 +169,8 @@ func TestTerminalRunsARealShell(t *testing.T) {
 
 	typeKeys(app, "sleep 100")
 	press(app, "\r")
-	until(t, app, "sleep", app.terminalBusy)
+	// Before the shell has started it, it is still the shell itself, which may take no notice.
+	until(t, app, "sleep", func() bool { name, _, ok := app.terminalTask(); return ok && name == "sleep" })
 	app.executeExCommand("stop")
 	until(t, app, ":stop", func() bool { return !app.terminalBusy() })
 

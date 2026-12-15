@@ -322,6 +322,12 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 			if runtime.GOOS == "windows" { // where a program calls the system by way of its libraries only
 				defaultContent = ".global main\n.text\nmain:\n    xor %eax, %eax\n    ret\n"
 			}
+			if runtime.GOOS == "darwin" { // so too, and names of C begin with one more underscore
+				defaultContent = ".globl _main\n.text\n_main:\n    xor %eax, %eax\n    ret\n"
+				if runtime.GOARCH == "arm64" {
+					defaultContent = ".globl _main\n.text\n.p2align 2\n_main:\n    mov w0, #0\n    ret\n"
+				}
+			}
 		}
 
 	case "http", "rest":

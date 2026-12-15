@@ -187,8 +187,13 @@ func asmCheckerFor(filePath string, syn AsmSyntax) *asmTool {
 		}
 		if as := ResolveNativeTool("as"); native && as != "" {
 			args := []string{"-I", dir, "-o", "%o", "--"}
+			m32Flags := []string{"--32"}
+			if runtime.GOOS == "darwin" { // where it is clang
+				args[len(args)-1] = "-"
+				m32Flags = []string{"-arch", "i386"}
+			}
 			if m32 {
-				args = append([]string{"--32"}, args...)
+				args = append(m32Flags, args...)
 			}
 			return &asmTool{bin: as, args: args, names: stdin}
 		}
@@ -345,7 +350,7 @@ func AssembleAsm(filePath, src, obj string) (AsmSyntax, string, bool) {
 	if tool == nil {
 		return syn, fmt.Sprintf("no assembler here reads %s assembly for %s", syn.Dialect, syn.Arch), false
 	}
-	if syn.Dialect == AsmGNU && tool.names != nil && slices.Contains(tool.args, "--") {
+	if syn.Dialect == AsmGNU && tool.names != nil && (slices.Contains(tool.args, "--") || tool.bin == ResolveNativeTool("as")) {
 		tool.args = append([]string{"-g"}, tool.args...) // GNU as: lines for the disassembly
 	}
 	out, ok := tool.run(filePath, src, header, obj)

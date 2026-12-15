@@ -85,7 +85,12 @@ func Start(o Options) (*Session, error) {
 func (s *Session) run(argv []string) error {
 	cmd := platform.Command(context.Background(), argv)
 	cmd.Dir = s.opts.Dir
-	cmd.Env = append(Environ(), s.opts.Env...)
+	cmd.Env = Environ()
+	if runtime.GOOS != "windows" && s.opts.Dir != "" {
+		// A shell calls its folder by this name, where a link is on the way to it: see platform.EnvIn.
+		cmd.Env = append(cmd.Env, "PWD="+s.opts.Dir)
+	}
+	cmd.Env = append(cmd.Env, s.opts.Env...)
 	if err := s.pty.Start(cmd); err != nil {
 		return err
 	}

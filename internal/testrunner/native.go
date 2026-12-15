@@ -368,54 +368,35 @@ func cCover(ctx context.Context, req Request) *SuiteReport {
 	covered, statements := 0, 0
 	sort.Strings(data)
 	for _, d := range data {
-		js, err := run(ctx, tmp, nil, gcov, "--json-format", "--stdout", d)
+		files, out, err := readGcov(ctx, tmp, gcov, d)
 		if err != nil {
-			rep.RawOutput = append(rep.RawOutput, js...)
+			rep.RawOutput = append(rep.RawOutput, out...)
 			continue
 		}
-		for _, ln := range js {
-			var doc struct {
-				Files []struct {
-					File      string
-					Functions []struct {
-						Name      string
-						StartLine int `json:"start_line"`
-					}
-					Lines []struct {
-						Number   int    `json:"line_number"`
-						Count    int64  `json:"count"`
-						Function string `json:"function_name"`
-					}
-				}
+		for _, f := range files {
+			file := f.File
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(filepath.Dir(req.File), file)
 			}
-			if !strings.HasPrefix(ln, "{") || json.Unmarshal([]byte(ln), &doc) != nil {
-				continue
+			file = fs.Native(file)
+			for _, l := range f.Lines {
+				rep.mark(file, l.Number, l.Count > 0)
 			}
-			for _, f := range doc.Files {
-				file := f.File
-				if !filepath.IsAbs(file) {
-					file = filepath.Join(filepath.Dir(req.File), file)
-				}
-				file = fs.Native(file)
+			for _, fn := range f.Functions {
+				c := CoverFunc{FilePath: file, FuncName: fn.Name, Line: fn.StartLine}
 				for _, l := range f.Lines {
-					rep.mark(file, l.Number, l.Count > 0)
-				}
-				for _, fn := range f.Functions {
-					c := CoverFunc{FilePath: file, FuncName: fn.Name, Line: fn.StartLine}
-					for _, l := range f.Lines {
-						if l.Function == fn.Name {
-							c.Statements++
-							if l.Count > 0 {
-								c.Covered++
-							}
+					if l.Function == fn.Name {
+						c.Statements++
+						if l.Count > 0 {
+							c.Covered++
 						}
 					}
-					if c.Statements > 0 {
-						c.Pct = 100 * float64(c.Covered) / float64(c.Statements)
-						rep.Coverage = append(rep.Coverage, c)
-						covered += c.Covered
-						statements += c.Statements
-					}
+				}
+				if c.Statements > 0 {
+					c.Pct = 100 * float64(c.Covered) / float64(c.Statements)
+					rep.Coverage = append(rep.Coverage, c)
+					covered += c.Covered
+					statements += c.Statements
 				}
 			}
 		}
@@ -424,6 +405,85 @@ func cCover(ctx context.Context, req Request) *SuiteReport {
 		rep.TotalCoverage = 100 * float64(covered) / float64(statements)
 	}
 	return rep
+}
+
+// gcovFile is what gcov tells of a source file, as GCC's writes it in JSON.
+type gcovFile struct {
+	File      string
+	Functions []gcovFunc
+	Lines     []gcovLine
+}
+
+type gcovFunc struct {
+	Name      string
+	StartLine int `json:"start_line"`
+}
+
+type gcovLine struct {
+	Number   int    `json:"line_number"`
+	Count    int64  `json:"count"`
+	Function string `json:"function_name"`
+}
+
+// readGcov has gcov read the data that a program has left. If it fails, out is what it says.
+func readGcov(ctx context.Context, dir, gcov, data string) (files []gcovFile, out []string, err error) {
+	if out, err = run(ctx, dir, nil, gcov, "--json-format", "--stdout", data); err != nil {
+		// The one of LLVM, which is the one of macOS too, knows no JSON. With -b it names the functions.
+		text, textErr := run(ctx, dir, nil, gcov, "-b", "--stdout", data)
+		if textErr != nil {
+			return nil, out, err
+		}
+		return parseGcovText(text), nil, nil
+	}
+	for _, ln := range out {
+		var doc struct{ Files []gcovFile }
+		if strings.HasPrefix(ln, "{") && json.Unmarshal([]byte(ln), &doc) == nil {
+			files = append(files, doc.Files...)
+		}
+	}
+	return files, nil, nil
+}
+
+var (
+	reGcovLine = regexp.MustCompile(`^\s*(-|#####|=====|\d+)\*?:\s*(\d+):(.*)$`)
+	reGcovFunc = regexp.MustCompile(`^function (\S+) called \d+ returned `)
+)
+
+// parseGcovText reads the listing of a source file, which gcov writes for people: each line after
+// how often it ran, and before the first line of a function what it is called.
+func parseGcovText(text []string) []gcovFile {
+	var files []gcovFile
+	fn, starts := "", false
+	for _, ln := range text {
+		if m := reGcovFunc.FindStringSubmatch(ln); m != nil {
+			fn, starts = m[1], true
+			continue
+		}
+		m := reGcovLine.FindStringSubmatch(ln)
+		if m == nil {
+			continue
+		}
+		number, _ := strconv.Atoi(m[2])
+		if number == 0 { // about the file
+			if name, ok := strings.CutPrefix(m[3], "Source:"); ok {
+				files, fn, starts = append(files, gcovFile{File: name}), "", false
+			}
+			continue
+		}
+		if len(files) == 0 {
+			continue
+		}
+		f := &files[len(files)-1]
+		if starts {
+			f.Functions = append(f.Functions, gcovFunc{Name: fn, StartLine: number})
+			starts = false
+		}
+		if m[1] != "-" {
+			count, _ := strconv.ParseInt(m[1], 10, 64) // the marks stand for never
+			f.Lines = append(f.Lines, gcovLine{Number: number, Count: count, Function: fn})
+		}
+	}
+	return files
 }
 
 // profileC compiles the program so that it records every call, and runs it.
@@ -454,15 +514,19 @@ func profileC(ctx context.Context, req Request, mode ProfileMode) *FlameProfile 
 	case ProfGoroutine:
 		return noProfile("C has no goroutines; the mutex profile shows what threads wait for.", nil)
 	}
-	if wrap != nil && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		return noProfile(title+" can only be measured on Linux and Windows.", nil)
+	if wrap != nil && runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		return noProfile(title+" can only be measured on Linux, macOS and Windows.", nil)
 	}
 	link := []string{"-pthread"}
 	if microsoft {
 		link = []string{"-fuse-ld=lld", "-Wl,-debug:symtab"} // Microsoft's linker can do neither
 	}
 	for _, name := range wrap {
-		if microsoft {
+		if runtime.GOOS == "darwin" {
+			// The linker cannot do it there: the program is compiled to call the others by their names.
+			link = append(link, "-D"+name+"=__wrap_"+name)
+			define = append(define, "-D__real_"+name+"="+name)
+		} else if microsoft {
 			link = append(link, "-Wl,-wrap:"+name)
 		} else {
 			link = append(link, "-Wl,--wrap="+name)

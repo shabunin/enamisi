@@ -111,8 +111,9 @@ var ErrNotRunning = errors.New("the language server is not running")
 // Start runs a server for a project. It takes a moment until it answers. onDiagnostics, if given,
 // is called on any goroutine when there is news of what is wrong with a file.
 func Start(server Server, root string, onDiagnostics func(path string)) (*Client, error) {
+	fs.KnownAs(root)
 	cmd := platform.Background(context.Background(), server.Argv[0], server.Argv[1:]...)
-	cmd.Dir = root
+	cmd.Dir = fs.Real(root)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -560,7 +561,16 @@ func (c *Client) Commands(commands map[string][]string) {
 			continue
 		}
 		c.sent[path] = key
-		changes[path] = map[string]any{"workingDirectory": filepath.Dir(path), "compilationCommand": argv}
+		real := fs.Real(path)
+		args := make([]string, len(argv))
+		for i, arg := range argv {
+			if dir, ok := strings.CutPrefix(arg, "-I"); ok {
+				args[i] = "-I" + fs.Real(dir)
+			} else {
+				args[i] = fs.Real(arg)
+			}
+		}
+		changes[real] = map[string]any{"workingDirectory": filepath.Dir(real), "compilationCommand": args}
 	}
 	if len(changes) > 0 {
 		c.notify("workspace/didChangeConfiguration", map[string]any{"settings": map[string]any{"compilationDatabaseChanges": changes}})
@@ -575,8 +585,9 @@ func stampOf(path string) string {
 	return fmt.Sprintf("%d.%d", st.Size(), st.ModTime().UnixNano())
 }
 
+// toURI names a file to a server by where it really is, as the server itself names what it finds.
 func toURI(path string) string {
-	path = filepath.ToSlash(path)
+	path = filepath.ToSlash(fs.Real(path))
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path // C:/...
 	}

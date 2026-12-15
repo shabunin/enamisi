@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -571,8 +572,12 @@ func findAsmRunTargets(filePath, src string) []RunTarget {
 	syms := extractAsmSymbols(filePath, src)
 	var out []RunTarget
 	for _, s := range syms {
-		if s.Name == "_start" || s.Name == "main" {
-			out = append(out, RunTarget{Name: s.Name, Kind: TargetMain, FilePath: filePath, Line: s.Line})
+		name := s.Name
+		if runtime.GOOS == "darwin" && name == "_main" { // what C calls main is written so there
+			name = "main"
+		}
+		if name == "_start" || name == "main" {
+			out = append(out, RunTarget{Name: name, Kind: TargetMain, FilePath: filePath, Line: s.Line})
 		}
 	}
 	return out

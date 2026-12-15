@@ -189,6 +189,7 @@ func TestAboutTellsTheBuild(t *testing.T) {
 	app, _ := fileProject(t, map[string]string{"a.txt": "a\n"}, "a.txt")
 	var copied string
 	app.CB.CopyClip = func(s string) { copied = s }
+	app.Cols = 300 // the names of temporary folders are long on macOS
 	app.executeExCommand("about")
 	s := wholeScreen(app)
 	for _, want := range []string{"About", "Enamisi", "Version", "Commit", "keys.json"} {

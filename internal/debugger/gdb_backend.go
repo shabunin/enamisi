@@ -956,7 +956,7 @@ func buildForDebugging(ctx context.Context, lang analysis.Lang, o Options, bin s
 		} else {
 			c.Steps = [][]string{{goBin, "build", "-buildvcs=false", "-gcflags=all=-N", "-gcflags=.=-N -l", "-o", bin, "."}}
 		}
-		if runtime.GOOS == "windows" { // where the debugging information is compressed as Go alone knows it
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" { // where the debugging information is compressed as Go alone knows it
 			c.Steps[0] = slices.Insert(c.Steps[0], 2, "-ldflags=-compressdwarf=false")
 		}
 	}

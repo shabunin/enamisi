@@ -1,4 +1,4 @@
-//go:build !linux && !windows
+//go:build !linux && !darwin && !windows
 
 package platform
 
@@ -10,12 +10,12 @@ import (
 // PTYSupported reports whether this system can run programs on a pseudo-terminal.
 func PTYSupported() bool { return false }
 
-var errNoPTY = errors.New("the built-in terminal works only on Linux and Windows so far")
+var errNoPTY = errors.New("the built-in terminal works only on Linux, macOS and Windows so far")
 
 // PTY is a pseudo-terminal. There is none on this system yet, and none of its methods is called.
 type PTY struct{}
 
-// OpenPTY is only implemented on Linux and Windows, as what follows is.
+// OpenPTY is only implemented on Linux, macOS and Windows, as what follows is.
 func OpenPTY(cols, rows int) (*PTY, error) { return nil, errNoPTY }
 
 // Path is the name of the terminal's device.

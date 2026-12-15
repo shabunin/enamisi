@@ -41,7 +41,7 @@ func goWorker(dir string, env []string, name string, args ...string) ([]byte, []
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = platform.EnvIn(dir, env...)
 	platform.ConfigureProcessGroup(cmd)
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs

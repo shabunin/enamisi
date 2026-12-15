@@ -490,6 +490,7 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 		}
 	}
 	a.ProjectRoot = projectRoot
+	fs.KnownAs(projectRoot)
 	a.loadAndApplyConfig(true)
 	a.loadProjectState()
 	a.forgetWorkspaces()

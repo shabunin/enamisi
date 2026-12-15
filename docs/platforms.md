@@ -1,8 +1,8 @@
 # Windows and macOS
 
 Enamisi is developed and tested on Linux. On Windows 11 its tests have been run as well, with the tools
-that were there: what differs on Windows, and what is still to check, is told below. For macOS it is only
-known to compile (`make cross`): nothing has been run there yet.
+that were there, and on macOS 15 with an Intel processor, with the tools of Xcode: what differs on each,
+and what is still to check, is told below.
 
 ## Windows
 
@@ -48,29 +48,37 @@ Nor have these been tried:
 
 ## macOS
 
+It needs the command line tools of Xcode (`xcode-select --install`) for C and assembly. What comes from
+Homebrew must be on `PATH`; `enamisi doctor` tells what was found.
+
+### What differs
+
+| What | How it is on macOS |
+|---|---|
+| Changes by other programs | are told by `kqueue`, which needs every watched file and folder held open: at most 8192, folders first. Of files beyond that, a change written in place is noticed within two seconds |
+| Folders behind a link | as `/tmp` and `/var` are: compilers and `clangd` name files by where they are, and the editor gives them back the name the project was opened by |
+| Names that differ in small and capital letters only | are of one file on most disks: `:mv` gives it the other spelling |
+| The login shell | comes from `$SHELL`, else from the directory service (`dscl`) |
+| Which program a C file belongs to | is read from what the linker notes for debuggers, or from a `.dSYM` next to the program |
+| Coverage of C | works with the `gcov` of Xcode, which is LLVM's |
+| Heap and mutex profiles of C | the program is compiled to call the functions that measure, as the linker has no `--wrap`: calls from assembly are not counted |
+| Callees in the call hierarchy of C | are found by the names in a function, as `clangd` tells of them only since version 20: a function that is only mentioned counts too |
+| Crashes in LLDB | are told as `EXC_BAD_ACCESS at 0x0`, and not as a signal |
+| Assembly | a name of C has one more underscore: a program begins at `_main`, or at `_start` without the C library. The system calls differ too |
+| Missing and unused headers of C | the headers of the system bring in more than elsewhere: `<stdlib.h>` has `uint8_t` too, and an unused `<string.h>` is not told of |
+
 ### Known not to work
 
 | What | What it takes |
 |---|---|
-| Built-in terminal, typing into a program that runs | `posix_openpt` and the `TIOCPTY*` ioctls in a `pty_darwin.go` |
-| A terminal for the debugged program | follows from that; LLDB and `dlv --tty` then need a check |
-| `:bench` and profiles of assembly programs | they count instructions with `ptrace` on Linux (`trace_linux.go`) and the debugging interface of Windows (`trace_windows.go`) |
-| Heap and mutex profiles of C programs | they wrap functions with the linker's `--wrap` (`native.go`) |
-| Noticing at once what other programs change | `platform.Watch` uses inotify (`watch_linux.go`) and `ReadDirectoryChangesW` (`watch_windows.go`); here FSEvents or kqueue |
-
-Until then `platform.PTYSupported` is false there, programs run without input, and the terminal says
-that it does not work there.
+| `:bench` and profiles of assembly programs | they count instructions with `ptrace` on Linux (`trace_linux.go`) and the debugging interface of Windows (`trace_windows.go`); here a program needs an entitlement for that |
 
 ### To check
 
-- [ ] `make test`
-- [ ] Raw mode, resizing, mouse, paste in Terminal.app and iTerm2
-- [ ] `enamisi doctor` finds the tools of Xcode and Homebrew; they must be on `PATH`
-- [ ] LLDB: start, step, pause (SIGINT), watchpoints, variables; code signing prompts of `debugserver`
-- [ ] Which program a C file belongs to (`cbuild/exe.go`): the debug information of Mach-O is in `.o`
-      files or a `.dSYM`, which are not read yet. A CMake project does not need it.
-- [ ] Coverage of C: `gcov` there is LLVM's
-- [ ] The sanitizers of Apple's clang; `-fsanitize=fuzzer` needs the one of Homebrew
-- [ ] Assembly: Mach-O syntax, entry point and system calls differ
-- [ ] C rename: compiling before and after with Apple's clang
-- [ ] The login shell: there are no real users in `/etc/passwd`, so `$SHELL` must be set
+None of these was installed where the rest was tested: Jedi, `ruff`, `black`, `clang-format`, NASM, `gdb`.
+Nor have these been tried:
+
+- [ ] Macs with an Apple processor: for them it is only known to compile
+- [ ] Mouse and paste in Terminal.app and iTerm2, looked at by a person
+- [ ] `-fsanitize=fuzzer`, which Apple's clang does not have: it takes the one of Homebrew
+- [ ] Code signing prompts of `debugserver`, where developer mode is off

@@ -10,7 +10,7 @@ import (
 
 func TestReadSysStats(t *testing.T) {
 	switch runtime.GOOS {
-	case "linux", "windows":
+	case "linux", "darwin", "windows":
 	default:
 		t.Skip("only what the editor itself uses is known here")
 	}

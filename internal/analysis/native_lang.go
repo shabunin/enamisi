@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -432,6 +433,11 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 		}
 		diags = append(diags, d)
 	}
+	// clang tells of a function that is not declared before what is wrong further left.
+	sort.SliceStable(diags, func(i, j int) bool {
+		a, b := diags[i], diags[j]
+		return a.Line < b.Line || a.Line == b.Line && a.Col < b.Col
+	})
 
 	nativeCacheMu.Lock()
 	if len(cDiagCache) > 512 {

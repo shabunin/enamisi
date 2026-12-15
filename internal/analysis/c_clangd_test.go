@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -237,11 +238,15 @@ func TestClangdCompletion(t *testing.T) {
 }
 
 func TestClangdChanges(t *testing.T) {
-	sem, path := withClangd(t, map[string]string{"use.c": ""})
+	sem, path := withClangd(t, map[string]string{"use.c": "", "own.h": "#ifndef OWN_H\n#define OWN_H\nint own(void);\n#endif\n"})
 	file := path("use.c")
 
 	// What is wrong, and how to mend it.
-	src := "#include <string.h>\nint f(int n) {\n\tint unused = 1\n\treturn n * 2 + 1;\n}\n"
+	unused := "<string.h>"
+	if runtime.GOOS == "darwin" { // where the one of the system only includes another, and clangd says nothing
+		unused = `"own.h"`
+	}
+	src := "#include " + unused + "\nint f(int n) {\n\tint unused = 1\n\treturn n * 2 + 1;\n}\n"
 	if _, ok := sem.SemanticTokens(file, src); !ok {
 		t.Fatal("no answer")
 	}
@@ -259,7 +264,7 @@ func TestClangdChanges(t *testing.T) {
 			}
 		}
 	}
-	if got := strings.Join(fixed, "\n"); !strings.Contains(got, "int unused = 1;") || strings.Contains(got, "string.h") {
+	if got := strings.Join(fixed, "\n"); !strings.Contains(got, "int unused = 1;") || strings.Contains(got, "#include") {
 		t.Errorf("after the fixes:\n%s\n%+v", got, diags)
 	}
 

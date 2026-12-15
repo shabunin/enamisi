@@ -74,6 +74,9 @@ var (
 	reLLDBPart         = regexp.MustCompile(`^\(\s*(\[\d+\]|[A-Za-z_]\w*) = `)
 	// What a program dies of on Windows, with more of it where lldb knows more.
 	reLLDBException = regexp.MustCompile(`^Exception (0x[0-9a-fA-F]+) encountered at address 0x[0-9a-fA-F]+(?:: (.+))?$`)
+	// And on macOS, where the kernel tells of it before it becomes a signal.
+	reLLDBMachException = regexp.MustCompile(`^(EXC_[A-Z_]+)(?: \((.*)\))?$`)
+	reLLDBFaultAddress  = regexp.MustCompile(`\baddress=(0x[0-9a-fA-F]+)`)
 	// What the program that lldb debugs with on Windows says of itself, in between.
 	reLLDBServer = regexp.MustCompile(`^(lldb-server(-local_build| exiting\.\.\.)|Connection established\.|(Launched .* as|Attached to) process \d+\.\.\.)$`)
 )
@@ -162,6 +165,10 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 		}
 	}
 	atEntry := "breakpoint set --one-shot true -n " + entrySym
+	if lang == analysis.LangGo && runtime.GOOS == "darwin" {
+		// Apple's lldb looks for what comes after the point only, unless it is told that this is all.
+		atEntry = "breakpoint set --one-shot true -F " + entrySym
+	}
 	if lang == analysis.LangASM {
 		// What lldb takes for the start of a function that sets itself up is its first instruction.
 		atEntry = "breakpoint set --one-shot true --skip-prologue false -n " + entrySym
@@ -171,7 +178,11 @@ func startLLDBSession(parentCtx context.Context, lang analysis.Lang, o Options) 
 		bodyLine = findGoFuncFirstBodyLine(entryFile, targetName)
 	}
 	// On Windows the entry that lldb would stop at is not the program's, but the system's.
-	stopAtEntry := lang == analysis.LangASM && entrySym == "_start" && runtime.GOOS != "windows"
+	stopAtEntry := lang == analysis.LangASM && entrySym == "_start" && runtime.GOOS == "linux"
+	if lang == analysis.LangASM && entrySym == "_start" && runtime.GOOS == "darwin" {
+		// Nor is it on macOS, where lldb also takes the first underscore for that of C.
+		atEntry = fmt.Sprintf("breakpoint set --one-shot true --skip-prologue false -n start --shlib %q", filepath.Base(program))
+	}
 	if bodyLine > 0 {
 		_ = l.SetBreakpoint(entryFile, bodyLine, "")
 	} else if !stopAtEntry {
@@ -578,6 +589,11 @@ func (l *lldbBackend) inspectStop(respLines []string, fallbackNote string) (Debu
 		code, _ := strconv.ParseUint(m[1], 0, 32)
 		if reason = platform.ExitText(int(code)); m[2] != "" {
 			reason = strings.ToLower(m[2][:1]) + m[2][1:]
+		}
+		signal = reason + ", "
+	} else if m := reLLDBMachException.FindStringSubmatch(reason); m != nil {
+		if at := reLLDBFaultAddress.FindStringSubmatch(m[2]); at != nil {
+			reason = m[1] + " at " + at[1]
 		}
 		signal = reason + ", "
 	}

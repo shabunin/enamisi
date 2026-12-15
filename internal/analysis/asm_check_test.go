@@ -169,3 +169,27 @@ func TestGoAssemblyCheckedAgainstGo(t *testing.T) {
 		t.Fatalf("want the wrong offset of b on line 5, got %+v", found)
 	}
 }
+
+// Apple's assembler is clang, which is told otherwise to read what it is given.
+func TestAsmCheckedOnMacOS(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the assembler of macOS")
+	}
+	needTools(t, "as")
+	src := ".text\n.globl _f\n_f:\n  ret\n"
+	if got := asmProblems(t, "", "a.s", src); len(got) != 0 {
+		t.Errorf("correct code has no problems, got %v", got)
+	}
+	got := asmProblems(t, "", "a.s", src+"  bogus\n")
+	if len(got) != 1 || !strings.Contains(got[5], "mnemonic") {
+		t.Errorf("want an unknown instruction on line 5, got %v", got)
+	}
+	obj := filepath.Join(t.TempDir(), "a.o")
+	if _, said, ok := AssembleAsm(filepath.Join(t.TempDir(), "a.s"), src, obj); !ok {
+		t.Errorf("not assembled: %s", said)
+	}
+	targets := FindRunTargets("a.s", ".globl _main\n.text\n_main:\n  ret\n")
+	if len(targets) != 1 || targets[0].Name != "main" || targets[0].Line != 3 {
+		t.Errorf("what can be run: %+v", targets)
+	}
+}

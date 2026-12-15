@@ -261,7 +261,7 @@ func gitHeadFileContent(projectRoot, filePath string) (content string, inRepo bo
 		if err != nil {
 			return "", false, false
 		}
-		repoRoot = strings.TrimSpace(string(topOut))
+		repoRoot = asGiven(dir, strings.TrimSpace(string(topOut)))
 	}
 
 	rel, err := filepath.Rel(repoRoot, filePath)
@@ -847,4 +847,24 @@ func splitLinesPreserve(s string) []string {
 		return nil
 	}
 	return strings.Split(s, "\n")
+}
+
+// asGiven returns the root of a repository by the name that a folder in it has here: git tells where it
+// really is, which is another name if a link is on the way to it.
+func asGiven(dir, root string) string {
+	if rel, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(rel) {
+		return root
+	}
+	want, err := os.Stat(root)
+	if err != nil {
+		return root
+	}
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if st, err := os.Stat(d); err == nil && os.SameFile(st, want) {
+			return d
+		}
+		if d == filepath.Dir(d) {
+			return root
+		}
+	}
 }

@@ -323,6 +323,7 @@ func removeBuilt(bin string) {
 	for _, f := range []string{bin + ".o", base + ".pdb", base + ".ilk"} {
 		_ = os.Remove(f)
 	}
+	_ = os.RemoveAll(bin + ".dSYM") // where the compiler puts the debug information on macOS
 	if err := os.Remove(bin); err == nil || errors.Is(err, os.ErrNotExist) || runtime.GOOS != "windows" {
 		return
 	}

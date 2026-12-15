@@ -457,9 +457,6 @@ func TestCProfile(t *testing.T) {
 	if p := profile(t, req, ProfCPU); !p.Root.path("main", "fib", "fib") || !p.Root.path("worker") {
 		t.Error("calls are missing from the profile")
 	}
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		return
-	}
 	if p := profile(t, req, ProfHeap); top(t, p, "main").FlatVal < 97 {
 		t.Error("the allocation is missing")
 	}

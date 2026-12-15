@@ -81,7 +81,7 @@ func (a *App) moveFile(arg string, force bool) {
 		if name := filepath.Base(args[len(args)-1]); strings.EqualFold(name, filepath.Base(src)) {
 			dst = filepath.Join(filepath.Dir(src), name)
 		}
-	} else if a.FS.IsDir(dst) {
+	} else if a.FS.IsDir(dst) && !fs.SameFile(src, dst) {
 		dst = filepath.Join(dst, filepath.Base(src)) // into a folder that is there
 	}
 	if a.FS.IsDir(src) {

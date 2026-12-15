@@ -310,6 +310,9 @@ func absolute(dir, path string) string {
 
 var reMakeTarget = regexp.MustCompile(`(?m)^([^#\s:=%.][^:=%\t]*|\.?/[^:=%\t]+)::?( |$)(.*)$`)
 
+// The make of macOS, 3.81, still says commands.
+var reMakeRecipe = regexp.MustCompile(`(?m)^#\s+(?:recipe|commands) to execute`)
+
 // makeTargets reads the targets from make's own database.
 func (p Project) makeTargets(ctx context.Context) ([]Target, error) {
 	bin, err := tool("make")
@@ -329,7 +332,7 @@ func (p Project) makeTargets(ctx context.Context) ([]Target, error) {
 			continue
 		}
 		phony := strings.Contains(block, "Phony target")
-		if !phony && strings.TrimSpace(m[3]) == "" && !strings.Contains(block, "recipe to execute") {
+		if !phony && strings.TrimSpace(m[3]) == "" && !reMakeRecipe.MatchString(block) {
 			continue
 		}
 		t := Target{Name: m[1], Kind: "file"}
@@ -347,7 +350,7 @@ func output(ctx context.Context, dir string, argv ...string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = platform.EnvIn(dir, "LC_ALL=C")
 	platform.ConfigureProcessGroup(cmd)
 	var out, msgs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &msgs

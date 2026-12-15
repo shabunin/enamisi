@@ -383,7 +383,9 @@ func (c *Client) Calls(ctx context.Context, files Files, path string, p Position
 		To         wireItem
 		FromRanges []Range
 	}
-	if err = c.call(ctx, files, "callHierarchy/outgoingCalls", map[string]any{"item": items[0].raw}, &out); err != nil {
+	if c.call(ctx, files, "callHierarchy/outgoingCalls", map[string]any{"item": items[0].raw}, &out) != nil {
+		// clangd can do it since its version 20.
+		callees, err = c.calleesOf(ctx, files, targetLoc)
 		return
 	}
 	callerLines := linesOf(targetLoc.Path)
@@ -398,23 +400,78 @@ func (c *Client) Calls(ctx context.Context, files Files, path string, p Position
 	return
 }
 
+// maxCallees bounds what is asked one by one.
+const maxCallees = 200
+
+// calleesOf finds what a function calls by the names of functions in it, for a server that does not
+// tell. One that is only mentioned, such as a callback, is taken for one that is called.
+func (c *Client) calleesOf(ctx context.Context, files Files, fn Location) ([]Call, error) {
+	body, _, err := c.functionAt(ctx, files, fn.Path, fn.Range.Start)
+	if err != nil {
+		return nil, err
+	}
+	toks, err := c.Tokens(ctx, files, fn.Path)
+	if err != nil {
+		return nil, err
+	}
+	lines := c.linesFor(files)(fn.Path)
+	var out []Call
+	known := make(map[string]int)
+	for _, t := range toks {
+		at := Position{Line: t.Line, Col: t.Col}
+		if t.Type != "function" && t.Type != "method" || before(at, body.Start) || !before(at, body.End) || at == fn.Range.Start ||
+			t.Line >= len(lines) || t.Col+t.Len > len(lines[t.Line]) {
+			continue
+		}
+		name := lines[t.Line][t.Col : t.Col+t.Len]
+		site := Range{Start: at, End: Position{Line: t.Line, Col: t.Col + t.Len}}
+		if i, ok := known[name]; ok {
+			out[i].Sites = append(out[i].Sites, site)
+			continue
+		}
+		if len(out) == maxCallees {
+			break
+		}
+		where, err := c.Definition(ctx, files, fn.Path, at)
+		if err != nil {
+			return nil, err
+		}
+		if len(where) > 0 {
+			known[name] = len(out)
+			out = append(out, Call{Name: name, At: where[0], Sites: []Range{site}})
+		}
+	}
+	return out, nil
+}
+
+func before(a, b Position) bool { return a.Line < b.Line || a.Line == b.Line && a.Col < b.Col }
+
 // around returns where the name of the function is that a position is in.
 func (c *Client) around(ctx context.Context, files Files, path string, p Position) (Position, error) {
+	_, name, err := c.functionAt(ctx, files, path, p)
+	if err != nil {
+		return p, err
+	}
+	return name.Start, nil
+}
+
+// functionAt finds the function that a position is in, and its name.
+func (c *Client) functionAt(ctx context.Context, files Files, path string, p Position) (whole, name Range, err error) {
 	var list []struct {
 		Kind                  int
 		Range, SelectionRange Range
 	}
-	err := c.call(ctx, files, "textDocument/documentSymbol", map[string]any{"textDocument": map[string]any{"uri": toURI(path)}}, &list)
+	err = c.call(ctx, files, "textDocument/documentSymbol", map[string]any{"textDocument": map[string]any{"uri": toURI(path)}}, &list)
 	if err != nil {
-		return p, err
+		return whole, name, err
 	}
 	lines := c.linesFor(files)(path)
 	for _, s := range list {
 		if s.Kind == 12 && s.Range.Start.Line <= p.Line && p.Line <= s.Range.End.Line {
-			return c.inBytes(lines, s.SelectionRange).Start, nil
+			return c.inBytes(lines, s.Range), c.inBytes(lines, s.SelectionRange), nil
 		}
 	}
-	return p, errors.New("there is no function here")
+	return whole, name, errors.New("there is no function here")
 }
 
 // Diagnostic is something that is wrong with a file.

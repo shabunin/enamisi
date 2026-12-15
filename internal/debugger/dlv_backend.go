@@ -356,7 +356,7 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 			buildCmd = exec.CommandContext(parentCtx, goBin, "build", "-buildvcs=false", "-gcflags=all=-N", "-gcflags=.=-N -l", "-o", binFile, ".")
 		}
 		buildCmd.Dir = filepath.Dir(entryFile)
-		buildCmd.Env = os.Environ()
+		buildCmd.Env = platform.EnvIn(buildCmd.Dir)
 		platform.ConfigureProcessGroup(buildCmd)
 		if buildOut, buildErr := buildCmd.CombinedOutput(); buildErr != nil {
 			// The compiler's own words: no other debugger would build what does not compile.

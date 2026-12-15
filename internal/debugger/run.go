@@ -280,6 +280,15 @@ func AsmBuildSteps(file, out string) ([][]string, error) {
 		if platform.ForMicrosoft(cc) {
 			return asmForMicrosoft(cc, file, out, usesLibc), nil
 		}
+		if runtime.GOOS == "darwin" {
+			// The lines of the source stay in the object file, which must be there to debug the program.
+			obj := out + ".o"
+			link := []string{cc, obj, "-o", out}
+			if !usesLibc {
+				link = append(link, "-nostartfiles", "-Wl,-e,_start")
+			}
+			return [][]string{{cc, "-g", "-c", file, "-o", obj}, link}, nil
+		}
 		return [][]string{{cc, "-g", file, "-o", out}}, nil
 	}
 	as, err := needTool("as")

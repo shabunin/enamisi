@@ -377,3 +377,14 @@ func ToolVersion(bin string, args ...string) string {
 	}
 	return fmt.Sprintf("installed (%s)", programLabel(bin))
 }
+
+// EnvIn is the editor's environment for a program that is started in a folder. Where a link is on the
+// way to it, such as /tmp on macOS, PWD has the name that the folder is called by here, which go and
+// shells keep to, as long as it is the right one: os/exec sets it only where Env is nil.
+func EnvIn(dir string, extra ...string) []string {
+	env := os.Environ()
+	if runtime.GOOS != "windows" && filepath.IsAbs(dir) {
+		env = append(env, "PWD="+dir)
+	}
+	return append(env, extra...)
+}

@@ -8,7 +8,8 @@ build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/enamisi
 
 install: build
-	install -Dm755 $(BIN) $(PREFIX)/bin/enamisi
+	install -d $(PREFIX)/bin
+	install -m755 $(BIN) $(PREFIX)/bin/enamisi
 
 test:
 	$(GO) test ./...

@@ -3,6 +3,7 @@ package format
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -66,9 +67,13 @@ func TestPythonImports(t *testing.T) {
 func TestCIncludes(t *testing.T) {
 	need(t, "cc")
 	do := func(src string) Result { return OrganizeCIncludes(filepath.Join(t.TempDir(), "a.c"), src) }
+	want := "/* about\n   malloc */\n#include <ctype.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\n#ifdef WIN\n#include <windows.h>\n#endif\n// uses exit and bool\nint main(void) {\n\tuint8_t x = 1;\n\tprintf(\"%d %zu\\n\", x, strlen(\"malloc\"));\n\treturn 0;\n}\n"
+	if runtime.GOOS == "darwin" { // where <stdlib.h> has these types too, and the compiler misses nothing
+		want = strings.Replace(want, "#include <stdint.h>\n", "", 1)
+	}
 	same(t, do,
 		"/* about\n   malloc */\n#include <stdlib.h>\n#include <ctype.h>\n#include <stdlib.h>\n\n#ifdef WIN\n#include <windows.h>\n#endif\n// uses exit and bool\nint main(void) {\n\tuint8_t x = 1;\n\tprintf(\"%d %zu\\n\", x, strlen(\"malloc\"));\n\treturn 0;\n}\n",
-		"/* about\n   malloc */\n#include <ctype.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\n#ifdef WIN\n#include <windows.h>\n#endif\n// uses exit and bool\nint main(void) {\n\tuint8_t x = 1;\n\tprintf(\"%d %zu\\n\", x, strlen(\"malloc\"));\n\treturn 0;\n}\n")
+		want)
 	if res := do("int f(void);\n"); res.Err != nil || res.Changed {
 		t.Errorf("%+v", res)
 	}

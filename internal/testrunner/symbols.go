@@ -16,6 +16,9 @@ type symbolTable struct {
 	dynamic bool   // the program is loaded at a random address
 }
 
+// machoStab are the bits of the type of a symbol that say that it is there for debuggers only.
+const machoStab = 0xe0
+
 func readSymbols(path string) (*symbolTable, error) {
 	t := &symbolTable{}
 	if f, err := elf.Open(path); err == nil {
@@ -40,7 +43,7 @@ func readSymbols(path string) (*symbolTable, error) {
 		defer f.Close()
 		if f.Symtab != nil {
 			for _, s := range f.Symtab.Syms {
-				if s.Sect == 1 { // __text
+				if s.Sect == 1 && s.Type&machoStab == 0 { // __text
 					t.add(s.Value, strings.TrimPrefix(s.Name, "_"))
 				}
 			}

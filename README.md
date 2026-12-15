@@ -32,8 +32,8 @@ enamisi doctor       # which compilers and debuggers were found
 ```
 
 Linux is the main platform. The editor is tested on Windows 11 too, in a console and in the window of
-Git Bash. The code also compiles for macOS, but is not tested there.
-[docs/platforms.md](docs/platforms.md) tells what differs on Windows, and what is still to check.
+Git Bash, and its tests have been run on macOS 15 with an Intel processor.
+[docs/platforms.md](docs/platforms.md) tells what differs on both, and what is still to check.
 
 Enamisi runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
 `gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3` and its Jedi, `git`; `dlv`, `gdb`, or `lldb`
@@ -430,7 +430,7 @@ apart from the others: programs without these rights cannot get at them.
 - Saving replaces a file atomically, and a failed save is always reported.
 - `:q` and `:qa` refuse to drop unsaved edits; add `!` to discard them.
 - A file changed by another program is never silently overwritten: `:w!` keeps your version, `:e!`
-  takes theirs. On Linux and Windows such changes are noticed at once, elsewhere within two seconds
+  takes theirs. On Linux, macOS and Windows such changes are noticed at once, elsewhere within two seconds
   for open files and at the next save for the rest.
 - Unsaved edits survive a crash or a closed terminal: reopen the file and run `:recover`.
 - Every save is kept in local history (`Space H`): the last 30 of a file, and for a month after

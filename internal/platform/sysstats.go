@@ -18,7 +18,7 @@ type SysStats struct {
 }
 
 // ReadSysStats reads real system uptime (/proc/uptime) and memory usage (/proc/meminfo) on Linux,
-// and asks Windows for both, falling back to process uptime since startedAt and Go runtime memory stats
+// and asks macOS and Windows for both, falling back to process uptime since startedAt and Go runtime memory stats
 // on other platforms.
 func ReadSysStats(startedAt time.Time) SysStats {
 	if st, ok := systemStats(); ok {

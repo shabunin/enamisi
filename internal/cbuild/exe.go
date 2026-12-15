@@ -8,6 +8,7 @@ import (
 	iofs "io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -63,14 +64,58 @@ func executables(dir string) []string {
 	return out
 }
 
+// Types of the symbols that a program for macOS has for debuggers.
+const (
+	stabSource = 0x64 // N_SO: a folder that ends with a slash, or a file in the one before
+	stabObject = 0x66 // N_OSO: an object file
+)
+
+// machoSources returns the source files of a program for macOS. Their debug information is not in
+// it, but in the object files, which it names, or in a .dSYM folder next to it.
+func machoSources(program string) (sources []string, ok bool) {
+	f, err := macho.Open(program)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	if f.Symtab == nil {
+		return nil, false
+	}
+	dir := ""
+	for _, s := range f.Symtab.Syms {
+		switch {
+		case s.Type == stabObject:
+			ok = true
+		case s.Type != stabSource:
+		case s.Name == "" || strings.HasSuffix(s.Name, "/"):
+			dir = s.Name
+		default:
+			sources = append(sources, absolute(dir, s.Name))
+		}
+	}
+	return sources, ok
+}
+
+// dwarfOf returns the debug information of a program that is open.
+func dwarfOf(program string, info func() (*dwarf.Data, error)) (*dwarf.Data, error) {
+	if f, err := macho.Open(filepath.Join(program+".dSYM", "Contents", "Resources", "DWARF", filepath.Base(program))); err == nil {
+		defer f.Close()
+		return f.DWARF()
+	}
+	return info()
+}
+
 // HasDebugInfo reports whether a program was built with -g.
 func HasDebugInfo(program string) bool {
+	if _, ok := machoSources(program); ok {
+		return true
+	}
 	info, closeFile, ok := openExe(program)
 	if !ok {
 		return false
 	}
 	defer func() { _ = closeFile() }()
-	d, err := info()
+	d, err := dwarfOf(program, info)
 	if err != nil {
 		return false
 	}
@@ -80,12 +125,18 @@ func HasDebugInfo(program string) bool {
 
 // builtFrom reports whether a program's debug information says that it contains a source file.
 func builtFrom(program, file string) bool {
+	isFile := func(src string) bool {
+		return src == file || filepath.Base(src) == filepath.Base(file) && sameFile(src, file)
+	}
+	if sources, ok := machoSources(program); ok {
+		return slices.ContainsFunc(sources, isFile)
+	}
 	info, closeFile, ok := openExe(program)
 	if !ok {
 		return false
 	}
 	defer func() { _ = closeFile() }()
-	d, err := info()
+	d, err := dwarfOf(program, info)
 	if err != nil {
 		return false
 	}
@@ -99,7 +150,7 @@ func builtFrom(program, file string) bool {
 		}
 		name, _ := e.Val(dwarf.AttrName).(string)
 		dir, _ := e.Val(dwarf.AttrCompDir).(string)
-		if src := absolute(dir, name); src == file || filepath.Base(src) == filepath.Base(file) && sameFile(src, file) {
+		if isFile(absolute(dir, name)) {
 			return true
 		}
 	}

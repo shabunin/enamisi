@@ -180,6 +180,8 @@ func RunDoctor() *DoctorReport {
 		install := "dnf install clang-tools-extra · apt install clangd"
 		if runtime.GOOS == "windows" {
 			install = "winget install LLVM.LLVM"
+		} else if runtime.GOOS == "darwin" {
+			install = "xcode-select --install"
 		}
 		add(DoctorCheck{Category: "C Toolchain", Name: "clangd", Status: StatusOptional, Required: false, Detail: "Needed for exact completion, navigation and refactoring in C (" + install + ")"})
 	}
@@ -205,7 +207,11 @@ func RunDoctor() *DoctorReport {
 
 	ldBin := ResolveTool("ld")
 	if ldBin != "" {
-		add(DoctorCheck{Category: "Assembly & Binutils", Name: "ld", Status: StatusOK, Required: true, Path: ldBin, Version: ToolVersion(ldBin, "--version")})
+		version := "--version"
+		if runtime.GOOS == "darwin" {
+			version = "-v"
+		}
+		add(DoctorCheck{Category: "Assembly & Binutils", Name: "ld", Status: StatusOK, Required: true, Path: ldBin, Version: ToolVersion(ldBin, version)})
 	} else if clangDoesIt {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "ld", Status: StatusOK, Path: clang, Detail: "clang links them"})
 	} else {
@@ -281,6 +287,8 @@ func RunDoctor() *DoctorReport {
 		install := "dnf install python3-jedi · apt install python3-jedi"
 		if runtime.GOOS == "windows" {
 			install = "py -m pip install jedi"
+		} else if runtime.GOOS == "darwin" {
+			install = "python3 -m pip install --user --break-system-packages jedi"
 		}
 		add(DoctorCheck{Category: "Python Toolchain", Name: "jedi", Status: StatusOptional, Required: false, Detail: "Needed for exact completion, navigation and references in Python (" + install + ")"})
 	}

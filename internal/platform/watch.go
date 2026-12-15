@@ -6,7 +6,7 @@ import (
 )
 
 // Watcher reports changes to the files under a directory. It is fed by the kernel where the
-// platform has a way to ask (inotify on Linux, ReadDirectoryChangesW on Windows); elsewhere Watch
+// platform has a way to ask (inotify on Linux, kqueue on macOS, ReadDirectoryChangesW on Windows); elsewhere Watch
 // reports that it cannot.
 type Watcher struct {
 	closeOnce sync.Once

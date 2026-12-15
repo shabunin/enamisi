@@ -533,7 +533,8 @@ func (c *cChecker) sameCode(files map[string]string) error {
 		return nil
 	}
 	affected := c.compiling(files)
-	names := regexp.MustCompile(`\b(?:` + regexp.QuoteMeta(c.r.old) + `|` + regexp.QuoteMeta(c.r.new) + `)\b`)
+	// On macOS a name begins with one more underscore in assembly.
+	names := regexp.MustCompile(`\b_?(?:` + regexp.QuoteMeta(c.r.old) + `|` + regexp.QuoteMeta(c.r.new) + `)\b`)
 	code := func() ([]string, []error) {
 		out, errs := make([]string, len(affected)), make([]error, len(affected))
 		each(affected, func(i int, fp string) {
