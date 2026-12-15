@@ -78,6 +78,7 @@ const (
 	OverlayRecentLocations  OverlayMode = "recent-locations"
 	OverlayDocScanProgress  OverlayMode = "doc-scan-progress"
 	OverlayBgTasks          OverlayMode = "bg-tasks"
+	OverlayAbout            OverlayMode = "about"
 )
 
 // PaletteItem is one selectable entry in Command Palette / Goto File / Goto Symbol.

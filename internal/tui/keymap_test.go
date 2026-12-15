@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"charm-ide/internal/ui"
 )
 
 // withKeys gives the editor the user's shortcuts, as keys.json would have them.
@@ -136,4 +138,85 @@ func TestKeysCommandMakesTheFileAndReadsItWhenSaved(t *testing.T) {
 	if len(app.Keys["normal"]) != 1 || !strings.Contains(app.StatusMsg, "nowhere") {
 		t.Fatalf("not read again when saved: %v, %s", app.Keys, app.StatusMsg)
 	}
+}
+
+func TestHintsShowTheUsersShortcuts(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "a\n"}, "a.txt")
+	withKeys(t, app, `{
+		"normal": {"<C-p>": "<Space>f", "<Space>z": ":wm minimize", "<Space>b": ":ls", "<Space>lz": "<Nop>"},
+		"window": {"<C-h>": "h"}
+	}`)
+	screen := func() string { return wholeScreen(app) }
+	// Space waits for the rest of <Space>z, and its menu is shown meanwhile, with the user's in it.
+	pressKeys(app, " ")
+	s := screen()
+	for _, want := range []string{"SPACE LEADER", "Find File  <C-p>", "z   :wm minimize", "b   :ls"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("Space: no %q in\n%s", want, s)
+		}
+	}
+	// The wait over, the editor's own menu is open, and the user's keys are still taken in it.
+	app.flushKeys()
+	if app.HelixLeader != "space" || !strings.Contains(screen(), "z   :wm minimize") {
+		t.Fatalf("after the wait: leader %q", app.HelixLeader)
+	}
+	pressKeys(app, "z")
+	if len(app.WM.Minimized) != 1 {
+		t.Fatalf("Space (wait) z did nothing: %s", app.StatusMsg)
+	}
+	app.WMRestore(0)
+	// Space l waits for the rest of <Space>lz, and shows the menu of the panels with it.
+	pressKeys(app, " ", "l")
+	if s := screen(); !strings.Contains(s, "PANELS") || !strings.Contains(s, "z   Nothing (<Nop>)") {
+		t.Fatalf("Space l:\n%s", s)
+	}
+	pressKeys(app, "p")
+	if app.BottomTab != "problems" {
+		t.Fatalf("Space l p: %q", app.BottomTab)
+	}
+	// Window mode says the user's keys first.
+	app.FocusPanel("editor")
+	pressKeys(app, " ", "w")
+	if s := screen(); !strings.Contains(s, "<C-h>:h") {
+		t.Errorf("window mode does not tell <C-h>:\n%s", s)
+	}
+	pressKeys(app, "\x1b")
+}
+
+func TestAboutTellsTheBuild(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "a\n"}, "a.txt")
+	var copied string
+	app.CB.CopyClip = func(s string) { copied = s }
+	app.executeExCommand("about")
+	s := wholeScreen(app)
+	for _, want := range []string{"About", "CharmIDE", "Version", "Commit", "keys.json"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("no %q in\n%s", want, s)
+		}
+	}
+	pressKeys(app, "c")
+	if !strings.HasPrefix(copied, "charm-ide ") || app.Overlay != OverlayAbout {
+		t.Errorf("c copied %q", copied)
+	}
+	pressKeys(app, "\x1b")
+	if app.Overlay != OverlayNone {
+		t.Fatal("Esc does not close it")
+	}
+	// The ◆ at the left of the header opens it too.
+	hb := hitboxOf(t, app, "btn-about", "")
+	app.HandleMouse("click", hb.ColStart, hb.Row, false)
+	if app.Overlay != OverlayAbout {
+		t.Fatal("a click on ◆ does not open About")
+	}
+}
+
+// wholeScreen is what is on the screen, the windows over the panes too, without colors.
+func wholeScreen(app *App) string {
+	var out strings.Builder
+	write := app.CB.Write
+	app.CB.Write = func(s string) { out.WriteString(s) }
+	app.prevCanvasValid = false // all of it, not what changed
+	app.Render()
+	app.CB.Write = write
+	return ui.StripANSI(out.String())
 }

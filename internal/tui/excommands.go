@@ -817,6 +817,8 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.StartAsyncDocScan(true)
 	case "doctor", "check", "diag":
 		a.RunDoctor()
+	case "about", "version", "ver":
+		a.OpenAbout()
 	case "keys", "keymap", "shortcuts":
 		a.openKeys(arg)
 	case "settings", "prefs", "preferences", "options":

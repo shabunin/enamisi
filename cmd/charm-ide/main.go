@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +34,7 @@ func main() {
 			runUnusedCLI(os.Args[2:])
 			return
 		case "version", "--version", "-v":
-			fmt.Printf("charm-ide (%s · %s)\n", platform.HostSummary(), runtime.Version())
+			fmt.Printf("charm-ide %s\n", platform.BuildInfo())
 			return
 		case "help", "--help", "-h":
 			printCLIHelp()

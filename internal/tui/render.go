@@ -159,6 +159,8 @@ func (a *App) RenderFrame() string {
 		out.WriteString(a.renderGitPromptWindow())
 	} else if a.HelixLeader != "" {
 		out.WriteString(a.renderHelixHintWindow())
+	} else if title, hints := a.pendingHints(); len(hints) > 0 {
+		out.WriteString(a.renderKeyHints(title, hints))
 	} else if a.Vim != nil && a.Vim.PendingReg {
 		out.WriteString(a.renderVimRegisterHintWindow())
 	}
@@ -172,7 +174,8 @@ func (a *App) RenderFrame() string {
 func (a *App) Render() {
 	a.keepFolds()
 	a.keepBreakpoints()
-	hasOverlay := a.Overlay != OverlayNone || a.HelixLeader != "" || (a.Vim != nil && a.Vim.PendingReg) || a.gitPromptWindowed()
+	hasOverlay := a.Overlay != OverlayNone || a.HelixLeader != "" || (a.Vim != nil && a.Vim.PendingReg) || a.gitPromptWindowed() ||
+		(len(a.keyPending) > 0 && a.pendingHintsShown())
 	if !a.ZenMode && !hasOverlay {
 		a.Hitboxes = a.Hitboxes[:0]
 		a.hidePanes()
@@ -220,7 +223,8 @@ func (a *App) renderHeaderBar() string {
 	}
 
 	th := currentTheme()
-	writeSeg(th.BrandBadge+" ◆ \x1b[0m ", "", "")
+	writeSeg(th.BrandBadge+" ◆ \x1b[0m", "btn-about", "") // About, by a click
+	writeSeg(" ", "", "")
 	a.workspaceChips(writeSeg)
 	a.minimizedChips(writeSeg)
 
@@ -1476,13 +1480,17 @@ func (a *App) renderStatusBar() string {
 	activeTasks := a.ActiveTaskCount()
 	var right string
 	if mode == editor.VimWindow {
-		if a.Cols >= 150 {
+		// The user's own keys first, and as many of the editor's as there is room for.
+		yours := a.yourKeysHint("window")
+		extra := VisibleWidth(yours)
+		if a.Cols >= 150+extra {
 			right = "\x1b[38;5;81mh/j/k/l\x1b[38;5;248m:Focus  \x1b[38;5;81mH/J/K/L\x1b[38;5;248m:Move  \x1b[38;5;81m+/-\x1b[38;5;248m:Resize  \x1b[38;5;81mv/s\x1b[38;5;248m:Split  \x1b[38;5;81mf\x1b[38;5;248m:Float  \x1b[38;5;81mm\x1b[38;5;248m:Max  \x1b[38;5;81mi/u\x1b[38;5;248m:Min/Restore  \x1b[38;5;81ma\x1b[38;5;248m:Parent  \x1b[38;5;81mx\x1b[38;5;248m:Mark  \x1b[38;5;81mg\x1b[38;5;248m:Unite  \x1b[38;5;81mq\x1b[38;5;248m:Close  \x1b[38;5;252mEsc:Done\x1b[0m "
-		} else if a.Cols >= 106 {
+		} else if a.Cols >= 106+extra {
 			right = "\x1b[38;5;81mh/j/k/l\x1b[38;5;248m:Focus  \x1b[38;5;81mH/J/K/L\x1b[38;5;248m:Move  \x1b[38;5;81mf\x1b[38;5;248m:Float  \x1b[38;5;81mi\x1b[38;5;248m:Min  \x1b[38;5;81ma\x1b[38;5;248m:Parent  \x1b[38;5;81mx\x1b[38;5;248m:Mark  \x1b[38;5;81mg\x1b[38;5;248m:Unite  \x1b[38;5;81mq\x1b[38;5;248m:Close  \x1b[38;5;252mEsc:Done\x1b[0m "
 		} else {
 			right = "\x1b[38;5;81mhjkl\x1b[38;5;248m:Focus \x1b[38;5;81mHJKL\x1b[38;5;248m:Move \x1b[38;5;81m+/-\x1b[38;5;248m:Size \x1b[38;5;81mv/s\x1b[38;5;248m:Split \x1b[38;5;81mq\x1b[38;5;248m:Close \x1b[38;5;252mEsc:Done\x1b[0m "
 		}
+		right = yours + right
 	} else if mode == editor.VimDebug && activeTasks == 0 {
 		if a.Cols >= 122 {
 			tasksCluster := a.renderBgJobsStatusBadge(a.Rows-1, a.Cols-1)
@@ -2013,19 +2021,41 @@ func (a *App) renderOverlay() string {
 
 	case OverlayDocScanProgress:
 		return a.renderDocScanProgressOverlay()
+
+	case OverlayAbout:
+		return a.renderAboutOverlay()
 	}
 	return ""
 }
 
 func (a *App) renderHelixHintWindow() string {
-	title, hints := editor.HelixHintMenu(a.HelixLeader)
-	if a.HelixLeader == "panels" {
-		title, hints = "PANELS (Space l)", nil
-		for _, k := range panelKeys {
-			hints = append(hints, editor.HelixHint{Key: k.key, Label: k.label})
+	var title string
+	var hints []keyHint
+	if prefix, ok := leaderKeys[a.HelixLeader]; ok {
+		title, hints = a.menuHints(prefix, a.keyModeOf(true))
+	} else {
+		var menu []editor.HelixHint
+		title, menu = editor.HelixHintMenu(a.HelixLeader)
+		for _, h := range menu {
+			hints = append(hints, keyHint{Key: h.Key, Label: h.Label})
 		}
-		hints = append(hints, editor.HelixHint{Key: "q", Label: "Close This Pane"}, editor.HelixHint{Key: "w", Label: "Window Mode"},
-			editor.HelixHint{Key: "r", Label: "Reset Layout"})
+	}
+	return a.renderKeyHints(title, hints)
+}
+
+// renderKeyHints draws a menu of keys: the keys of the user's own shortcuts in blue, and after
+// a key of the editor the user's keys that do the same.
+func (a *App) renderKeyHints(title string, hints []keyHint) string {
+	keyW := 3
+	for _, h := range hints {
+		keyW = maxInt(keyW, VisibleWidth(h.Key))
+	}
+	keyW = minInt(keyW, 12)
+	label := func(h keyHint) string {
+		if h.Also != "" {
+			return h.Label + "  " + h.Also
+		}
+		return h.Label
 	}
 	// As many columns as it takes to show every key: a list that is cut at the bottom hides
 	// the keys below, and the menu is there to tell them.
@@ -2036,7 +2066,7 @@ func (a *App) renderHelixHintWindow() string {
 	if cols > 1 {
 		cellW = 0
 		for _, h := range hints {
-			cellW = maxInt(cellW, VisibleWidth(h.Label)+6)
+			cellW = maxInt(cellW, VisibleWidth(label(h))+keyW+3)
 		}
 		room := maxInt(1, a.Cols-6-2)
 		if cols*cellW > room {
@@ -2062,11 +2092,19 @@ func (a *App) renderHelixHintWindow() string {
 				if i >= len(hints) {
 					break
 				}
-				key := hints[i].Key
+				h := hints[i]
+				key := h.Key
 				if key == " " {
 					key = "␣"
 				}
-				cell := fmt.Sprintf(" \x1b[1;38;5;220m%-3s\x1b[0m \x1b[38;5;252m%s\x1b[0m", key, hints[i].Label)
+				color := "1;38;5;220"
+				if h.Yours {
+					color = "1;38;5;117"
+				}
+				cell := fmt.Sprintf(" \x1b[%sm%s\x1b[0m \x1b[38;5;252m%s\x1b[0m", color, key+strings.Repeat(" ", maxInt(0, keyW-VisibleWidth(key))), h.Label)
+				if h.Also != "" {
+					cell += "  \x1b[38;5;117m" + h.Also + "\x1b[0m"
+				}
 				if cols > 1 {
 					cell = FitANSI(cell, cellW-1) + " " // a label that is cut does not run into the next key
 				}

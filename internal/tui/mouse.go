@@ -653,6 +653,8 @@ func (a *App) executeHitbox(hb Hitbox) {
 		a.RunActiveTarget(hb.Payload)
 	case "btn-debug":
 		a.StartDebugger(hb.Payload)
+	case "btn-about":
+		a.OpenAbout()
 	case "btn-bench":
 		a.RunTestMode(testrunner.ModeBench, hb.Payload)
 	case "btn-race":

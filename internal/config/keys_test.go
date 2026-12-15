@@ -82,3 +82,16 @@ func TestKeymapIsRead(t *testing.T) {
 		t.Errorf("the template: %v %v", km, problems)
 	}
 }
+
+func TestKeysAreWrittenAsTheyAreRead(t *testing.T) {
+	for _, s := range []string{"gT", "<Space>lp", "<C-p>", "<C-Space>", "<C-]>", "<A-x>", "<S-Tab>", "<CR><Esc><BS>",
+		"<F1><F5><F12>", "<C-Up>", "<S-Left>", "<A-Down>", "<C-PageDown>", "<C-F5>", "<S-F1>", "<lt>a", "é", "<A-Space>", "<C-S-Up>"} {
+		keys, err := ParseKeys(s)
+		if err != nil {
+			t.Fatal(s, err)
+		}
+		if got := FormatKeys(keys); got != s {
+			t.Errorf("%q is written %q", s, got)
+		}
+	}
+}

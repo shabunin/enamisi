@@ -1152,6 +1152,8 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "tasks", InsertText: "tasks", Description: "Background tasks window", Category: "Panel"},
 		{Cmd: "doctor", InsertText: "doctor", Description: "Check installed toolchains", Category: "Project"},
 		{Cmd: "settings", InsertText: "settings", Description: "Open Settings (Space ,)", Category: "Config"},
+		{Cmd: "keys [reload]", InsertText: "keys", Description: "Your own shortcuts (keys.json)", Category: "Config"},
+		{Cmd: "about", InsertText: "about", Description: "About CharmIDE: version and build", Category: "Config"},
 		{Cmd: "set <key>=<val>", InsertText: "set ", Description: "Update setting (e.g. :set rnu)", Category: "Config"},
 		{Cmd: "theme <name>", InsertText: "theme ", Description: "Switch color theme", Category: "Config"},
 		{Cmd: "config [reload|reset]", InsertText: "config", Description: "Edit, reload, or reset config.json", Category: "Config"},

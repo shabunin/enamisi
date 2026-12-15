@@ -285,3 +285,79 @@ func KeysTemplate() string {
 	b.WriteString("}\n")
 	return b.String()
 }
+
+// keyNames are the names that keys are written with, by the token that the terminal sends.
+var keyNames = map[string]string{
+	" ": "Space", "\r": "CR", "\x1b": "Esc", "\t": "Tab", "\x7f": "BS", "<": "lt",
+	"\x1b[3~": "Del", "\x1b[2~": "Insert", "\x1b[Z": "S-Tab",
+	"\x1b[A": "Up", "\x1b[B": "Down", "\x1b[C": "Right", "\x1b[D": "Left",
+	"\x1b[H": "Home", "\x1b[F": "End", "\x1b[5~": "PageUp", "\x1b[6~": "PageDown",
+	"\x1bOP": "F1", "\x1bOQ": "F2", "\x1bOR": "F3", "\x1bOS": "F4",
+	"\x1b[15~": "F5", "\x1b[17~": "F6", "\x1b[18~": "F7", "\x1b[19~": "F8",
+	"\x1b[20~": "F9", "\x1b[21~": "F10", "\x1b[23~": "F11", "\x1b[24~": "F12",
+	"\x00": "C-Space",
+}
+
+// FormatKeys writes keys, as the terminal sends them, as keys.json has them: <C-p>, <Space>, gT.
+func FormatKeys(keys []string) string {
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(keyName(k))
+	}
+	return b.String()
+}
+
+func keyName(k string) string {
+	if n, ok := keyNames[k]; ok {
+		return "<" + n + ">"
+	}
+	if len(k) == 1 && k[0] < 0x20 {
+		if k[0] >= 1 && k[0] <= 26 {
+			return "<C-" + string(rune('a'+k[0]-1)) + ">"
+		}
+		return "<C-" + string(rune('['+k[0]-0x1b)) + ">"
+	}
+	// Modified keys, as xterm says them: ESC [ 1 ; m X and ESC [ n ; m ~.
+	if strings.HasPrefix(k, "\x1b[") && len(k) > 5 {
+		body := k[2:]
+		final := body[len(body)-1:]
+		if semi := strings.IndexByte(body, ';'); semi > 0 {
+			base := "\x1b[" + final
+			if final == "~" {
+				base = "\x1b[" + body[:semi] + "~"
+			} else if final >= "P" && final <= "S" {
+				base = "\x1bO" + final
+			}
+			var mod int
+			if _, err := fmt.Sscanf(body[semi+1:len(body)-1], "%d", &mod); err == nil && mod > 1 {
+				if n, ok := keyNames[base]; ok {
+					mod--
+					pre := ""
+					if mod&4 != 0 {
+						pre += "C-"
+					}
+					if mod&2 != 0 {
+						pre += "A-"
+					}
+					if mod&1 != 0 {
+						pre += "S-"
+					}
+					return "<" + pre + n + ">"
+				}
+			}
+		}
+	}
+	if strings.HasPrefix(k, "\x1b") && len(k) > 1 {
+		rest := k[1:]
+		if n, ok := keyNames[rest]; ok {
+			return "<A-" + n + ">"
+		}
+		if utf8.RuneCountInString(rest) == 1 {
+			return "<A-" + rest + ">"
+		}
+	}
+	if utf8.RuneCountInString(k) == 1 {
+		return k
+	}
+	return fmt.Sprintf("%q", k)
+}

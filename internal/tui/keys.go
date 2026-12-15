@@ -263,6 +263,10 @@ func (a *App) handleOverlayKey(raw string) {
 		a.handleDocScanProgressKey(raw)
 		return
 
+	case OverlayAbout:
+		a.handleAboutKey(raw)
+		return
+
 	case OverlayHover:
 		// Any key dismisses hover card
 		a.Overlay = OverlayNone

@@ -279,9 +279,21 @@ tools, Tasks), `debug`, `terminal` (before the key goes to the shell) and `globa
 but insert and terminal, where the mode has no shortcut of the same keys). Keys are written as
 in Vim: `<C-x>`, `<A-x>`, `<S-Tab>`, `<Space>`, `<CR>`, `<Esc>`, `<BS>`, `<Del>`, `<Up>`,
 `<C-Up>`, `<PageUp>`, `<F1>`..`<F12>`, `<lt>` for `<`. Keys that start a longer shortcut wait a
-second for the rest. Where keys are text (a prompt, the character after `r` or `t`, a
+second for the rest, and their menu is shown meanwhile. The menus of keys (`Space`, `g`,
+`Space l`) show your shortcuts in them, their keys in blue: one that goes on from the menu's
+keys (`<Space>z`), and after a key of the editor yours that do the same (`Find File  <C-p>`).
+Window mode tells yours first, in the line at the bottom. Where keys are text (a prompt, the character after `r` or `t`, a
 register) no shortcut takes them. A project cannot give keys of its own: what a key runs is
 yours to say.
+
+### About
+
+`:about` (or a click on the `◆` at the left of the header) tells the build that runs: its
+version, the commit it was built from and when it was made, whether it had changes not
+committed, the Go it was built with, and where the program, `config.json` and `keys.json` are.
+`c` copies the version, `k` opens your shortcuts. `charm-ide version` prints the same on one
+line. `go build` stamps the commit by itself; a version of your own is given with
+`-ldflags "-X charm-ide/internal/platform.Version=1.2"`.
 
 ## Workspaces
 
