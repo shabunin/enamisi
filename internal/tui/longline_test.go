@@ -70,12 +70,15 @@ func TestLongLineShowsWhatTheWholeLineWould(t *testing.T) {
 func TestLongLineIsColoredQuickly(t *testing.T) {
 	line := strings.Repeat(`{"key":"value","n":12345},`, 2<<20/26)
 	for _, scroll := range []int{0, len(line) / 2, len(line) - 40} {
-		start := time.Now()
+		per := time.Hour // of the fastest: on a busy machine others are held up
 		for range 20 {
+			start := time.Now()
 			part, skip := highlightVisible("data.json", line, scroll, 120, -1, -1, -1, -1, "", scroll, true, "", nil, nil, nil)
 			_ = ui.SliceANSI(part, skip, 120)
+			per = min(per, time.Since(start))
 		}
-		if per := time.Since(start) / 20; per > 15*time.Millisecond {
+		t.Logf("at column %d: %v", scroll, per)
+		if per > 15*time.Millisecond {
 			t.Errorf("at column %d a line of %d bytes takes %v to color", scroll, len(line), per)
 		}
 	}
