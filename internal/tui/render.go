@@ -1760,7 +1760,7 @@ func (a *App) renderOverlay() string {
 		return out.String()
 
 	case OverlayGotoFile, OverlayGotoSymbol, OverlayRefs, OverlayBuffers, OverlayTargets, OverlaySearchEverywhere:
-		title := " Go to File (Space f) "
+		title := " Go to File "
 		var items []PaletteItem
 		if a.Overlay == OverlaySearchEverywhere {
 			items = a.filteredSearchEverywhereItems()
@@ -1896,7 +1896,7 @@ func (a *App) renderOverlay() string {
 		h := minInt(a.Rows-6, visibleRows+5)
 		x := (a.Cols - w) / 2
 		y := maxInt(2, (a.Rows-h)/2)
-		a.renderModal(&out, x, y, w, h, " Command Menu (:) ", func(innerW, innerH int) []string {
+		a.renderModal(&out, x, y, w, h, " Command Menu ", func(innerW, innerH int) []string {
 			rows := []string{
 				" \x1b[1;38;5;220m:\x1b[0m" + a.commandLineText(),
 				ui.HorizontalRule(innerW, ""),
@@ -1910,7 +1910,7 @@ func (a *App) renderOverlay() string {
 				start = a.OverlayIdx - maxList + 1
 			}
 			if len(items) == 0 {
-				rows = append(rows, fmt.Sprintf(" \x1b[38;5;81mEnter\x1b[0m to execute \x1b[1;38;5;220m:%s\x1b[0m", a.OverlayQuery))
+				rows = append(rows, fmt.Sprintf(" \x1b[38;5;245mRuns\x1b[0m \x1b[1;38;5;220m:%s\x1b[0m", a.OverlayQuery))
 			} else {
 				const descIndent = 28
 				descW := maxInt(16, innerW-descIndent-1)

@@ -124,6 +124,21 @@ var dialogKeys = map[OverlayMode]dialogKeyList{
 		{Key: "C-b", Label: "Watchpoint"}, {Key: "Esc", Label: "Close"}}},
 	OverlayAbout:           {"ABOUT", hintList{{Key: "c", Label: "Copy the Version"}, {Key: "k", Label: "Your Shortcuts"}, {Key: "Esc", Label: "Close"}}},
 	OverlayDocScanProgress: {"SCAN", hintList{{Key: "b/Enter", Label: "Go On in the Background"}}},
+	OverlayExCmd: {"COMMAND LINE", hintList{{Key: "Enter", Label: "Run"}, {Key: "Tab", Label: "Complete"},
+		{Key: "↑↓", Label: "Choose"}, {Key: "←/→", Label: "Move"}, {Key: "C-a/C-e", Label: "Start / End"},
+		{Key: "C-w", Label: "Delete a Word"}, {Key: "C-u", Label: "Clear"}, {Key: "Esc", Label: "Close"}}},
+	OverlayGotoFile:         {"GO TO FILE", pickerKeys("Open")},
+	OverlayGotoSymbol:       {"GO TO SYMBOL", pickerKeys("Go There")},
+	OverlayRefs:             {"REFERENCES", pickerKeys("Go There")},
+	OverlayBuffers:          {"BUFFERS", pickerKeys("Go to It")},
+	OverlayTargets:          {"TARGETS", pickerKeys("Build It")},
+	OverlaySearchEverywhere: {"SEARCH EVERYWHERE", pickerKeys("Open or Run")},
+}
+
+// pickerKeys are the keys of a list that what is typed filters; enter is what Enter does.
+func pickerKeys(enter string) hintList {
+	return hintList{{Key: "Enter", Label: enter}, {Key: "↑↓", Label: "Choose"}, {Key: "text", Label: "Filter"},
+		{Key: "⌫", Label: "Filter Less"}, {Key: "Esc", Label: "Close"}}
 }
 
 var (

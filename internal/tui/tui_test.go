@@ -380,7 +380,7 @@ func TestPureModalEngineTabsCountsRegistersAndCommandMenu(t *testing.T) {
 		send(string(ch))
 	}
 	compFrame := tui.StripANSI(app.RenderFrame())
-	if !strings.Contains(compFrame, "calculator.go") || !strings.Contains(compFrame, "Command Menu (:)") {
+	if !strings.Contains(compFrame, "calculator.go") || !strings.Contains(compFrame, "Command Menu") {
 		t.Fatalf("expected :tabedit space to show live file completions inside Command Menu (:)")
 	}
 	for _, ch := range "notes.go" {
@@ -600,7 +600,7 @@ func TestPureModalEngineTabsCountsRegistersAndCommandMenu(t *testing.T) {
 		t.Fatalf("expected OverlayExCmd on pressing ':', got %q", app.Overlay)
 	}
 	exFrame := tui.StripANSI(app.RenderFrame())
-	if !strings.Contains(exFrame, "Command Menu (:)") || !strings.Contains(exFrame, ":tabedit") || !strings.Contains(exFrame, ":reg") {
+	if !strings.Contains(exFrame, "Command Menu") || !strings.Contains(exFrame, ":tabedit") || !strings.Contains(exFrame, ":reg") {
 		t.Fatalf("expected unified Command Menu (:) popup to render :tabedit and :reg")
 	}
 	if strings.Contains(strings.ToLower(exFrame), "vim") || strings.Contains(strings.ToLower(exFrame), "real ") {

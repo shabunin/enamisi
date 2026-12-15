@@ -432,3 +432,20 @@ func TestADialogThatOpensLateTellsItsKeys(t *testing.T) {
 		t.Fatal("no keys of the next dialog that opened late")
 	}
 }
+
+// The pickers and the command line tell their keys when they open, till the next key.
+func TestPickersAndTheCommandLineTellTheirKeys(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "abc\n"}, "a.txt")
+	pressKeys(app, ":")
+	if s := wholeScreen(app); app.Overlay != OverlayExCmd || !strings.Contains(s, "COMMAND LINE · F1 hides") || !strings.Contains(s, "Complete") {
+		t.Fatalf("no keys of the command line: overlay %q\n%s", app.Overlay, s)
+	}
+	pressKeys(app, "w")
+	if strings.Contains(wholeScreen(app), "COMMAND LINE · F1 hides") {
+		t.Fatal("the keys of the command line stay while typing")
+	}
+	pressKeys(app, "\x1b", " ", "f")
+	if s := wholeScreen(app); app.Overlay != OverlayGotoFile || !strings.Contains(s, "GO TO FILE · F1 hides") || strings.Contains(s, "(Space f)") {
+		t.Fatalf("Go to File: overlay %q\n%s", app.Overlay, s)
+	}
+}
