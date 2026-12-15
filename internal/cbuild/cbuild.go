@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shabunin/enamisi/internal/fs"
 	"github.com/shabunin/enamisi/internal/platform"
 )
 
@@ -297,11 +298,14 @@ func (p Project) cmakeTargets() ([]Target, error) {
 	return out, nil
 }
 
+// absolute returns the full name of a file that a program calls path when it is in dir. CMake and
+// compilers write slashes on Windows too.
 func absolute(dir, path string) string {
+	path = fs.Native(path)
 	if filepath.IsAbs(path) {
 		return filepath.Clean(path)
 	}
-	return filepath.Join(dir, path)
+	return filepath.Join(fs.Native(dir), path)
 }
 
 var reMakeTarget = regexp.MustCompile(`(?m)^([^#\s:=%.][^:=%\t]*|\.?/[^:=%\t]+)::?( |$)(.*)$`)
@@ -351,7 +355,7 @@ func output(ctx context.Context, dir string, argv ...string) (string, error) {
 	if err != nil && msgs.Len() > 0 {
 		err = errors.New(strings.TrimSpace(msgs.String()))
 	}
-	return out.String(), err
+	return strings.ReplaceAll(out.String(), "\r\n", "\n"), err
 }
 
 // Builds reports whether the project builds a source file.
@@ -375,6 +379,7 @@ func (p Project) Builds(ctx context.Context, file string) bool {
 	if err != nil {
 		return false
 	}
+	rel = filepath.ToSlash(rel) // as makefiles name files, on Windows too
 	out, _ := output(ctx, p.Dir, bin, "-nk", "-W", rel, "-W", "./"+rel)
 	return strings.Contains(out, filepath.Base(file)) || strings.Contains(out, strings.TrimSuffix(filepath.Base(file), ".c")+".o")
 }

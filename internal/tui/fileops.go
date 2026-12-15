@@ -3,7 +3,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -78,8 +77,12 @@ func (a *App) moveFile(arg string, force bool) {
 		a.StatusMsg = "Usage: :mv [file] <new name>"
 		return
 	}
-	if a.FS.IsDir(dst) {
-		dst = filepath.Join(dst, path.Base(src)) // into a folder that is there
+	if dst == src { // where names differ in small and capital letters only, the disk has the old one
+		if name := filepath.Base(args[len(args)-1]); strings.EqualFold(name, filepath.Base(src)) {
+			dst = filepath.Join(filepath.Dir(src), name)
+		}
+	} else if a.FS.IsDir(dst) {
+		dst = filepath.Join(dst, filepath.Base(src)) // into a folder that is there
 	}
 	if a.FS.IsDir(src) {
 		a.moveFolder(src, dst)
@@ -94,7 +97,7 @@ func (a *App) moveFile(arg string, force bool) {
 		a.StatusMsg = "No such file: " + a.relPath(src)
 		return
 	}
-	if a.FS.Exists(dst) && !force {
+	if a.FS.Exists(dst) && !force && !fs.SameFile(src, dst) {
 		a.StatusMsg = fmt.Sprintf("%s already exists (add ! to overwrite)", a.relPath(dst))
 		return
 	}
@@ -121,7 +124,8 @@ func (a *App) moveFile(arg string, force bool) {
 
 // inProject tells whether a path is below the folder of the project, and not that folder.
 func (a *App) inProject(p string) bool {
-	return a.ProjectRoot != "" && strings.HasPrefix(p, strings.TrimSuffix(a.ProjectRoot, "/")+"/")
+	_, ok := fs.Inside(a.ProjectRoot, p)
+	return ok
 }
 
 // dropEmptyDirs removes a folder of the project that has nothing left in it, and those above
@@ -143,7 +147,7 @@ func (a *App) dropEmptyDirs(dir string) string {
 func (a *App) openUnder(dir string) []string {
 	seen := map[string]bool{}
 	add := func(fp string) {
-		if strings.HasPrefix(fp, dir+"/") {
+		if _, ok := fs.Inside(dir, fp); ok {
 			seen[fp] = true
 		}
 	}
@@ -174,12 +178,12 @@ func (a *App) openUnder(dir string) []string {
 func (a *App) forgetUnder(dir string) {
 	var gone []string
 	for fp := range a.Diagnostics {
-		if strings.HasPrefix(fp, dir+"/") {
+		if _, ok := fs.Inside(dir, fp); ok {
 			gone = append(gone, fp)
 		}
 	}
 	for fp := range a.RunTargets {
-		if strings.HasPrefix(fp, dir+"/") {
+		if _, ok := fs.Inside(dir, fp); ok {
 			gone = append(gone, fp)
 		}
 	}
@@ -191,6 +195,8 @@ func (a *App) forgetUnder(dir string) {
 // moveFolder gives a folder of the project another name or place. It is never put over
 // anything that is there, whatever is added to the command.
 func (a *App) moveFolder(src, dst string) {
+	_, inItself := fs.Inside(src, dst)
+	respelled := fs.SameFile(src, dst)
 	switch {
 	case !a.inProject(src):
 		a.StatusMsg = "Not a folder of the project, not moved: " + src
@@ -198,14 +204,14 @@ func (a *App) moveFolder(src, dst string) {
 	case dst == src:
 		a.StatusMsg = "The same name: nothing moved"
 		return
-	case strings.HasPrefix(dst+"/", src+"/"):
+	case inItself:
 		a.StatusMsg = "A folder is not moved into itself"
 		return
-	case a.FS.Exists(dst):
+	case a.FS.Exists(dst) && !respelled:
 		a.StatusMsg = a.relPath(dst) + " already exists: a folder is not put over it"
 		return
 	}
-	if open := a.openUnder(dst); len(open) > 0 {
+	if open := a.openUnder(dst); len(open) > 0 && !respelled {
 		a.StatusMsg = a.relPath(open[0]) + " is open under that name: close it first"
 		return
 	}
@@ -215,7 +221,8 @@ func (a *App) moveFolder(src, dst string) {
 		return
 	}
 	for _, fp := range moved {
-		to := dst + strings.TrimPrefix(fp, src)
+		rest, _ := fs.Inside(src, fp)
+		to := filepath.Join(dst, rest)
 		a.fileMoved(fp, to, a.FS.Exists(to))
 	}
 	a.forgetUnder(src)
@@ -223,15 +230,15 @@ func (a *App) moveFolder(src, dst string) {
 	emptied := a.dropEmptyDirs(filepath.Dir(src))
 	a.RefreshWorkspace()
 	a.showInExplorer(dst)
-	if strings.HasPrefix(a.ActiveFile, dst+"/") {
+	if _, ok := fs.Inside(dst, a.ActiveFile); ok {
 		a.reanalyzeActive()
 		a.showInExplorer(a.ActiveFile)
 	}
 	a.StatusMsg = "Moved to " + a.relPath(dst) + "/" + emptied
 	var files []analysis.Move
 	for _, fp := range a.Files {
-		if rest, ok := strings.CutPrefix(fp, dst+"/"); ok {
-			files = append(files, analysis.Move{From: src + "/" + rest, To: fp})
+		if rest, ok := fs.Inside(dst, fp); ok {
+			files = append(files, analysis.Move{From: filepath.Join(src, rest), To: fp})
 		}
 	}
 	a.namesOfMoved(a.relPath(dst)+"/", files, []analysis.Move{{From: src, To: dst}})
@@ -316,7 +323,7 @@ func (a *App) removeFile(arg string, force bool) {
 	fp := a.FS.ResolvePath(a.ProjectRoot, args[0])
 	rel := a.relPath(fp)
 	switch buf := a.Buffers[fp]; {
-	case !strings.HasPrefix(fp, a.ProjectRoot+"/"):
+	case !a.inProject(fp):
 		a.StatusMsg = "Not in the project, not deleted: " + fp
 		return
 	case a.FS.IsDir(fp):
@@ -341,7 +348,7 @@ func (a *App) removeFile(arg string, force bool) {
 	a.fileGone(fp)
 	emptied := a.dropEmptyDirs(filepath.Dir(fp))
 	a.RefreshWorkspace()
-	a.StatusMsg = "Deleted " + path.Base(fp)
+	a.StatusMsg = "Deleted " + filepath.Base(fp)
 	if kept {
 		a.StatusMsg += " (text kept in :history)"
 	}
@@ -381,7 +388,7 @@ func (a *App) removeFolder(dir string, force bool) {
 		return
 	}
 	for _, fp := range files {
-		if strings.Contains(fp[len(dir):], "/.git/") || path.Base(fp) == ".git" {
+		if strings.Contains(filepath.ToSlash(fp[len(dir):]), "/.git/") || filepath.Base(fp) == ".git" {
 			a.StatusMsg = rel + "/ holds a Git repository: not deleted from here"
 			return
 		}

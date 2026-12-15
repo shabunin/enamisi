@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -147,7 +146,7 @@ func (a *App) reloadConfigFromBuffer(filePath, content string) {
 		if a.Settings.LiveDiagnostics {
 			a.reanalyzeActive()
 		}
-		a.StatusMsg = fmt.Sprintf("Applied %s live · theme=%s ✓", path.Base(filePath), a.Settings.Theme)
+		a.StatusMsg = fmt.Sprintf("Applied %s live · theme=%s ✓", filepath.Base(filePath), a.Settings.Theme)
 		return
 	}
 	res := a.loadAndApplyConfig(true)
@@ -159,7 +158,7 @@ func (a *App) reloadConfigFromBuffer(filePath, content string) {
 	if a.Settings.LiveDiagnostics {
 		a.reanalyzeActive()
 	}
-	a.StatusMsg = fmt.Sprintf("Saved & applied %s live · theme=%s ✓", path.Base(filePath), a.Settings.Theme)
+	a.StatusMsg = fmt.Sprintf("Saved & applied %s live · theme=%s ✓", filepath.Base(filePath), a.Settings.Theme)
 }
 
 // isConfigFilePath returns true if fp refers to the user config.json or a project .enamisi.json.
@@ -170,7 +169,7 @@ func (a *App) isConfigFilePath(fp string) bool {
 	if a.ConfigPath != "" && filepath.Clean(fp) == filepath.Clean(a.ConfigPath) {
 		return true
 	}
-	base := path.Base(strings.ReplaceAll(fp, "\\", "/"))
+	base := filepath.Base(strings.ReplaceAll(fp, "\\", "/"))
 	return base == ".enamisi.json" || base == config.OldProjectFile
 }
 
@@ -874,10 +873,7 @@ func formatSettingDisplayVal(sp config.SettingSpec, val string) string {
 
 func shortenConfigPath(p string) string {
 	if p == "" {
-		return "~/.config/enamisi/config.json"
+		p = config.GlobalPath()
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home) {
-		return "~" + strings.TrimPrefix(p, home)
-	}
-	return p
+	return tildeHome(p)
 }

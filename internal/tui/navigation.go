@@ -2,17 +2,19 @@ package tui
 
 import (
 	"fmt"
-	"github.com/shabunin/enamisi/internal/analysis"
-	"github.com/shabunin/enamisi/internal/editor"
-	"github.com/shabunin/enamisi/internal/fuzzy"
-	"github.com/shabunin/enamisi/internal/platform"
-	"github.com/shabunin/enamisi/internal/vimperator"
-	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/vimperator"
 )
 
 func (a *App) ShowHoverDocs() {
@@ -74,12 +76,17 @@ func (a *App) jumpToSymbol(from *editor.Buffer, sym *analysis.Symbol) {
 		nextBuf.EnsureVisible(a.editorViewportHeight())
 		a.syncActiveWindowFromBuffer()
 	}
-	loc := path.Base(sym.FilePath)
-	stdRoot := analysis.GoRootSrcDir(a.FS)
-	if strings.HasPrefix(sym.FilePath, stdRoot+"/") {
-		loc = "stdlib/" + strings.TrimPrefix(sym.FilePath, stdRoot+"/")
+	loc := filepath.Base(sym.FilePath)
+	if name, ok := a.stdlibName(sym.FilePath); ok {
+		loc = "stdlib/" + name
 	}
 	a.StatusMsg = fmt.Sprintf("Jumped to %s (%s:%d)  [gb Back]", sym.Name, loc, sym.Line)
+}
+
+// stdlibName returns the name of a file of Go's standard library, from the folder that holds it all.
+func (a *App) stdlibName(fp string) (name string, ok bool) {
+	rest, ok := fs.Inside(analysis.GoRootSrcDir(a.FS), fp)
+	return filepath.ToSlash(rest), ok
 }
 
 func (a *App) OpenStdlibBrowser(pkgArg string) {
@@ -90,15 +97,15 @@ func (a *App) OpenStdlibBrowser(pkgArg string) {
 			a.rememberPlace(buf)
 		}
 		// Allow direct file path like `:stdlib fmt/print.go`
-		direct := path.Join(stdRoot, strings.TrimPrefix(pkgArg, "/"))
+		direct := filepath.Join(stdRoot, strings.TrimPrefix(pkgArg, "/"))
 		if a.FS.Exists(direct) && !a.FS.IsDir(direct) {
 			a.OpenFile(direct)
-			a.StatusMsg = fmt.Sprintf("Opened Go stdlib %s  [gb Back]", strings.TrimPrefix(direct, stdRoot+"/"))
+			a.StatusMsg = fmt.Sprintf("Opened Go stdlib %s  [gb Back]", fs.Rel(stdRoot, direct))
 			return
 		}
 		if fp, ok := analysis.PrimaryPackageFile(a.FS, pkgArg); ok {
 			a.OpenFile(fp)
-			a.StatusMsg = fmt.Sprintf("Opened Go stdlib %s (%s)  [gb Back]", pkgArg, strings.TrimPrefix(fp, stdRoot+"/"))
+			a.StatusMsg = fmt.Sprintf("Opened Go stdlib %s (%s)  [gb Back]", pkgArg, fs.Rel(stdRoot, fp))
 			return
 		}
 		a.StatusMsg = fmt.Sprintf("Go stdlib package not found: %q (try :stdlib fmt, strings, net/http)", pkgArg)
@@ -118,7 +125,7 @@ func (a *App) OpenStdlibBrowser(pkgArg string) {
 			a.PaletteItems = append(a.PaletteItems, PaletteItem{
 				ID:       "stdlib:" + pkg,
 				Label:    pkg,
-				Detail:   "GOROOT/src/" + strings.TrimPrefix(fp, stdRoot+"/"),
+				Detail:   "GOROOT/src/" + fs.Rel(stdRoot, fp),
 				Category: "Stdlib",
 				FilePath: fp,
 			})
@@ -160,7 +167,7 @@ func (a *App) NavigateBack() {
 		buf.Cursor = editor.Pos{Line: maxInt(0, prev.Line-1), Col: prev.Col}
 		buf.Clamp() // the file may have changed since
 		buf.EnsureVisible(a.editorViewportHeight())
-		a.StatusMsg = fmt.Sprintf("Back to %s:%d", path.Base(prev.File), buf.Cursor.Line+1)
+		a.StatusMsg = fmt.Sprintf("Back to %s:%d", filepath.Base(prev.File), buf.Cursor.Line+1)
 	}
 }
 
@@ -310,10 +317,10 @@ func (a *App) OpenGotoFile() {
 	a.OverlayIdx = 0
 	a.PaletteItems = nil
 	for _, f := range a.Files {
-		rel := strings.TrimPrefix(f, a.ProjectRoot+"/")
+		rel := a.relPath(f)
 		a.PaletteItems = append(a.PaletteItems, PaletteItem{
 			ID:       "file:" + f,
-			Label:    path.Base(f),
+			Label:    filepath.Base(f),
 			Detail:   rel,
 			Category: "File",
 			FilePath: f,
@@ -331,7 +338,7 @@ func (a *App) OpenGotoSymbol() {
 			a.PaletteItems = append(a.PaletteItems, PaletteItem{
 				ID:       "sym:" + s.Name,
 				Label:    s.Name,
-				Detail:   fmt.Sprintf("%s · %s:%d", s.Kind, path.Base(s.FilePath), s.Line),
+				Detail:   fmt.Sprintf("%s · %s:%d", s.Kind, filepath.Base(s.FilePath), s.Line),
 				Category: string(s.Kind),
 				FilePath: s.FilePath,
 				Line:     s.Line,
@@ -434,7 +441,7 @@ func (a *App) showReferences(name string, refs []analysis.SemReference) {
 	files := map[string]bool{}
 	for i, r := range refs {
 		files[r.FilePath] = true
-		label := fmt.Sprintf("%s:%d", path.Base(r.FilePath), r.Line)
+		label := fmt.Sprintf("%s:%d", filepath.Base(r.FilePath), r.Line)
 		switch {
 		case r.Decl:
 			label += " · declaration"
@@ -499,7 +506,7 @@ func (a *App) JumpRelativeDeclaration(delta int) {
 	buf.Cursor = editor.Pos{Line: maxInt(0, target.Line-1), Col: maxInt(0, target.Col-1)}
 	buf.Clamp()
 	buf.EnsureVisible(a.editorViewportHeight())
-	a.StatusMsg = fmt.Sprintf("Jumped to %s %s (%s:%d)", target.Kind, target.Name, path.Base(buf.FilePath), target.Line)
+	a.StatusMsg = fmt.Sprintf("Jumped to %s %s (%s:%d)", target.Kind, target.Name, filepath.Base(buf.FilePath), target.Line)
 }
 
 // --- Vimperator Jump Hints (Full Code Symbols + UI Controls) ---

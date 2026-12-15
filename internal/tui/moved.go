@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +39,7 @@ func (a *App) namesOfMoved(what string, moved, dirs []analysis.Move) {
 	open := make(map[string]string)
 	for fp, buf := range a.Buffers {
 		if buf != nil && buf.LoadErr == "" {
-			switch strings.ToLower(extOf(fp)) {
+			switch strings.ToLower(filepath.Ext(fp)) {
 			case ".go", ".py", ".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".inc":
 				open[fp] = buf.Content()
 			}
@@ -66,13 +67,6 @@ func (a *App) namesOfMoved(what string, moved, dirs []analysis.Move) {
 			})
 		})
 	}
-}
-
-func extOf(fp string) string {
-	if i := strings.LastIndexByte(fp, '.'); i >= 0 && !strings.ContainsRune(fp[i:], '/') {
-		return fp[i:]
-	}
-	return ""
 }
 
 // linesIn tells how many lines in how many files, in words.

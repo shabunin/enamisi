@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
@@ -252,7 +252,7 @@ const langBuild analysis.Lang = "build"
 
 // needsTabs reports whether a file must be indented with tabs, as recipes of make must.
 func needsTabs(file string) bool {
-	return cbuild.IsBuildFile(file) && path.Base(file) != "CMakeLists.txt" && path.Ext(file) != ".cmake"
+	return cbuild.IsBuildFile(file) && filepath.Base(file) != "CMakeLists.txt" && filepath.Ext(file) != ".cmake"
 }
 
 var (

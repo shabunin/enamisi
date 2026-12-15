@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -18,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shabunin/enamisi/internal/config"
 	"github.com/shabunin/enamisi/internal/platform"
 )
 
@@ -50,15 +50,7 @@ var (
 )
 
 func nativeCachePath(filename string) string {
-	dir := ""
-	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
-		dir = filepath.Join(xdg, "enamisi")
-	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dir = filepath.Join(home, ".cache", "enamisi")
-	} else {
-		dir = filepath.Join(os.TempDir(), "enamisi-cache")
-	}
-	return filepath.Join(dir, filename)
+	return filepath.Join(config.CacheDir(), filename)
 }
 
 func loadNativeDocCache(cacheFile, expectedVer string) *NativeDocIndex {
@@ -205,7 +197,7 @@ func pythonVersionString() string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, pyBin, "-I", "-c", "import sys; print(sys.version.split()[0])").Output()
+	out, err := platform.Background(ctx, pyBin, "-I", "-c", "import sys; print(sys.version.split()[0])").Output()
 	if err != nil {
 		return ""
 	}
@@ -249,7 +241,7 @@ func GetPythonDocIndexWithProgress(forceRescan bool, onProgress DocProgressFunc)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, pyBin, "-I", "-c", pyStdlibDocScanScript)
+	cmd := platform.Background(ctx, pyBin, "-I", "-c", pyStdlibDocScanScript)
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	stderrPipe, pipeErr := cmd.StderrPipe()

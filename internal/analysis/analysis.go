@@ -11,7 +11,7 @@ import (
 	"go/token"
 	"go/types"
 	"hash/maphash"
-	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -920,17 +920,17 @@ func findDefinitionFrom(word, file, src string, idx *ProjectIndex) *Symbol {
 	if len(syms) == 0 {
 		return nil
 	}
-	lang, dir := DetectLang(file), path.Dir(file)
+	lang, dir := DetectLang(file), filepath.Dir(file)
 	best, bestRank := 0, -1
 	for i, s := range syms {
-		rank := 0
+		rank, fp := 0, filepath.ToSlash(s.FilePath)
 		switch {
 		case file == "":
-		case module != "" && (strings.HasSuffix(s.FilePath, module+".py") || strings.HasSuffix(s.FilePath, module+"/__init__.py")):
+		case module != "" && (strings.HasSuffix(fp, module+".py") || strings.HasSuffix(fp, module+"/__init__.py")):
 			rank = 4
 		case s.FilePath == file:
 			rank = 3
-		case DetectLang(s.FilePath) == lang && path.Dir(s.FilePath) == dir:
+		case DetectLang(s.FilePath) == lang && filepath.Dir(s.FilePath) == dir:
 			rank = 2
 		case DetectLang(s.FilePath) == lang:
 			rank = 1

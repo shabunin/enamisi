@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -56,7 +55,7 @@ type DoctorReport struct {
 func RunDoctor() *DoctorReport {
 	ResetCaches()
 
-	cacheDir := resolveCacheDir()
+	cacheDir := config.CacheDir()
 	cwd, _ := os.Getwd()
 	cfgRes := config.Load(cwd)
 	rep := &DoctorReport{
@@ -178,7 +177,11 @@ func RunDoctor() *DoctorReport {
 	if bin := ResolveTool("clangd"); bin != "" {
 		add(DoctorCheck{Category: "C Toolchain", Name: "clangd", Status: StatusOK, Required: false, Path: bin, Version: ToolVersion(bin, "--version")})
 	} else {
-		add(DoctorCheck{Category: "C Toolchain", Name: "clangd", Status: StatusOptional, Required: false, Detail: "Needed for exact completion, navigation and refactoring in C (dnf install clang-tools-extra · apt install clangd)"})
+		install := "dnf install clang-tools-extra · apt install clangd"
+		if runtime.GOOS == "windows" {
+			install = "winget install LLVM.LLVM"
+		}
+		add(DoctorCheck{Category: "C Toolchain", Name: "clangd", Status: StatusOptional, Required: false, Detail: "Needed for exact completion, navigation and refactoring in C (" + install + ")"})
 	}
 
 	cfBin := ResolveTool("clang-format")
@@ -189,9 +192,13 @@ func RunDoctor() *DoctorReport {
 	}
 
 	// 3. Assembly & Binary Tools
+	clang := ResolveTool("clang")
+	clangDoesIt := ForMicrosoft(clang) // the work of both, with Microsoft's linker
 	asBin := ResolveTool("as")
 	if asBin != "" {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "as", Status: StatusOK, Required: true, Path: asBin, Version: ToolVersion(asBin, "--version")})
+	} else if clangDoesIt {
+		add(DoctorCheck{Category: "Assembly & Binutils", Name: "as", Status: StatusOK, Path: clang, Detail: "clang assembles .s files"})
 	} else {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "as", Status: StatusMissing, Required: true, Detail: "Native assembler for .s/.asm diagnostics & builds"})
 	}
@@ -199,13 +206,15 @@ func RunDoctor() *DoctorReport {
 	ldBin := ResolveTool("ld")
 	if ldBin != "" {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "ld", Status: StatusOK, Required: true, Path: ldBin, Version: ToolVersion(ldBin, "--version")})
+	} else if clangDoesIt {
+		add(DoctorCheck{Category: "Assembly & Binutils", Name: "ld", Status: StatusOK, Path: clang, Detail: "clang links them"})
 	} else {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "ld", Status: StatusMissing, Required: true, Detail: "Native linker for .s/.asm executables"})
 	}
 
 	odBin := ResolveTool("objdump")
 	if odBin != "" {
-		add(DoctorCheck{Category: "Assembly & Binutils", Name: filepath.Base(odBin), Status: StatusOK, Required: false, Path: odBin, Version: ToolVersion(odBin, "--version")})
+		add(DoctorCheck{Category: "Assembly & Binutils", Name: programLabel(odBin), Status: StatusOK, Required: false, Path: odBin, Version: ToolVersion(odBin, "--version")})
 	} else {
 		add(DoctorCheck{Category: "Assembly & Binutils", Name: "objdump", Status: StatusOptional, Required: false, Detail: "Disassembler for :disasm & ASM instruction profiler"})
 	}
@@ -224,7 +233,7 @@ func RunDoctor() *DoctorReport {
 			}
 		}
 		if found != "" {
-			add(DoctorCheck{Category: "Assembly & Binutils", Name: filepath.Base(found), Status: StatusOK, Path: found, Version: ToolVersion(found, "--version")})
+			add(DoctorCheck{Category: "Assembly & Binutils", Name: programLabel(found), Status: StatusOK, Path: found, Version: ToolVersion(found, "--version")})
 		} else {
 			add(DoctorCheck{Category: "Assembly & Binutils", Name: strings.Join(tool.names, "/"), Status: StatusOptional, Detail: tool.detail})
 		}
@@ -256,7 +265,7 @@ func RunDoctor() *DoctorReport {
 			st = StatusWarn
 			detail = "Some Python stdlib inspection modules failed to import"
 		}
-		add(DoctorCheck{Category: "Python Toolchain", Name: filepath.Base(pyBin), Status: st, Required: true, Path: pyBin, Version: pyVer, Detail: detail})
+		add(DoctorCheck{Category: "Python Toolchain", Name: programLabel(pyBin), Status: st, Required: true, Path: pyBin, Version: pyVer, Detail: detail})
 	} else {
 		add(DoctorCheck{Category: "Python Toolchain", Name: "python3", Status: StatusMissing, Required: true, Detail: "Python 3 interpreter for AST, docs, debug, test & profiling"})
 	}
@@ -269,7 +278,11 @@ func RunDoctor() *DoctorReport {
 		}
 	}
 	if jedi == "" {
-		add(DoctorCheck{Category: "Python Toolchain", Name: "jedi", Status: StatusOptional, Required: false, Detail: "Needed for exact completion, navigation and references in Python (dnf install python3-jedi · apt install python3-jedi)"})
+		install := "dnf install python3-jedi · apt install python3-jedi"
+		if runtime.GOOS == "windows" {
+			install = "py -m pip install jedi"
+		}
+		add(DoctorCheck{Category: "Python Toolchain", Name: "jedi", Status: StatusOptional, Required: false, Detail: "Needed for exact completion, navigation and references in Python (" + install + ")"})
 	}
 
 	if ruffBin := ResolveTool("ruff"); ruffBin != "" {
@@ -364,16 +377,6 @@ func RunDoctor() *DoctorReport {
 	return rep
 }
 
-func resolveCacheDir() string {
-	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "enamisi")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".cache", "enamisi")
-	}
-	return filepath.Join(os.TempDir(), "enamisi-cache")
-}
-
 func detectOSPretty() string {
 	switch runtime.GOOS {
 	case "linux":
@@ -408,7 +411,7 @@ func detectOSPretty() string {
 func probeNMMode(nmBin string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, nmBin, "--version").CombinedOutput()
+	out, _ := Background(ctx, nmBin, "--version").CombinedOutput()
 	s := strings.TrimSpace(string(out))
 	if strings.Contains(strings.ToLower(s), "gnu") {
 		return "GNU nm (-S --size-sort supported)"
@@ -422,7 +425,7 @@ func probeNMMode(nmBin string) string {
 func probePythonStdlib(pyBin string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := exec.CommandContext(ctx, pyBin, "-c", pyOwnModules+"import ast, inspect, bdb, cProfile, tracemalloc, unittest").Run()
+	err := Background(ctx, pyBin, "-c", pyOwnModules+"import ast, inspect, bdb, cProfile, tracemalloc, unittest").Run()
 	return err == nil
 }
 
@@ -436,7 +439,7 @@ func probeJedi(pyBin string) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, pyBin, "-c", pyOwnModules+"import jedi; print(jedi.__version__)").Output()
+	out, err := Background(ctx, pyBin, "-c", pyOwnModules+"import jedi; print(jedi.__version__)").Output()
 	if err != nil {
 		return ""
 	}
@@ -458,7 +461,7 @@ func osInstallCommands(osPretty string) []string {
 	case "windows":
 		return []string{
 			"winget install GoLang.Go Python.Python.3.12 MSYS2.MSYS2",
-			"pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb mingw-w64-ucrt-x86_64-binutils make  # inside MSYS2",
+			`pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb mingw-w64-ucrt-x86_64-make  # inside MSYS2; then put C:\msys64\ucrt64\bin on PATH`,
 		}
 	default:
 		switch {

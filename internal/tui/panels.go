@@ -2,7 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -694,7 +694,7 @@ func (a *App) openSelectedDiagnostic(keepFocus bool) {
 	} else {
 		a.Focus = "editor"
 	}
-	a.StatusMsg = fmt.Sprintf("%s:%d [%s] %s", path.Base(d.FilePath), d.Line, d.Code, d.Message)
+	a.StatusMsg = fmt.Sprintf("%s:%d [%s] %s", filepath.Base(d.FilePath), d.Line, d.Code, d.Message)
 }
 
 func (a *App) handleSidebarKey(raw string) {

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -66,8 +65,7 @@ func runPython(script string, req, res any) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-I", "-c", script)
-	cmd.Stdin = bytes.NewReader(in)
+	cmd := platform.PythonCommand(ctx, bin, script, in)
 	var out, msgs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &msgs
 	if err := cmd.Run(); err != nil {

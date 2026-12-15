@@ -2,7 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -188,7 +188,7 @@ func (a *App) MoveWindowToWorkspace(i int) {
 	a.stashWorkspace()
 	a.takeWorkspace(from)
 	a.wsLast = i
-	a.StatusMsg = fmt.Sprintf("Moved %s to workspace %s", path.Base(moved.FilePath), label)
+	a.StatusMsg = fmt.Sprintf("Moved %s to workspace %s", filepath.Base(moved.FilePath), label)
 }
 
 // adoptWindow gives the workspace that is shown a window like one of another: beside the
@@ -206,7 +206,7 @@ func (a *App) adoptWindow(like EditorWindow) {
 		a.syncActiveWindowFromBuffer()
 		win = &EditorWindow{ID: a.allocWinID()}
 		a.EditorWins[win.ID] = win
-		a.WM.OpenNextTo(target, ui.WMPane{ID: editorPaneID(win.ID), Kind: "editor", Title: path.Base(like.FilePath), Closable: true})
+		a.WM.OpenNextTo(target, ui.WMPane{ID: editorPaneID(win.ID), Kind: "editor", Title: filepath.Base(like.FilePath), Closable: true})
 	}
 	win.FilePath, win.Cursor, win.ScrollTop, win.ScrollLeft = like.FilePath, like.Cursor, like.ScrollTop, like.ScrollLeft
 	a.showWindow(win)

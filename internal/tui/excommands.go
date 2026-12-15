@@ -2,18 +2,20 @@ package tui
 
 import (
 	"fmt"
-	"github.com/shabunin/enamisi/internal/analysis"
-	"github.com/shabunin/enamisi/internal/config"
-	"github.com/shabunin/enamisi/internal/debugger"
-	"github.com/shabunin/enamisi/internal/editor"
-	"github.com/shabunin/enamisi/internal/fuzzy"
-	"github.com/shabunin/enamisi/internal/testrunner"
-	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/testrunner"
 )
 
 // OpenCommandMenu opens the unified `:` Command Menu.
@@ -178,13 +180,13 @@ func (a *App) filteredExCommands() []editor.ExCommandItem {
 			}
 			var scored []scoredFile
 			for _, fp := range a.Files {
-				rel := strings.TrimPrefix(fp, a.ProjectRoot+"/")
+				rel := a.relPath(fp)
 				if filePart == "" {
 					scored = append(scored, scoredFile{
 						item: editor.ExCommandItem{
 							Cmd:         cmdHead + " " + rel,
 							InsertText:  cmdHead + " " + rel,
-							Description: "Open " + path.Base(fp),
+							Description: "Open " + filepath.Base(fp),
 							Category:    "File",
 						},
 					})
@@ -195,7 +197,7 @@ func (a *App) filteredExCommands() []editor.ExCommandItem {
 						item: editor.ExCommandItem{
 							Cmd:         cmdHead + " " + rel,
 							InsertText:  cmdHead + " " + rel,
-							Description: "Open " + path.Base(fp),
+							Description: "Open " + filepath.Base(fp),
 							Category:    "File",
 						},
 						score: res.Score,
@@ -345,7 +347,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		if !a.autoSave() {
 			return
 		}
-		a.runInOutput("shell", shellCmd, debugger.Command{Dir: a.ProjectRoot, Steps: [][]string{{a.terminalShell(), "-c", shellCmd}}})
+		a.runInOutput("shell", shellCmd, debugger.Command{Dir: a.ProjectRoot, Steps: [][]string{platform.ShellArgv(a.terminalShell(), shellCmd)}})
 		return
 	}
 
@@ -418,7 +420,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		case arg != "":
 			if fp, ok := a.ResolveProjectFile(arg); ok {
 				a.OpenFile(fp)
-				a.StatusMsg = "Opened " + path.Base(fp)
+				a.StatusMsg = "Opened " + filepath.Base(fp)
 				a.announceRecovery()
 			} else {
 				a.TabEdit(arg)
@@ -490,7 +492,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 			if t == a.ActiveFile {
 				mark = "*"
 			}
-			parts = append(parts, fmt.Sprintf("%d:%s%s", i+1, path.Base(t), mark))
+			parts = append(parts, fmt.Sprintf("%d:%s%s", i+1, filepath.Base(t), mark))
 		}
 		a.StatusMsg = "Buffers: " + strings.Join(parts, "  ")
 

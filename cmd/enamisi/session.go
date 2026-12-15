@@ -9,13 +9,18 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 	"github.com/shabunin/enamisi/internal/tui"
 )
 
@@ -29,7 +34,8 @@ import (
 // a client that comes is drawn the whole screen once.
 //
 // The socket is in a folder that only the user may enter. Who can write to it types into the
-// editor, and so into its shells.
+// editor, and so into its shells. On Windows an editor with the rights of an administrator has a
+// folder of its own: the other programs of the same user have not these rights.
 
 const (
 	sessionServerArg = "__session"       // how this program is started as a session
@@ -47,8 +53,9 @@ const (
 	frameInfo   = 'N' // the answer to a query
 	frameSwitch = 'S' // the client is to go to another session: its socket
 
-	maxFrame        = 64 << 20
-	clientWriteWait = 5 * time.Second // a client that takes nothing for so long is let go
+	maxFrame         = 64 << 20
+	clientWriteWait  = 5 * time.Second  // a client that takes nothing for so long is let go
+	sessionStartWait = 20 * time.Second // how long a session may take to answer after it is started
 )
 
 type sessionHello struct {
@@ -97,10 +104,15 @@ func sessionDir() (string, error) {
 		if run := os.Getenv("XDG_RUNTIME_DIR"); run != "" {
 			dir = filepath.Join(run, "enamisi")
 		} else {
-			dir = filepath.Join(os.TempDir(), fmt.Sprintf("enamisi-%d", os.Getuid()))
+			user, err := userNumber()
+			if err != nil {
+				return "", err
+			}
+			dir = filepath.Join(os.TempDir(), "enamisi-"+user)
 		}
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir = fs.NewOSFS().ResolvePath(".", dir) // a socket is known by its name: that is always the same
+	if err := makeAlone(dir); err != nil {
 		return "", err
 	}
 	if err := ownedAlone(dir); err != nil {
@@ -199,10 +211,6 @@ func sessions() ([]sessionInfo, error) {
 }
 
 func listSessionsCLI() int {
-	if !sessionsHere {
-		fmt.Fprintln(os.Stderr, "enamisi: sessions are not available on this system")
-		return 1
-	}
 	list, err := sessions()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "enamisi:", err)
@@ -227,7 +235,7 @@ func listSessionsCLI() int {
 func pickSession(list []sessionInfo, arg, cwd string) (sessionInfo, error) {
 	var found []sessionInfo
 	if arg != "" {
-		abs, _ := filepath.Abs(arg)
+		abs := fs.NewOSFS().ResolvePath(cwd, arg)
 		for _, s := range list {
 			if s.Name == arg || contains(s.Root, abs) && fileExists(abs) {
 				found = append(found, s)
@@ -260,10 +268,6 @@ func pickSession(list []sessionInfo, arg, cwd string) (sessionInfo, error) {
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func attachCLI(args []string) int {
-	if !sessionsHere {
-		fmt.Fprintln(os.Stderr, "enamisi: sessions are not available on this system")
-		return 1
-	}
 	if os.Getenv(sessionEnv) != "" {
 		fmt.Fprintln(os.Stderr, "enamisi: this is a terminal of a session: attached here, it would be shown inside itself")
 		return 1
@@ -278,7 +282,7 @@ func attachCLI(args []string) int {
 		arg = args[0]
 	}
 	cwd, _ := os.Getwd()
-	s, err := pickSession(list, arg, cwd)
+	s, err := pickSession(list, arg, fs.NewOSFS().ResolvePath(cwd, "."))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "enamisi:", err)
 		return 1
@@ -289,9 +293,6 @@ func attachCLI(args []string) int {
 // openSession attaches to the session of a project, which it starts if there is none. If no
 // session can be started it says why and tells so: the editor is then started without one.
 func openSession(root, file string) (code int, started bool) {
-	if !sessionsHere {
-		return 0, false
-	}
 	dir, err := sessionDir()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "enamisi: no session:", err)
@@ -377,7 +378,7 @@ func attachSession(sock, open string) int {
 	go func() {
 		buf := make([]byte, 32*1024)
 		for {
-			n, err := os.Stdin.Read(buf)
+			n, err := terminalInput.Read(buf)
 			if n > 0 {
 				_ = send(frameInput, buf[:n]) // what is typed while a session is gone to is lost
 			}
@@ -611,10 +612,7 @@ func (s *session) switchTo(to string, cols, rows int, failed func(why string)) {
 				return
 			}
 		} else {
-			abs := to
-			if !filepath.IsAbs(abs) {
-				abs = filepath.Join(s.info.Root, to)
-			}
+			abs := fs.NewOSFS().ResolvePath(s.info.Root, to)
 			for _, info := range list {
 				if info.Name == to || info.Root == abs {
 					if target != "" {
@@ -664,4 +662,141 @@ func (s *session) switchTo(to string, cols, rows int, failed func(why string)) {
 			failed("no terminal is attached")
 		}
 	}()
+}
+
+// startSessionServer starts this program as the session of a project, with no terminal, and
+// waits until it answers.
+func startSessionServer(sock, root, file string, cols, rows int) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	logPath := sessionLog(sock)
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	cmd, err := startAlone(logFile, root, exe, sessionServerArg, sock, root, file, strconv.Itoa(cols), strconv.Itoa(rows))
+	_ = logFile.Close()
+	if err != nil {
+		return err
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(ended)
+	}()
+	for until := time.Now().Add(sessionStartWait); time.Now().Before(until); {
+		if _, err := askSession(sock); err == nil {
+			return nil
+		}
+		select {
+		case <-ended:
+			said, _ := os.ReadFile(logPath)
+			return fmt.Errorf("it ended at once: %s", strings.TrimSpace(string(said)))
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	return errors.New("it did not answer in time")
+}
+
+// runSessionServer is the session: the editor of a project, with clients for a terminal.
+func runSessionServer(args []string) int {
+	if len(args) != 5 {
+		fmt.Fprintln(os.Stderr, "enamisi: a session is started with enamisi -s")
+		return 2
+	}
+	sock, root, file := args[0], args[1], args[2]
+	cols, _ := strconv.Atoi(args[3])
+	rows, _ := strconv.Atoi(args[4])
+	platform.UserShell() // is found while the one that has started this is still there
+	ln, err := listenAlone(sock)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "enamisi:", err)
+		return 1
+	}
+	defer os.Remove(sock)
+	defer ln.Close()
+
+	s := &session{
+		info:  sessionInfo{Name: sessionName(root), Root: root, PID: os.Getpid(), Since: time.Now()},
+		input: make(chan []byte, 64),
+		ready: make(chan struct{}),
+		sock:  sock,
+	}
+	_ = os.Setenv(sessionEnv, s.info.Name) // its shells know that they are in a session
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go s.serve(conn)
+		}
+	}()
+
+	app, stop := startApp(cols, rows, tui.OutputCallbacks{
+		Write: s.write,
+		CopyClip: func(text string) {
+			if text != "" {
+				s.write(clipboardSequence(text))
+			}
+		},
+		Detach: func() bool {
+			return s.release("[detached: enamisi attach " + s.info.Name + " comes back to the session]")
+		},
+		Sessions: s.entries,
+		SwitchSession: func(to string, failed func(why string)) {
+			s.switchTo(to, s.app.Cols, s.app.Rows, failed)
+		},
+	}, root, file)
+	s.app = app
+	close(s.ready)
+
+	signal.Ignore(syscall.SIGHUP)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sig
+		// Buffers belong to the UI goroutine: it stores what is not saved, if it is not hung.
+		stored := make(chan struct{})
+		app.PostAsync(func() {
+			app.WriteRecovery()
+			close(stored)
+		})
+		select {
+		case <-stored:
+		case <-time.After(2 * time.Second):
+		}
+		s.release("[the session " + s.info.Name + " was ended]")
+		_ = os.Remove(sock)
+		dropEmptyLog(sock)
+		platform.CleanupTemp()
+		os.Exit(143)
+	}()
+
+	runLoop(app, s.input)
+	stop()
+	if app.FatalMsg != "" {
+		fmt.Fprintln(os.Stderr, app.FatalMsg)
+		s.release(app.FatalMsg)
+	}
+	s.release("")
+	platform.CleanupTemp()
+	dropEmptyLog(sock)
+	return 0
+}
+
+// sessionLog is the file that takes what a session writes of its errors.
+func sessionLog(sock string) string { return strings.TrimSuffix(sock, ".sock") + ".log" }
+
+// dropEmptyLog removes what a session wrote of its errors, if it wrote none.
+func dropEmptyLog(sock string) {
+	log := sessionLog(sock)
+	if info, err := os.Stat(log); err == nil && info.Size() == 0 {
+		// Both are that file, and Windows does not remove one that is open.
+		_ = os.Stdout.Close()
+		_ = os.Stderr.Close()
+		_ = os.Remove(log)
+	}
 }

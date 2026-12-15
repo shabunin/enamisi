@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -415,13 +414,13 @@ func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath 
 	cols, rows = maxInt(cols, minCols), maxInt(rows, minRows)
 	startDir, err := os.Getwd()
 	if err != nil {
-		startDir = "/"
+		startDir = string(filepath.Separator)
 	}
 	if initialPath != "" {
 		if fsys.IsDir(initialPath) {
 			startDir = initialPath
 		} else if fsys.Exists(initialPath) {
-			startDir = path.Dir(initialPath)
+			startDir = filepath.Dir(initialPath)
 		}
 	}
 
@@ -562,7 +561,8 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 func (a *App) firstFile() string {
 	const maxRead = 300
 	files := slices.Clone(a.Files)
-	slices.SortStableFunc(files, func(x, y string) int { return strings.Count(x, "/") - strings.Count(y, "/") })
+	depth := func(fp string) int { return strings.Count(fp, string(filepath.Separator)) }
+	slices.SortStableFunc(files, func(x, y string) int { return depth(x) - depth(y) })
 	best, read := "", 0
 	for _, fp := range files {
 		if !analysis.IsSupportedSource(fp) {
@@ -705,7 +705,7 @@ func (a *App) NextTab(count int, explicitCount bool) {
 		target = (a.ActiveTabIndex() + count) % len(a.OpenTabs)
 	}
 	a.OpenFile(a.OpenTabs[target])
-	a.StatusMsg = fmt.Sprintf("Tab %d/%d · %s", target+1, len(a.OpenTabs), path.Base(a.OpenTabs[target]))
+	a.StatusMsg = fmt.Sprintf("Tab %d/%d · %s", target+1, len(a.OpenTabs), filepath.Base(a.OpenTabs[target]))
 }
 
 // PrevTab implements gT and [N]gT (previous tab).
@@ -723,7 +723,7 @@ func (a *App) PrevTab(count int) {
 	n := len(a.OpenTabs)
 	target := (a.ActiveTabIndex() - (count % n) + n) % n
 	a.OpenFile(a.OpenTabs[target])
-	a.StatusMsg = fmt.Sprintf("Tab %d/%d · %s", target+1, n, path.Base(a.OpenTabs[target]))
+	a.StatusMsg = fmt.Sprintf("Tab %d/%d · %s", target+1, n, filepath.Base(a.OpenTabs[target]))
 }
 
 // ResolveProjectFile resolves a path relative to ProjectRoot or matches by suffix/basename in project files.
@@ -739,10 +739,10 @@ func (a *App) ResolveProjectFile(arg string) (string, bool) {
 	if a.FS.Exists(resolved) && !a.FS.IsDir(resolved) {
 		return resolved, true
 	}
-	lower := strings.ToLower(arg)
+	lower := strings.ToLower(filepath.ToSlash(arg))
 	for _, f := range a.Files {
-		rel := strings.ToLower(strings.TrimPrefix(f, a.ProjectRoot+"/"))
-		if rel == lower || strings.ToLower(path.Base(f)) == lower || strings.HasSuffix(rel, "/"+lower) {
+		rel := strings.ToLower(a.relPath(f))
+		if rel == lower || strings.ToLower(filepath.Base(f)) == lower || strings.HasSuffix(rel, "/"+lower) {
 			return f, true
 		}
 	}
@@ -754,13 +754,13 @@ func (a *App) TabEdit(arg string) {
 	arg = strings.TrimSpace(arg)
 	if arg == "" {
 		for n := 1; n <= 99; n++ {
-			candidate := path.Join(a.ProjectRoot, fmt.Sprintf("untitled_%d.go", n))
+			candidate := filepath.Join(a.ProjectRoot, fmt.Sprintf("untitled_%d.go", n))
 			if _, exists := a.Buffers[candidate]; !exists && !a.FS.Exists(candidate) {
 				buf := editor.NewBuffer(candidate, "package main\n\nfunc main() {\n\t\n}\n")
 				a.Buffers[candidate] = buf
 				a.OpenTabs = append(a.OpenTabs, candidate)
 				a.OpenFile(candidate)
-				a.StatusMsg = fmt.Sprintf("Opened new tab %d · %s", len(a.OpenTabs), path.Base(candidate))
+				a.StatusMsg = fmt.Sprintf("Opened new tab %d · %s", len(a.OpenTabs), filepath.Base(candidate))
 				return
 			}
 		}
@@ -770,7 +770,7 @@ func (a *App) TabEdit(arg string) {
 	fp, exists := a.ResolveProjectFile(arg)
 	if exists {
 		a.OpenFile(fp)
-		a.StatusMsg = fmt.Sprintf("Tab %d/%d · %s", a.ActiveTabIndex()+1, len(a.OpenTabs), path.Base(fp))
+		a.StatusMsg = fmt.Sprintf("Tab %d/%d · %s", a.ActiveTabIndex()+1, len(a.OpenTabs), filepath.Base(fp))
 		return
 	}
 	a.NewFile(fp)
@@ -784,12 +784,12 @@ func (a *App) NewFile(fp string) {
 	}
 	initial := ""
 	if strings.HasSuffix(fp, ".go") {
-		initial = "package " + a.goPackageName(path.Dir(fp)) + "\n\n"
+		initial = "package " + a.goPackageName(filepath.Dir(fp)) + "\n\n"
 	}
 	a.Buffers[fp] = editor.NewBuffer(fp, initial)
 	a.OpenTabs = append(a.OpenTabs, fp)
 	a.OpenFile(fp)
-	a.StatusMsg = fmt.Sprintf("New tab %d/%d · %s", len(a.OpenTabs), len(a.OpenTabs), path.Base(fp))
+	a.StatusMsg = fmt.Sprintf("New tab %d/%d · %s", len(a.OpenTabs), len(a.OpenTabs), filepath.Base(fp))
 	a.tip("NEW FILE", ":w", "Save It")
 }
 
@@ -798,7 +798,7 @@ var rePackageClause = regexp.MustCompile(`(?m)^package (\w+)`)
 // goPackageName guesses the package of a new Go file in dir from the files next to it.
 func (a *App) goPackageName(dir string) string {
 	for _, fp := range a.Files {
-		if path.Dir(fp) == dir && strings.HasSuffix(fp, ".go") && !strings.HasSuffix(fp, "_test.go") {
+		if filepath.Dir(fp) == dir && strings.HasSuffix(fp, ".go") && !strings.HasSuffix(fp, "_test.go") {
 			if src, err := a.FS.ReadFile(fp); err == nil {
 				if m := rePackageClause.FindStringSubmatch(src); m != nil {
 					return m[1]

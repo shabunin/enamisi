@@ -22,6 +22,8 @@ go install ./cmd/enamisi    # or where Go puts programs, ~/go/bin
 go install github.com/shabunin/enamisi/cmd/enamisi@latest
 ```
 
+Where there is no `make`, as on Windows, `go install` does it.
+
 ```sh
 enamisi              # open the current directory
 enamisi path/to/dir  # open a project
@@ -29,8 +31,9 @@ enamisi main.go      # open a file of the project around it, or start a new one
 enamisi doctor       # which compilers and debuggers were found
 ```
 
-Linux is the main platform. The code also compiles for macOS and Windows, but is not tested there:
-[docs/platforms.md](docs/platforms.md) lists what to check.
+Linux is the main platform. The editor is tested on Windows 11 too, in a console and in the window of
+Git Bash. The code also compiles for macOS, but is not tested there.
+[docs/platforms.md](docs/platforms.md) tells what differs on Windows, and what is still to check.
 
 Enamisi runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
 `gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3` and its Jedi, `git`; `dlv`, `gdb`, or `lldb`
@@ -299,7 +302,8 @@ are shown.
 ### Your own shortcuts
 
 Every key can be given another, or taken away, in `~/.config/enamisi/keys.json` (beside
-`config.json`; `:keys` makes it and opens it, and it is read again when it is saved). For each
+`config.json`, on Windows in `%APPDATA%\enamisi`; `:keys` makes it and opens it, and it is read
+again when it is saved). For each
 mode, the keys pressed and what they do instead: other keys of the editor as it has them by
 itself, or a command when it starts with `:`, or `<Nop>` for nothing.
 
@@ -417,15 +421,16 @@ The editor draws its own screen, so a session keeps no copy of a screen: a termi
 attaches is drawn anew, at its own size. A key costs the same through a session (0.31 to
 0.33 ms either way, measured). A session that is detached still runs its language servers:
 `enamisi sessions` shows what is left running. The socket is in a folder of yours alone
-(`$XDG_RUNTIME_DIR/enamisi`), as who can write to it types into your shells. Not on Windows
-yet.
+(`$XDG_RUNTIME_DIR/enamisi`, on Windows in `%TEMP%`), as who can write to it types into your
+shells. On Windows the sessions of a terminal that was started as an administrator are kept
+apart from the others: programs without these rights cannot get at them.
 
 ## Your files are safe
 
 - Saving replaces a file atomically, and a failed save is always reported.
 - `:q` and `:qa` refuse to drop unsaved edits; add `!` to discard them.
 - A file changed by another program is never silently overwritten: `:w!` keeps your version, `:e!`
-  takes theirs. On Linux such changes are noticed at once (inotify), elsewhere within two seconds
+  takes theirs. On Linux and Windows such changes are noticed at once, elsewhere within two seconds
   for open files and at the next save for the rest.
 - Unsaved edits survive a crash or a closed terminal: reopen the file and run `:recover`.
 - Every save is kept in local history (`Space H`): the last 30 of a file, and for a month after

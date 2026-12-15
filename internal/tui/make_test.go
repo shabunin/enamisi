@@ -1,18 +1,18 @@
 package tui
 
 import (
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 func needTools(t *testing.T, tools ...string) {
 	t.Helper()
 	for _, tool := range tools {
-		if _, err := exec.LookPath(tool); err != nil {
+		if platform.ResolveTool(tool) == "" {
 			t.Skip(tool + " is not installed")
 		}
 	}

@@ -2,7 +2,7 @@ package analysis
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,7 +29,7 @@ const (
 
 // DetectLang returns the first-class language for a given file path.
 func DetectLang(filePath string) Lang {
-	ext := strings.ToLower(path.Ext(filePath))
+	ext := strings.ToLower(filepath.Ext(filePath))
 	switch ext {
 	case ".go":
 		return LangGo

@@ -1,6 +1,7 @@
 package fuzzy
 
 import (
+	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
@@ -84,7 +85,9 @@ func Match(query, target string) Result {
 }
 
 // MatchPath performs a path-aware fuzzy match that boosts basename matches over parent directory matches.
+// The path has slashes; what is typed may have the separators of the system.
 func MatchPath(query, filePath string) Result {
+	query = filepath.ToSlash(query)
 	fullRes := Match(query, filePath)
 	slashIdx := strings.LastIndexByte(filePath, '/')
 	if slashIdx < 0 {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -296,6 +297,8 @@ func exitText(err error) string {
 	switch {
 	case err == nil:
 		return "exit status 0"
+	case errors.As(err, &ee) && runtime.GOOS == "windows":
+		return platform.ExitText(ee.ExitCode())
 	case errors.As(err, &ee):
 		return ee.String()
 	}

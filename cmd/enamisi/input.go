@@ -93,7 +93,8 @@ func (d *inputDecoder) Flush() []string {
 	}
 	p := d.pending
 	d.pending = nil
-	if p[0] == 0x1b && len(p) > 1 && p[1] != '[' && p[1] != 'O' {
+	// Esc and O, or [, with nothing after them are two keys too: the rest of a sequence comes with them.
+	if p[0] == 0x1b && len(p) > 1 && (len(p) == 2 || p[1] != '[' && p[1] != 'O') {
 		return []string{"\x1b", string(p[1:])}
 	}
 	return []string{string(p)}
@@ -125,6 +126,9 @@ func nextToken(b []byte) (int, bool) {
 	case 'O':
 		if len(b) < 3 {
 			return 0, false
+		}
+		if b[2] < 0x20 {
+			return 1, true // Esc, O, and another key or a paste
 		}
 		return 3, true
 	case 0x1b:

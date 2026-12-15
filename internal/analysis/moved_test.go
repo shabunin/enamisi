@@ -15,11 +15,13 @@ import (
 func movedProject(t *testing.T, files map[string]string, from, to string, open map[string]string) ([]string, map[string]string, MovedNames) {
 	t.Helper()
 	root := t.TempDir()
-	t.Setenv("HOME", t.TempDir()) // no compile_commands.json is looked for above the project
+	for _, home := range []string{"HOME", "USERPROFILE"} {
+		t.Setenv(home, t.TempDir()) // no compile_commands.json is looked for above the project
+	}
 	at := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
 	for name, text := range files {
 		if name == "compile_commands.json" {
-			text = strings.ReplaceAll(text, "$ROOT", root)
+			text = strings.ReplaceAll(text, "$ROOT", filepath.ToSlash(root)) // as CMake writes it
 		}
 		if err := os.MkdirAll(filepath.Dir(at(name)), 0o755); err != nil {
 			t.Fatal(err)

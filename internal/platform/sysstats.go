@@ -18,8 +18,12 @@ type SysStats struct {
 }
 
 // ReadSysStats reads real system uptime (/proc/uptime) and memory usage (/proc/meminfo) on Linux,
-// falling back to process uptime since startedAt and Go runtime memory stats on other platforms.
+// and asks Windows for both, falling back to process uptime since startedAt and Go runtime memory stats
+// on other platforms.
 func ReadSysStats(startedAt time.Time) SysStats {
+	if st, ok := systemStats(); ok {
+		return st
+	}
 	st := SysStats{
 		Uptime: time.Since(startedAt),
 	}

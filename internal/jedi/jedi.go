@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"sync"
 	"time"
+
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 //go:embed server.py
@@ -49,7 +51,7 @@ type Client struct {
 
 // Start runs Jedi with a Python. It takes a moment until it answers.
 func Start(python string) (*Client, error) {
-	return startCmd(exec.Command(python, "-c", server))
+	return startCmd(platform.Background(context.Background(), python, "-c", server))
 }
 
 func startCmd(cmd *exec.Cmd) (*Client, error) {

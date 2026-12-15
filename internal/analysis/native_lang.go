@@ -9,9 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -150,8 +150,7 @@ func inspectPythonAST(filePath, src string) *pyASTResult {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, pyBin, "-I", "-c", pyASTInspectorScript, filepath.Base(filePath))
-	cmd.Stdin = strings.NewReader(src)
+	cmd := platform.PythonCommand(ctx, pyBin, pyASTInspectorScript, []byte(src), filepath.Base(filePath))
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
 	if err := cmd.Run(); err != nil {
@@ -298,15 +297,47 @@ func PythonASTSpansAt(filePath, src string, lineNum int) []NativeASTSpan {
 
 // --- Real GCC Diagnostics (`gcc -fsyntax-only -Wall -Wextra -x c -`) ---
 
-var reGCCDiag = regexp.MustCompile(`^(?:<stdin>|[^:\n]+):(\d+):(\d+):\s*(fatal error|error|warning):\s*(.+)$`)
+var reGCCDiag = regexp.MustCompile(`^(?:<stdin>|(?:[A-Za-z]:[\\/])?[^:\n]+):(\d+):(\d+):\s*(fatal error|error|warning):\s*(.+)$`)
 
 // What compilers say when a standard header is missing.
 var reCMissingHeader = regexp.MustCompile(`note: (?:include (?:the header )?['‘]?|.* is defined in header ['‘])(<[a-z0-9_/.]+\.h>)`)
+
+// clang names the header of only some functions, and of no type or macro, where gcc does.
+var reCUnknownName = regexp.MustCompile(`(?:unknown type name|use of undeclared identifier|call to undeclared function) '(\w+)'`)
+
+var cHeaderNames = map[string]string{
+	"<assert.h>":  "assert",
+	"<errno.h>":   "errno EDOM ERANGE ENOENT EINTR EINVAL ENOMEM",
+	"<float.h>":   "FLT_MIN FLT_MAX FLT_EPSILON DBL_MIN DBL_MAX DBL_EPSILON LDBL_MIN LDBL_MAX",
+	"<limits.h>":  "CHAR_BIT CHAR_MIN CHAR_MAX SCHAR_MIN SCHAR_MAX UCHAR_MAX SHRT_MIN SHRT_MAX USHRT_MAX INT_MIN INT_MAX UINT_MAX LONG_MIN LONG_MAX ULONG_MAX LLONG_MIN LLONG_MAX ULLONG_MAX",
+	"<locale.h>":  "setlocale localeconv LC_ALL LC_CTYPE LC_NUMERIC",
+	"<setjmp.h>":  "jmp_buf",
+	"<signal.h>":  "signal raise sig_atomic_t SIGINT SIGTERM SIGSEGV SIGABRT",
+	"<stdarg.h>":  "va_list",
+	"<stdbool.h>": "bool true false",
+	"<stddef.h>":  "NULL size_t ptrdiff_t wchar_t max_align_t",
+	"<stdint.h>": "int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t intptr_t uintptr_t intmax_t uintmax_t " +
+		"INT8_MIN INT16_MIN INT32_MIN INT64_MIN INT8_MAX INT16_MAX INT32_MAX INT64_MAX UINT8_MAX UINT16_MAX UINT32_MAX UINT64_MAX SIZE_MAX INTPTR_MAX UINTPTR_MAX INTMAX_MAX UINTMAX_MAX",
+	"<stdio.h>": "FILE EOF BUFSIZ FILENAME_MAX fpos_t stdin stdout stderr SEEK_SET SEEK_CUR SEEK_END " +
+		"puts fputs putc fputc putchar getc fgetc getchar ungetc fgets fopen freopen fclose fflush fread fwrite fseek ftell rewind fgetpos fsetpos " +
+		"feof ferror clearerr perror remove rename tmpfile tmpnam setbuf setvbuf",
+	"<stdlib.h>": "EXIT_SUCCESS EXIT_FAILURE RAND_MAX div_t ldiv_t " +
+		"atoi atol atoll atof strtol strtoll strtoul strtoull strtod strtof strtold qsort bsearch rand srand atexit getenv system div ldiv lldiv",
+	"<string.h>": "strerror strcoll strxfrm strdup",
+	"<time.h>":   "time_t clock_t CLOCKS_PER_SEC time clock difftime mktime gmtime localtime strftime asctime ctime",
+}
 
 // MissingCHeader returns the standard header that a line of a compiler's output suggests to include.
 func MissingCHeader(line string) string {
 	if m := reCMissingHeader.FindStringSubmatch(line); m != nil {
 		return m[1]
+	}
+	if m := reCUnknownName.FindStringSubmatch(line); m != nil {
+		for header, names := range cHeaderNames {
+			if slices.Contains(strings.Fields(names), m[1]) {
+				return header
+			}
+		}
 	}
 	return ""
 }
@@ -349,7 +380,7 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, gccBin, args...)
+	cmd := platform.Background(ctx, gccBin, args...)
 	cmd.Stdin = strings.NewReader(src)
 	cmd.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
 	var stderr bytes.Buffer
@@ -360,16 +391,19 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 	seen := make(map[string]bool)
 	lines := strings.Split(src, "\n")
 	for _, raw := range strings.Split(stderr.String(), "\n") {
-		if hdr := MissingCHeader(raw); hdr != "" && len(diags) > 0 && diags[len(diags)-1].Fix == nil {
-			diags[len(diags)-1].Fix = &QuickFix{
+		var fix *QuickFix
+		if hdr := MissingCHeader(raw); hdr != "" {
+			fix = &QuickFix{
 				Title:       fmt.Sprintf("Add `#include %s` at top of file", hdr),
 				Line:        1,
 				Replacement: "#include " + hdr + "\n" + lines[0],
 			}
-			continue
 		}
 		m := reGCCDiag.FindStringSubmatch(strings.TrimSpace(raw))
 		if len(m) != 5 {
+			if fix != nil && len(diags) > 0 && diags[len(diags)-1].Fix == nil { // a note about the line before
+				diags[len(diags)-1].Fix = fix
+			}
 			continue
 		}
 		ln, _ := strconv.Atoi(m[1])
@@ -394,6 +428,7 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 			FilePath: filePath,
 			Line:     max(1, ln),
 			Col:      max(1, col),
+			Fix:      fix,
 		}
 		diags = append(diags, d)
 	}
@@ -435,7 +470,7 @@ func DisassembleNativeFile(filePath, src string) ([]string, string) {
 		}
 		srcPath := filepath.Join(tmpDir, filepath.Base(filePath))
 		_ = os.WriteFile(srcPath, []byte(src), 0644)
-		cmd := exec.CommandContext(ctx, ccBin, "-c", "-g", "-O1", "-I", filepath.Dir(filePath), srcPath, "-o", objPath)
+		cmd := platform.Background(ctx, ccBin, "-c", "-g", "-O1", "-I", filepath.Dir(filePath), srcPath, "-o", objPath)
 		if out, cerr := cmd.CombinedOutput(); cerr != nil {
 			return strings.Split(strings.TrimSpace(string(out)), "\n"), ccName + " compile failed"
 		}
@@ -455,7 +490,7 @@ func DisassembleNativeFile(filePath, src string) ([]string, string) {
 	if lang == LangASM {
 		args = append(objdumpArgs, objPath)
 	}
-	cmd := exec.CommandContext(ctx, objdumpBin, args...)
+	cmd := platform.Background(ctx, objdumpBin, args...)
 	out, oerr := cmd.CombinedOutput()
 	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 	if oerr != nil {

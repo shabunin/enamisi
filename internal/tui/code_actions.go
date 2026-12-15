@@ -7,7 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
-	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -292,8 +292,8 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 // generateTest adds a test of a function to the test file that goes with a buffer, which is opened
 // and left for the user to save.
 func (a *App) generateTest(buf *editor.Buffer, function, code string) {
-	dir, base := path.Split(buf.FilePath)
-	name, ext := strings.TrimSuffix(base, path.Ext(base)), path.Ext(base)
+	dir, base := filepath.Split(buf.FilePath)
+	name, ext := strings.TrimSuffix(base, filepath.Ext(base)), filepath.Ext(base)
 	file, head := dir+name+"_test.go", ""
 	if ext == ".py" {
 		file, head = dir+"test_"+base, "import unittest\n\nfrom "+name+" import "+function+"\n"

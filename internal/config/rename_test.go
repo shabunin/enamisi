@@ -3,11 +3,15 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 // The folders and the project file of charm-ide, as the editor was named, are kept.
 func TestTheOldNameIsKept(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("there was no charm-ide for Windows")
+	}
 	cfg, cache := t.TempDir(), t.TempDir()
 	t.Setenv("ENAMISI_CONFIG", "")
 	t.Setenv("XDG_CONFIG_HOME", cfg)

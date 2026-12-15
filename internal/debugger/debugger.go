@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -13,9 +15,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/shabunin/enamisi/internal/analysis"
 	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/fs"
 	"github.com/shabunin/enamisi/internal/platform"
 )
 
@@ -219,13 +223,117 @@ type Options struct {
 	Target      string // function to stop in first
 	Breakpoints map[string]map[int]bool
 	Program     string                    // target of the C project to debug, if the user chose one
-	TTY         string                    // terminal for the program; without one its input is empty and its output captured
+	TTY         Terminal                  // for the program; without one its input is empty and its output captured
 	Args        []string                  // what the program is started with
 	Env         []string                  // NAME=value, added to the environment of the program
 	Watches     []string                  // expressions to show at each stop
 	Catch       bool                      // stop where the program's own code raises an exception (Python)
 	Logs        map[string]map[int]string // messages of the breakpoints that tell and do not stop
 	Attach      int                       // the process to debug, if it runs already
+}
+
+// Terminal is where a program runs that is debugged.
+type Terminal interface {
+	// Path is the name of its device, for a debugger to start the program on it. On Windows there is
+	// none: what is started on the terminal has its children there too.
+	Path() string
+	// Start starts a program on the terminal.
+	Start(cmd *exec.Cmd) error
+}
+
+// tty is the name of the device of the program's terminal, if it has one.
+func (o Options) tty() string {
+	if o.TTY == nil {
+		return ""
+	}
+	return o.TTY.Path()
+}
+
+// onTerminal reports whether the program is on the terminal only if it is started there, by the editor
+// or by a debugger that is there itself: on Windows a terminal has no name to give to a debugger.
+func (o Options) onTerminal() bool { return o.TTY != nil && o.TTY.Path() == "" && o.Attach == 0 }
+
+// startDebugger starts a debugger that takes commands from one pipe and answers to another, with what
+// it writes on its standard error too if said is true. It is started on a terminal if one is given:
+// not for itself, but for the program, which it starts there.
+func startDebugger(cmd *exec.Cmd, said bool, on Terminal) (commands, answers *os.File, err error) {
+	theirCommands, commands, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer theirCommands.Close()
+	answers, theirAnswers, err := os.Pipe()
+	if err != nil {
+		commands.Close()
+		return nil, nil, err
+	}
+	defer theirAnswers.Close()
+	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err == nil {
+		defer null.Close()
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = theirCommands, theirAnswers, null
+		if said {
+			cmd.Stderr = theirAnswers
+		}
+		if on != nil {
+			err = on.Start(cmd)
+		} else {
+			platform.HideConsole(cmd)
+			err = cmd.Start()
+		}
+	}
+	if err != nil {
+		commands.Close()
+		answers.Close()
+		return nil, nil, err
+	}
+	return commands, answers, nil
+}
+
+// ownThread is the thread to look at after a pause on Windows: the first of the program's own. Windows
+// pauses a program with a thread that it starts there, and which stops at a breakpoint that is not the
+// program's. It is 0 if this is not why the program has stopped.
+func ownThread(threads []DebugGoroutine) int {
+	own, paused := 0, false
+	for _, t := range threads {
+		switch {
+		case strings.Contains(t.FuncName, "DbgBreakPoint") || strings.Contains(t.FuncName, "DbgUiRemoteBreakin"):
+			paused = paused || t.Current
+		case own == 0 || t.ID < own:
+			own = t.ID
+		}
+	}
+	if !paused {
+		return 0
+	}
+	return own
+}
+
+// killDebugger ends a debugger, and what it has started to debug with.
+func killDebugger(cmd *exec.Cmd) {
+	platform.KillTree(cmd.Process.Pid)
+	_ = cmd.Wait()
+}
+
+// removeBuilt removes a program that was built to be debugged, and what came with it. Windows may keep
+// a program for a moment after it has ended; what is then left goes with the editor's other temporary
+// files.
+func removeBuilt(bin string) {
+	base := strings.TrimSuffix(bin, ".exe")
+	for _, f := range []string{bin + ".o", base + ".pdb", base + ".ilk"} {
+		_ = os.Remove(f)
+	}
+	if err := os.Remove(bin); err == nil || errors.Is(err, os.ErrNotExist) || runtime.GOOS != "windows" {
+		return
+	}
+	go func() {
+		for range 100 {
+			time.Sleep(50 * time.Millisecond)
+			if err := os.Remove(bin); err == nil || errors.Is(err, os.ErrNotExist) {
+				return
+			}
+		}
+	}()
 }
 
 func (o Options) dir() string {
@@ -335,7 +443,7 @@ func Launch(parentCtx context.Context, o Options) *DebugSession {
 		}
 	}
 
-	enrichStepVariableTrees(&firstStep)
+	receive(&firstStep)
 	sess := &DebugSession{
 		BackendName:   backend.Name(),
 		TargetName:    targetName,
@@ -638,6 +746,22 @@ func inferChildType(val string) string {
 		}
 		return "field"
 	}
+}
+
+// receive makes a step, as a debugger tells of it, one to show: its files have the names by which the
+// editor knows them, and its variables their parts.
+func receive(step *DebugStep) {
+	if step == nil {
+		return
+	}
+	step.FilePath = fs.Native(step.FilePath)
+	for i := range step.Frames {
+		step.Frames[i].FilePath = fs.Native(step.Frames[i].FilePath)
+	}
+	for i := range step.Goroutines {
+		step.Goroutines[i].FilePath = fs.Native(step.Goroutines[i].FilePath)
+	}
+	enrichStepVariableTrees(step)
 }
 
 func enrichStepVariableTrees(step *DebugStep) {
@@ -984,7 +1108,7 @@ func (s *DebugSession) consoleDone(cmd string, outLines []string, newStep *Debug
 			prev := s.Steps[s.StepIdx]
 			prevStep = &prev
 		}
-		enrichStepVariableTrees(newStep)
+		receive(newStep)
 		markChangedVariables(prevStep, newStep)
 		s.Exited = exited
 		s.Paused = !exited
@@ -1301,7 +1425,7 @@ func (s *DebugSession) stopped(act Action, step DebugStep, out []string, exited 
 	if n := len(s.Steps); n > 0 {
 		prev = &s.Steps[n-1]
 	}
-	enrichStepVariableTrees(&step)
+	receive(&step)
 	markChangedVariables(prev, &step)
 	s.Exited, s.Paused = exited, !exited
 	s.SelectedFrame = step.Focus
@@ -1459,7 +1583,7 @@ func (s *DebugSession) SwitchGoroutine(id int) string {
 	if err != nil {
 		return fmt.Sprintf("[%s] Switch goroutine #%d failed: %v", s.BackendName, id, err)
 	}
-	enrichStepVariableTrees(&step)
+	receive(&step)
 	if len(s.Steps) > 0 {
 		s.Steps[s.StepIdx] = step
 	} else {

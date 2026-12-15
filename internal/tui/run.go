@@ -38,7 +38,7 @@ func (a *App) runInOutput(kind, label string, cmd debugger.Command) {
 	}
 
 	activeFile, started := a.ActiveFile, time.Now()
-	p := a.startPaneWith(cmd.Argv(), cmd.Dir, cmd.Env, true)
+	p := a.startPane(cmd.Argvs(), cmd.Dir, cmd.Env, true)
 	if p.sess == nil {
 		a.OutputLines = append(a.OutputLines, p.err.Error())
 		a.StatusMsg = "Cannot start: " + p.err.Error()
@@ -227,14 +227,21 @@ func (a *App) buildTarget(kind, name string) {
 func (a *App) runPiped(kind, label, header string, cmd debugger.Command) {
 	activeFile, started := a.ActiveFile, time.Now()
 	a.startBgJob(kind, label, "output", func(ctx context.Context) func() {
-		argv := cmd.Argv()
-		c := exec.CommandContext(ctx, argv[0], argv[1:]...)
-		c.Dir = cmd.Dir
-		if len(cmd.Env) > 0 {
-			c.Env = append(os.Environ(), cmd.Env...)
+		var out []byte
+		var err error
+		for _, argv := range cmd.Argvs() {
+			c := platform.Command(ctx, argv)
+			c.Dir = cmd.Dir
+			if len(cmd.Env) > 0 {
+				c.Env = append(os.Environ(), cmd.Env...)
+			}
+			platform.ConfigureProcessGroup(c)
+			var said []byte
+			said, err = c.CombinedOutput()
+			if out = append(out, said...); err != nil {
+				break
+			}
 		}
-		platform.ConfigureProcessGroup(c)
-		out, err := c.CombinedOutput()
 		return func() {
 			lines := append([]string{header}, strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")...)
 			exit := "exit status 0"

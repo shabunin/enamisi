@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Config holds all persistent Enamisi user & workspace settings.
@@ -69,7 +70,7 @@ type Config struct {
 	FuzzSeconds int `json:"fuzz_seconds"` // how long :fuzz runs
 
 	// Terminal
-	TerminalShell      string `json:"terminal_shell"`      // "auto" is the user's login shell
+	TerminalShell      string `json:"terminal_shell"`      // "auto" is the user's login shell, on Windows the one that started the editor
 	TerminalScrollback int    `json:"terminal_scrollback"` // lines kept
 }
 
@@ -196,10 +197,10 @@ func GlobalPath() string {
 	if env := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); env != "" {
 		return env
 	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+		return filepath.Join(xdg, "enamisi", "config.json")
+	}
 	if runtime.GOOS != "windows" {
-		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-			return filepath.Join(xdg, "enamisi", "config.json")
-		}
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			return filepath.Join(home, ".config", "enamisi", "config.json")
 		}
@@ -208,6 +209,23 @@ func GlobalPath() string {
 		return filepath.Join(dir, "enamisi", "config.json")
 	}
 	return filepath.Join(os.TempDir(), "enamisi-config.json")
+}
+
+// CacheDir returns the folder of the user that the caches and the local history are kept in:
+// XDG_CACHE_HOME, if it is set, else ~/.cache, and on Windows %LOCALAPPDATA%.
+func CacheDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); xdg != "" {
+		return filepath.Join(xdg, "enamisi")
+	}
+	if runtime.GOOS == "windows" {
+		if dir, err := os.UserCacheDir(); err == nil && dir != "" {
+			return filepath.Join(dir, "enamisi")
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(home, ".cache", "enamisi")
+	}
+	return filepath.Join(os.TempDir(), "enamisi-cache")
 }
 
 // ProjectPath returns the optional workspace-local override path (<projectRoot>/.enamisi.json).
@@ -418,6 +436,9 @@ type SettingSpec struct {
 
 // installedShells lists the login shells of this system.
 func installedShells() []string {
+	if runtime.GOOS == "windows" {
+		return windowsShells()
+	}
 	data, _ := os.ReadFile("/etc/shells")
 	var out []string
 	seen := make(map[string]bool)
@@ -434,6 +455,25 @@ func installedShells() []string {
 	}
 	return out
 }
+
+// windowsShells lists the shells that Windows has, and the one that comes with Git.
+var windowsShells = sync.OnceValue(func() []string {
+	var out []string
+	for _, name := range []string{"pwsh", "powershell", "cmd", "nu"} {
+		if p, err := exec.LookPath(name); err == nil {
+			out = append(out, p)
+		}
+	}
+	if git, err := exec.LookPath("git"); err == nil {
+		for dir := filepath.Dir(git); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+			bash := filepath.Join(dir, "bin", "bash.exe")
+			if _, err := os.Stat(bash); err == nil {
+				return append(out, bash)
+			}
+		}
+	}
+	return out
+})
 
 // Specs returns the ordered list of all configurable settings.
 func Specs() []SettingSpec {
@@ -478,7 +518,7 @@ func Specs() []SettingSpec {
 		{Key: "fuzz_seconds", Label: "Fuzzing Time", Category: "Toolchain", Type: "int", Min: 1, Max: maxFuzzSeconds, Step: 5, Description: "Seconds that :fuzz looks for failing inputs"},
 
 		// Terminal
-		{Key: "terminal_shell", Label: "Shell", Category: "Terminal", Type: "enum", Options: append([]string{"auto"}, installedShells()...), Description: "auto is your login shell; applies to the next shell"},
+		{Key: "terminal_shell", Label: "Shell", Category: "Terminal", Type: "enum", Options: append([]string{"auto"}, installedShells()...), Description: "auto is your login shell, on Windows the one that started the editor; applies to the next shell"},
 		{Key: "terminal_scrollback", Label: "Scrollback", Category: "Terminal", Type: "int", Min: 0, Max: maxTerminalScrollback, Step: 1000, Description: "Lines of output kept; applies to the next shell"},
 	}
 }

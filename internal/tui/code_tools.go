@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -62,10 +62,10 @@ func (a *App) OpenSearchEverywhere() {
 
 	// 1. Project Files
 	for _, f := range a.Files {
-		rel := strings.TrimPrefix(f, a.ProjectRoot+"/")
+		rel := a.relPath(f)
 		a.PaletteItems = append(a.PaletteItems, PaletteItem{
 			ID:       "file:" + f,
-			Label:    path.Base(f),
+			Label:    filepath.Base(f),
 			Detail:   rel,
 			Category: "File",
 			FilePath: f,
@@ -78,7 +78,7 @@ func (a *App) OpenSearchEverywhere() {
 			a.PaletteItems = append(a.PaletteItems, PaletteItem{
 				ID:       "sym:" + s.Name,
 				Label:    s.Name,
-				Detail:   fmt.Sprintf("%s · %s:%d", s.Kind, path.Base(s.FilePath), s.Line),
+				Detail:   fmt.Sprintf("%s · %s:%d", s.Kind, filepath.Base(s.FilePath), s.Line),
 				Category: "Symbol",
 				FilePath: s.FilePath,
 				Line:     s.Line,
@@ -91,8 +91,8 @@ func (a *App) OpenSearchEverywhere() {
 		a.Bookmarks = analysis.LoadBookmarks()
 	}
 	for i, bm := range a.Bookmarks {
-		rel := strings.TrimPrefix(bm.FilePath, a.ProjectRoot+"/")
-		lbl := fmt.Sprintf("%s:%d", path.Base(bm.FilePath), bm.Line)
+		rel := a.relPath(bm.FilePath)
+		lbl := fmt.Sprintf("%s:%d", filepath.Base(bm.FilePath), bm.Line)
 		if bm.Mnemonic != "" {
 			lbl += " (" + bm.Mnemonic + ")"
 		}
@@ -111,7 +111,7 @@ func (a *App) OpenSearchEverywhere() {
 	for i, td := range todos {
 		a.PaletteItems = append(a.PaletteItems, PaletteItem{
 			ID:       fmt.Sprintf("todo:%d", i),
-			Label:    fmt.Sprintf("[%s] %s:%d", td.Tag, path.Base(td.FilePath), td.Line),
+			Label:    fmt.Sprintf("[%s] %s:%d", td.Tag, filepath.Base(td.FilePath), td.Line),
 			Detail:   td.Text,
 			Category: "TODO",
 			FilePath: td.FilePath,
@@ -302,7 +302,7 @@ func (a *App) handleRecentLocationsKey(raw string) {
 				buf.EnsureVisible(a.editorViewportHeight())
 				a.syncActiveWindowFromBuffer()
 			}
-			a.StatusMsg = fmt.Sprintf("Jumped to recent location %s:%d", path.Base(loc.FilePath), loc.Line)
+			a.StatusMsg = fmt.Sprintf("Jumped to recent location %s:%d", filepath.Base(loc.FilePath), loc.Line)
 		}
 	}
 }
@@ -322,7 +322,7 @@ func (a *App) renderRecentLocationsOverlay() string {
 		}
 		for i := startIdx; i < len(a.RecentLocations) && len(rows)+3 <= innerH-1; i++ {
 			loc := a.RecentLocations[i]
-			rel := strings.TrimPrefix(loc.FilePath, a.ProjectRoot+"/")
+			rel := a.relPath(loc.FilePath)
 			plain := fmt.Sprintf(" %s:%d  [%s]  (%s)", rel, loc.Line, loc.Action, loc.Timestamp.Format("15:04:05"))
 			styled := fmt.Sprintf(" \x1b[1;38;5;81m%s:%d\x1b[0m  \x1b[38;5;141m[%s]\x1b[0m  \x1b[38;5;244m%s\x1b[0m", rel, loc.Line, loc.Action, loc.Timestamp.Format("15:04:05"))
 			rows = append(rows, ui.ListRow(styled, plain, innerW, i == a.OverlayIdx, true, false, ""))
@@ -574,7 +574,7 @@ func (a *App) handleCallHierarchyKey(raw string) {
 				buf.EnsureVisible(a.editorViewportHeight())
 				a.syncActiveWindowFromBuffer()
 			}
-			a.StatusMsg = fmt.Sprintf("Jumped to %s (%s:%d)", it.FuncName, path.Base(it.FilePath), it.Line)
+			a.StatusMsg = fmt.Sprintf("Jumped to %s (%s:%d)", it.FuncName, filepath.Base(it.FilePath), it.Line)
 		}
 	}
 }
@@ -594,7 +594,7 @@ func (a *App) renderCallHierarchyOverlay() string {
 		modeTab = "\x1b[38;5;245m " + inLbl + " \x1b[0m  " + ui.Badge(outLbl, ui.VariantPrimary)
 	}
 
-	title := fmt.Sprintf(" CALL HIERARCHY · %s() (%s:%d) ", res.TargetName, path.Base(res.TargetFile), res.TargetLine)
+	title := fmt.Sprintf(" CALL HIERARCHY · %s() (%s:%d) ", res.TargetName, filepath.Base(res.TargetFile), res.TargetLine)
 	var out strings.Builder
 	a.renderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
 		rows := []string{
@@ -619,7 +619,7 @@ func (a *App) renderCallHierarchyOverlay() string {
 				if a.CallHierarchyOutgoing {
 					arrow = "→ calls    "
 				}
-				rel := strings.TrimPrefix(it.FilePath, a.ProjectRoot+"/")
+				rel := a.relPath(it.FilePath)
 				styled := fmt.Sprintf(" \x1b[38;5;81m%s\x1b[0m \x1b[1;38;5;255m%-22s\x1b[0m \x1b[38;5;141m%s:%d\x1b[0m  \x1b[38;5;244m%s\x1b[0m",
 					arrow, it.FuncName+"()", rel, it.Line, it.Preview)
 				plain := fmt.Sprintf(" %s %-22s %s:%d  %s", arrow, it.FuncName+"()", rel, it.Line, it.Preview)
@@ -679,7 +679,7 @@ func (a *App) showImplementations(targetSymbol, target string, matches []analysi
 			nb.EnsureVisible(a.editorViewportHeight())
 			a.syncActiveWindowFromBuffer()
 		}
-		a.StatusMsg = fmt.Sprintf("Jumped to implementation: %s (%s) at %s:%d", m.Label, m.Relation, path.Base(m.FilePath), m.Line)
+		a.StatusMsg = fmt.Sprintf("Jumped to implementation: %s (%s) at %s:%d", m.Label, m.Relation, filepath.Base(m.FilePath), m.Line)
 		return
 	}
 	a.ImplTarget = target
@@ -715,7 +715,7 @@ func (a *App) handleImplementationsKey(raw string) {
 				buf.EnsureVisible(a.editorViewportHeight())
 				a.syncActiveWindowFromBuffer()
 			}
-			a.StatusMsg = fmt.Sprintf("Jumped to %s (%s:%d)", m.Label, path.Base(m.FilePath), m.Line)
+			a.StatusMsg = fmt.Sprintf("Jumped to %s (%s:%d)", m.Label, filepath.Base(m.FilePath), m.Line)
 		}
 	}
 }
@@ -736,7 +736,7 @@ func (a *App) renderImplementationsOverlay() string {
 		}
 		for i := start; i < len(a.ImplMatches) && len(rows) < innerH-2; i++ {
 			m := a.ImplMatches[i]
-			rel := strings.TrimPrefix(m.FilePath, a.ProjectRoot+"/")
+			rel := a.relPath(m.FilePath)
 			styled := fmt.Sprintf(" \x1b[1;38;5;114m[%-14s]\x1b[0m \x1b[1;38;5;255m%-28s\x1b[0m \x1b[38;5;81m%-22s\x1b[0m \x1b[38;5;244m%s:%d\x1b[0m",
 				m.Relation, m.Label, m.Detail, rel, m.Line)
 			plain := fmt.Sprintf(" [%-14s] %-28s %-22s %s:%d", m.Relation, m.Label, m.Detail, rel, m.Line)
@@ -827,7 +827,7 @@ func (a *App) ShowGitDiff() {
 // showGitDiffOf shows in Output how a file differs from what Git has of it.
 func (a *App) showGitDiffOf(fp string) {
 	diffLines, summary := vcs.GitFileDiff(a.ProjectRoot, fp)
-	a.OutputLines = append([]string{fmt.Sprintf("⎇ Git Diff · %s", path.Base(fp))}, diffLines...)
+	a.OutputLines = append([]string{fmt.Sprintf("⎇ Git Diff · %s", filepath.Base(fp))}, diffLines...)
 	a.BottomVisible = true
 	a.BottomTab = "output"
 	a.StatusMsg = summary
@@ -853,7 +853,7 @@ func (a *App) OpenLocalHistory() {
 	a.HistoryScroll = 0
 	a.recomputeLocalHistoryDiff()
 	a.Overlay = OverlayLocalHistory
-	a.StatusMsg = fmt.Sprintf("Local History: %s (%d snapshots)", path.Base(buf.FilePath), len(snaps))
+	a.StatusMsg = fmt.Sprintf("Local History: %s (%d snapshots)", filepath.Base(buf.FilePath), len(snaps))
 }
 
 func (a *App) recomputeLocalHistoryDiff() {
@@ -922,7 +922,7 @@ func (a *App) renderLocalHistoryOverlay() string {
 	x := (a.Cols - w) / 2
 	y := maxInt(2, (a.Rows-h)/2)
 
-	fileName := path.Base(a.ActiveFile)
+	fileName := filepath.Base(a.ActiveFile)
 	title := fmt.Sprintf(" ⟲ LOCAL HISTORY · %s (%d disk snapshots) ", fileName, len(a.HistorySnaps))
 	var out strings.Builder
 	a.renderModal(&out, x, y, w, h, title, func(innerW, innerH int) []string {
@@ -1035,7 +1035,7 @@ func (a *App) SetConditionalBreakpoint(filePath string, line1Based int, cond str
 		if a.Debug != nil && a.Debug.Active && !a.Debug.Exited {
 			_ = a.Debug.SyncBreakpoint(filePath, line1Based, a.Breakpoints[filePath][line1Based], "")
 		}
-		a.StatusMsg = fmt.Sprintf("Cleared condition on breakpoint at %s:%d", path.Base(filePath), line1Based)
+		a.StatusMsg = fmt.Sprintf("Cleared condition on breakpoint at %s:%d", filepath.Base(filePath), line1Based)
 		return
 	}
 	was, before := a.Breakpoints[filePath][line1Based], a.BreakpointConds[filePath][line1Based]
@@ -1052,11 +1052,11 @@ func (a *App) SetConditionalBreakpoint(filePath string, line1Based int, cond str
 			if a.Breakpoints[filePath][line1Based] = was; !was {
 				delete(a.Breakpoints[filePath], line1Based)
 			}
-			a.StatusMsg = fmt.Sprintf("Refused: condition `%s` at %s:%d: %v", cond, path.Base(filePath), line1Based, err)
+			a.StatusMsg = fmt.Sprintf("Refused: condition `%s` at %s:%d: %v", cond, filepath.Base(filePath), line1Based, err)
 			return
 		}
 	}
-	a.StatusMsg = fmt.Sprintf("Set conditional breakpoint ◉ at %s:%d when `%s`", path.Base(filePath), line1Based, cond)
+	a.StatusMsg = fmt.Sprintf("Set conditional breakpoint ◉ at %s:%d when `%s`", filepath.Base(filePath), line1Based, cond)
 }
 
 func isDebugAssignmentExpr(q string) (string, string, bool) {
@@ -1162,7 +1162,7 @@ func (a *App) renderDebugEvalOverlay() string {
 
 	var out strings.Builder
 	if a.DebugEvalIsCond {
-		title := fmt.Sprintf(" Conditional Breakpoint · %s:%d ", path.Base(a.ActiveFile), a.DebugEvalCondLine)
+		title := fmt.Sprintf(" Conditional Breakpoint · %s:%d ", filepath.Base(a.ActiveFile), a.DebugEvalCondLine)
 		a.renderModal(&out, x, y, w, 6, title, func(innerW, innerH int) []string {
 			return []string{
 				ui.PromptInput("\x1b[38;5;214mCondition:\x1b[0m", a.DebugEvalQuery, "\x1b[48;5;214m"),
@@ -1223,7 +1223,7 @@ func (a *App) inlineDebugVarsSuffix(filePath string, lineNum int, lineText strin
 	if fr == nil || len(fr.Vars) == 0 {
 		return ""
 	}
-	if fr.FilePath != filePath && path.Base(fr.FilePath) != path.Base(filePath) {
+	if fr.FilePath != filePath && filepath.Base(fr.FilePath) != filepath.Base(filePath) {
 		return ""
 	}
 	if lineNum < fr.Line-12 || lineNum > fr.Line+4 {
@@ -1349,7 +1349,7 @@ func (a *App) OpenScratchFile(kind string) {
 	}
 	a.rememberDisk(fp)
 	a.OpenFile(fp)
-	a.StatusMsg = fmt.Sprintf("Opened Scratch File %s (outside the Git repo)", path.Base(fp))
+	a.StatusMsg = fmt.Sprintf("Opened Scratch File %s (outside the Git repo)", filepath.Base(fp))
 	a.tip("SCRATCH", "Space r", "Run It", ":run", "The Same")
 }
 
@@ -1374,11 +1374,11 @@ func (a *App) RunHTTPRequestAtCursor(targetName string) {
 	content := buf.Content()
 	a.BottomVisible = true
 	a.BottomTab = "output"
-	a.OutputLines = []string{fmt.Sprintf("🌐 HTTP Client · %s:%d", path.Base(filePath), line1Based), "  Sending HTTP request in background…"}
-	a.startBgJob("http", "HTTP "+path.Base(filePath), "output", func(_ context.Context) func() {
+	a.OutputLines = []string{fmt.Sprintf("🌐 HTTP Client · %s:%d", filepath.Base(filePath), line1Based), "  Sending HTTP request in background…"}
+	a.startBgJob("http", "HTTP "+filepath.Base(filePath), "output", func(_ context.Context) func() {
 		outLines, summary := analysis.ExecuteHTTPRequestAt(content, line1Based)
 		return func() {
-			a.OutputLines = append([]string{fmt.Sprintf("🌐 HTTP Client · %s:%d", path.Base(filePath), line1Based)}, outLines...)
+			a.OutputLines = append([]string{fmt.Sprintf("🌐 HTTP Client · %s:%d", filepath.Base(filePath), line1Based)}, outLines...)
 			a.BottomVisible = true
 			a.BottomTab = "output"
 			a.StatusMsg = summary
@@ -1403,12 +1403,12 @@ func (a *App) ToggleBookmark(label string) {
 			if label != "" {
 				a.Bookmarks[i].Mnemonic = label
 				_ = analysis.SaveBookmarks(a.Bookmarks)
-				a.StatusMsg = fmt.Sprintf("Updated bookmark ◆ at %s:%d (%s)", path.Base(buf.FilePath), lineNum, label)
+				a.StatusMsg = fmt.Sprintf("Updated bookmark ◆ at %s:%d (%s)", filepath.Base(buf.FilePath), lineNum, label)
 				return
 			}
 			a.Bookmarks = append(a.Bookmarks[:i], a.Bookmarks[i+1:]...)
 			_ = analysis.SaveBookmarks(a.Bookmarks)
-			a.StatusMsg = fmt.Sprintf("Removed bookmark at %s:%d", path.Base(buf.FilePath), lineNum)
+			a.StatusMsg = fmt.Sprintf("Removed bookmark at %s:%d", filepath.Base(buf.FilePath), lineNum)
 			return
 		}
 	}
@@ -1433,7 +1433,7 @@ func (a *App) ToggleBookmark(label string) {
 		return a.Bookmarks[i].Line < a.Bookmarks[j].Line
 	})
 	_ = analysis.SaveBookmarks(a.Bookmarks)
-	a.StatusMsg = fmt.Sprintf("Added bookmark ◆ at %s:%d", path.Base(buf.FilePath), lineNum)
+	a.StatusMsg = fmt.Sprintf("Added bookmark ◆ at %s:%d", filepath.Base(buf.FilePath), lineNum)
 	a.tip("BOOKMARKS", "Space M", "All Bookmarks", ":bookmarks", "The Same")
 }
 
@@ -1497,7 +1497,7 @@ func (a *App) handleTodosBookmarksKey(raw string) {
 			if a.OverlayIdx >= len(a.Bookmarks) && a.OverlayIdx > 0 {
 				a.OverlayIdx--
 			}
-			a.StatusMsg = fmt.Sprintf("Deleted bookmark at %s:%d", path.Base(removed.FilePath), removed.Line)
+			a.StatusMsg = fmt.Sprintf("Deleted bookmark at %s:%d", filepath.Base(removed.FilePath), removed.Line)
 		}
 	case "\r", "\n":
 		if a.TodosShowBookmarks {
@@ -1511,7 +1511,7 @@ func (a *App) handleTodosBookmarksKey(raw string) {
 					buf.EnsureVisible(a.editorViewportHeight())
 					a.syncActiveWindowFromBuffer()
 				}
-				a.StatusMsg = fmt.Sprintf("Jumped to bookmark ◆ %s:%d", path.Base(bm.FilePath), bm.Line)
+				a.StatusMsg = fmt.Sprintf("Jumped to bookmark ◆ %s:%d", filepath.Base(bm.FilePath), bm.Line)
 			}
 		} else {
 			if a.OverlayIdx >= 0 && a.OverlayIdx < len(a.TodoItems) {
@@ -1524,7 +1524,7 @@ func (a *App) handleTodosBookmarksKey(raw string) {
 					buf.EnsureVisible(a.editorViewportHeight())
 					a.syncActiveWindowFromBuffer()
 				}
-				a.StatusMsg = fmt.Sprintf("Jumped to [%s] %s:%d", td.Tag, path.Base(td.FilePath), td.Line)
+				a.StatusMsg = fmt.Sprintf("Jumped to [%s] %s:%d", td.Tag, filepath.Base(td.FilePath), td.Line)
 			}
 		}
 	}
@@ -1560,7 +1560,7 @@ func (a *App) renderTodosBookmarksOverlay() string {
 				}
 				for i := start; i < len(a.Bookmarks) && len(rows) < innerH-2; i++ {
 					bm := a.Bookmarks[i]
-					rel := strings.TrimPrefix(bm.FilePath, a.ProjectRoot+"/")
+					rel := a.relPath(bm.FilePath)
 					note := ""
 					if bm.Mnemonic != "" {
 						note = "[" + bm.Mnemonic + "] "
@@ -1581,7 +1581,7 @@ func (a *App) renderTodosBookmarksOverlay() string {
 				}
 				for i := start; i < len(a.TodoItems) && len(rows) < innerH-2; i++ {
 					td := a.TodoItems[i]
-					rel := strings.TrimPrefix(td.FilePath, a.ProjectRoot+"/")
+					rel := a.relPath(td.FilePath)
 					tagColor := "\x1b[1;38;5;214m"
 					if td.Tag == "FIXME" || td.Tag == "BUG" {
 						tagColor = "\x1b[1;38;5;196m"

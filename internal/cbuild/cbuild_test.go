@@ -5,9 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 func write(t *testing.T, files map[string]string) string {
@@ -31,7 +34,7 @@ func write(t *testing.T, files map[string]string) string {
 func need(t *testing.T, tools ...string) {
 	t.Helper()
 	for _, name := range tools {
-		if _, err := exec.LookPath(name); err != nil {
+		if platform.ResolveTool(name) == "" {
 			t.Skip(name + " is not installed")
 		}
 	}
@@ -103,10 +106,10 @@ add_custom_target(hello COMMAND echo hello)
 	if err != nil || !slices.Equal(names, []string{"app:executable", "hello:phony", "other:executable", "util:library"}) {
 		t.Errorf("targets: %v, %v", names, err)
 	}
-	app := filepath.Join(p.BuildDir, "app")
+	app := filepath.Join(p.BuildDir, "app"+platform.ExeSuffix())
 	program(t, p, file, "", app)
 	program(t, p, lib, "", app) // the library is in this one only
-	program(t, p, lib, "other", filepath.Join(p.BuildDir, "other"))
+	program(t, p, lib, "other", filepath.Join(p.BuildDir, "other"+platform.ExeSuffix()))
 	if !HasDebugInfo(app) {
 		t.Error("no debug information")
 	}
@@ -194,11 +197,12 @@ x86_64-linux-gnu-gcc-13 -std=c11 -c b.c
 make[1]: Leaving directory '/w/sub'
 cd lib && clang -I../inc -c c.c
 `
-	got := commandsIn(out, "/w")
+	got := commandsIn(out, filepath.FromSlash("/w"))
+	a, b, c, inc := filepath.FromSlash("/w/a.c"), filepath.FromSlash("/w/sub/b.c"), filepath.FromSlash("/w/lib/c.c"), filepath.FromSlash("/w/inc")
 	want := []command{
-		{"/w/a.c", []string{"-I", "/w/inc", `-DNAME="x"`, "-Wall"}},
-		{"/w/sub/b.c", []string{"-std=c11"}},
-		{"/w/lib/c.c", []string{"-I", "/w/inc"}},
+		{a, []string{"-I", inc, `-DNAME="x"`, "-Wall"}},
+		{b, []string{"-std=c11"}},
+		{c, []string{"-I", inc}},
 	}
 	if !slices.EqualFunc(got, want, func(a, b command) bool { return a.File == b.File && slices.Equal(a.Flags, b.Flags) }) {
 		t.Errorf("%q", got)
@@ -210,13 +214,37 @@ func TestSplitWordsAndQuotedCommands(t *testing.T) {
 	if got, want := SplitWords(`"hello\nworld" "C:\foo\bar" "a\"b"`+"\r"), []string{`hello\nworld`, `C:\foo\bar`, `a"b`}; !slices.Equal(got, want) {
 		t.Errorf("SplitWords = %q, want %q", got, want)
 	}
+	for _, c := range []struct {
+		line          string
+		posix, window []string
+	}{
+		{`C:\mingw64\bin\gcc.exe -IC:\proj\lib -o CMakeFiles\app.dir\main.c.obj`,
+			[]string{`C:mingw64bingcc.exe`, `-IC:projlib`, `-o`, `CMakeFilesapp.dirmain.c.obj`},
+			[]string{`C:\mingw64\bin\gcc.exe`, `-IC:\proj\lib`, `-o`, `CMakeFiles\app.dir\main.c.obj`}},
+		{`"C:\Program Files\x.exe" -DNAME=\"x\" \\srv\share`,
+			[]string{`C:\Program Files\x.exe`, `-DNAME="x"`, `\srvshare`},
+			[]string{`C:\Program Files\x.exe`, `-DNAME="x"`, `\\srv\share`}},
+		{`"C:\dir\\" 'two words' a\ b`,
+			[]string{`C:\dir\`, `two words`, `a b`},
+			[]string{`C:\dir\`, `two words`, `a\`, `b`}},
+	} {
+		if got := splitWords(c.line, false); !slices.Equal(got, c.posix) {
+			t.Errorf("%s: %q, want %q", c.line, got, c.posix)
+		}
+		if got := splitWords(c.line, true); !slices.Equal(got, c.window) {
+			t.Errorf("%s on Windows: %q, want %q", c.line, got, c.window)
+		}
+	}
 	// commandsIn must not split on quoted or escaped semicolons / &&.
-	out := "gcc -DMSG=\"a;b\" -DCOND=\"x&&y\" -I/tmp/a\\;b main.c && gcc other.c\r\n"
-	cmds := commandsIn(out, "/w")
-	if len(cmds) != 2 || cmds[0].File != "/w/main.c" || cmds[1].File != "/w/other.c" {
+	out := "gcc -DMSG=\"a;b\" -DCOND=\"x&&y\" -Itmp/a\\;b main.c && gcc other.c\r\n"
+	if runtime.GOOS == "windows" { // where a backslash is a part of a name
+		out = strings.Replace(out, `a\;b`, `"a;b"`, 1)
+	}
+	cmds := commandsIn(out, filepath.FromSlash("/w"))
+	if len(cmds) != 2 || cmds[0].File != filepath.FromSlash("/w/main.c") || cmds[1].File != filepath.FromSlash("/w/other.c") {
 		t.Fatalf("commandsIn = %+v", cmds)
 	}
-	wantFlags := []string{"-DMSG=a;b", "-DCOND=x&&y", "-I", "/tmp/a;b"}
+	wantFlags := []string{"-DMSG=a;b", "-DCOND=x&&y", "-I", filepath.FromSlash("/w/tmp/a;b")}
 	if !slices.Equal(cmds[0].Flags, wantFlags) {
 		t.Errorf("flags = %q, want %q", cmds[0].Flags, wantFlags)
 	}

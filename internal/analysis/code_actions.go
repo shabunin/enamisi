@@ -9,6 +9,7 @@ import (
 	"go/printer"
 	"go/token"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
@@ -428,10 +429,9 @@ func analyzeGoCodeActions(
 
 		// Navigation & Documentation actions
 		if def != nil && def.FilePath != "" {
-			loc := path.Base(def.FilePath)
-			stdRoot := GoRootSrcDir(fsys)
-			if strings.HasPrefix(def.FilePath, stdRoot+"/") {
-				loc = "GOROOT/src/" + strings.TrimPrefix(def.FilePath, stdRoot+"/")
+			loc := filepath.Base(def.FilePath)
+			if name, ok := fs.Inside(GoRootSrcDir(fsys), def.FilePath); ok {
+				loc = "GOROOT/src/" + filepath.ToSlash(name)
 			}
 			ctx.Actions = append(ctx.Actions, CodeAction{
 				ID:       "goto-def",
@@ -1097,7 +1097,7 @@ func analyzeMultiLangCodeActions(
 		if def := ResolveDefinition(fsys, filePath, src, cursorLine, cursorCol, idx); def != nil && def.FilePath != "" {
 			ctx.Actions = append(ctx.Actions, CodeAction{
 				ID: "goto-def", Title: fmt.Sprintf("Go to Definition of `%s`", def.Name),
-				Category: "Nav", Detail: fmt.Sprintf("%s:%d", path.Base(def.FilePath), def.Line),
+				Category: "Nav", Detail: fmt.Sprintf("%s:%d", filepath.Base(def.FilePath), def.Line),
 				Kind: ActionKindGotoDef, Payload: tok,
 			})
 		}
@@ -1132,12 +1132,12 @@ func analyzeMultiLangCodeActions(
 	if len(targets) > 0 {
 		ctx.Actions = append(ctx.Actions,
 			CodeAction{
-				ID: "run-file", Title: fmt.Sprintf("▶ Run %s", path.Base(filePath)),
+				ID: "run-file", Title: fmt.Sprintf("▶ Run %s", filepath.Base(filePath)),
 				Category: "Run", Detail: "Compile & run",
 				Kind: ActionKindRunTarget,
 			},
 			CodeAction{
-				ID: "debug-file", Title: fmt.Sprintf("◆ Debug %s", path.Base(filePath)),
+				ID: "debug-file", Title: fmt.Sprintf("◆ Debug %s", filepath.Base(filePath)),
 				Category: "Run", Detail: "gdb / python3 debugger",
 				Kind: ActionKindDebugTarget,
 			},
@@ -1346,5 +1346,5 @@ func projectRootOf(idx *ProjectIndex, filePath string) string {
 	if idx != nil && idx.ProjectRoot != "" {
 		return idx.ProjectRoot
 	}
-	return path.Dir(filePath)
+	return filepath.Dir(filePath)
 }

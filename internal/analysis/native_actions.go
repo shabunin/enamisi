@@ -2,7 +2,7 @@ package analysis
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -557,7 +557,7 @@ func addCCursorActions(ctx *SelectionContext, filePath, src string, lines []stri
 
 	ctx.Actions = append(ctx.Actions,
 		CodeAction{
-			ID: "c-disasm", Title: fmt.Sprintf("Disassemble %s (objdump -d -S)", path.Base(filePath)),
+			ID: "c-disasm", Title: fmt.Sprintf("Disassemble %s (objdump -d -S)", filepath.Base(filePath)),
 			Category: "Debug", Detail: "Inspect compiled machine instructions",
 			Kind: ActionKindDisassemble,
 		},

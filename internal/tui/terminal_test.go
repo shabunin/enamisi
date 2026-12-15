@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/shabunin/enamisi/internal/debugger"
 	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 	"github.com/shabunin/enamisi/internal/term"
 	"github.com/shabunin/enamisi/internal/ui"
 )
@@ -23,10 +25,27 @@ func terminalApp(t *testing.T, files map[string]string) (*App, string) {
 	}
 	t.Setenv("PS1", "ready> ")
 	t.Setenv("ENV", "")
+	shell := posixShell(t)
 	app, root := newProject(t, files)
-	app.Settings.TerminalShell = "/bin/sh"
+	app.Settings.TerminalShell = shell
 	t.Cleanup(app.CloseTerminals)
 	return app, root
+}
+
+// posixShell returns a shell that takes the scripts of these tests, and finds the programs in them. On
+// Windows it is the one that comes with Git.
+func posixShell(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return "/bin/sh"
+	}
+	out, err := exec.Command("git", "--exec-path").Output() // mingw64/libexec/git-core
+	bin := filepath.Join(strings.TrimSpace(string(out)), "..", "..", "..", "usr", "bin")
+	if _, missing := os.Stat(filepath.Join(bin, "sh.exe")); err != nil || missing != nil {
+		t.Skip("no POSIX shell here")
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return filepath.Join(bin, "sh.exe")
 }
 
 func newProject(t *testing.T, files map[string]string) (*App, string) {
@@ -110,9 +129,13 @@ func TestTerminalRunsARealShell(t *testing.T) {
 	app, root := terminalApp(t, map[string]string{"a.txt": "\n"})
 	openTerminal(t, app)
 
-	typeKeys(app, "pwd; stty size; cd /; export X=kept")
+	pwd := "pwd"
+	if runtime.GOOS == "windows" {
+		pwd = "pwd -W" // as Windows calls it
+	}
+	typeKeys(app, pwd+"; stty size; cd /; export X=kept")
 	press(app, "\r")
-	until(t, app, "project directory", terminalShows(app, "\n"+root))
+	until(t, app, "project directory", terminalShows(app, "\n"+filepath.ToSlash(root)))
 	r := app.shellPane.rect
 	until(t, app, "panel size", terminalShows(app, "\n"+strconv.Itoa(r.H)+" "+strconv.Itoa(r.W)))
 	typeKeys(app, `echo "$PWD $X"`)
@@ -159,10 +182,10 @@ func TestTerminalRunsARealShell(t *testing.T) {
 }
 
 func TestTerminalRunsFullScreenPrograms(t *testing.T) {
+	app, root := terminalApp(t, map[string]string{"a.txt": "\n"})
 	if _, err := exec.LookPath("vim"); err != nil {
 		t.Skip("vim is not installed")
 	}
-	app, root := terminalApp(t, map[string]string{"a.txt": "\n"})
 	openTerminal(t, app)
 	typeKeys(app, "vim -u NONE -N -i NONE note.txt")
 	press(app, "\r")
@@ -241,7 +264,7 @@ func TestTerminalMouse(t *testing.T) {
 }
 
 func TestRunIsInteractive(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
+	if platform.ResolveTool("python3") == "" {
 		t.Skip("python3 is not installed")
 	}
 	app, root := terminalApp(t, map[string]string{"ask.py": "import sys\nprint(sys.stdin.isatty(), sys.stdout.isatty())\nn = input('Name? ')\nprint('Hi', n)\nundefined_name\n"})
@@ -274,7 +297,7 @@ func TestRunIsInteractive(t *testing.T) {
 }
 
 func TestDebuggedProgramHasATerminal(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
+	if platform.ResolveTool("python3") == "" {
 		t.Skip("python3 is not installed")
 	}
 	app, root := terminalApp(t, map[string]string{"ask.py": "n = input('Name? ')\nprint('Hi', n)\nx = 1\nwhile x:\n    pass\n"})
@@ -318,7 +341,7 @@ func TestDebuggedProgramHasATerminal(t *testing.T) {
 }
 
 func TestConditionOfABreakpointIsChecked(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
+	if platform.ResolveTool("python3") == "" {
 		t.Skip("python3 is not installed")
 	}
 	app, root := terminalApp(t, map[string]string{"sum.py": "total = 0\nfor i in range(10):\n    total += i\nprint(total)\n"})
@@ -358,7 +381,7 @@ func TestConditionOfABreakpointIsChecked(t *testing.T) {
 // A breakpoint that the debugger cannot set is told of, and its line is not marked.
 func TestBreakpointWhereNothingRunsIsRefused(t *testing.T) {
 	for _, tool := range []string{"go", "dlv"} {
-		if _, err := exec.LookPath(tool); err != nil {
+		if platform.ResolveTool(tool) == "" {
 			t.Skip(tool + " is not installed")
 		}
 	}

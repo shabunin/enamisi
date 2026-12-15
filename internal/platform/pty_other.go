@@ -1,36 +1,58 @@
-//go:build !linux
+//go:build !linux && !windows
 
 package platform
 
 import (
 	"errors"
-	"os"
 	"os/exec"
-	"syscall"
 )
 
-// PTYSupported reports whether this platform can run programs on a pseudo-terminal.
-const PTYSupported = false
+// PTYSupported reports whether this system can run programs on a pseudo-terminal.
+func PTYSupported() bool { return false }
 
-var errNoPTY = errors.New("the built-in terminal works only on Linux so far")
+var errNoPTY = errors.New("the built-in terminal works only on Linux and Windows so far")
 
-// OpenPTY is only implemented on Linux, like the functions below.
-func OpenPTY() (master, slave *os.File, err error) { return nil, nil, errNoPTY }
+// PTY is a pseudo-terminal. There is none on this system yet, and none of its methods is called.
+type PTY struct{}
 
-// SetPTYSize is only implemented on Linux.
-func SetPTYSize(*os.File, int, int) error { return errNoPTY }
+// OpenPTY is only implemented on Linux and Windows, as what follows is.
+func OpenPTY(cols, rows int) (*PTY, error) { return nil, errNoPTY }
 
-// StartOnPTY is only implemented on Linux.
-func StartOnPTY(*exec.Cmd, *os.File) error { return errNoPTY }
+// Path is the name of the terminal's device.
+func (*PTY) Path() string { return "" }
 
-// PTYForeground is only implemented on Linux.
-func PTYForeground(*os.File) int { return 0 }
+// Read reads what programs have written.
+func (*PTY) Read([]byte) (int, error) { return 0, errNoPTY }
 
-// PTYRaw is only implemented on Linux.
-func PTYRaw(*os.File) bool { return false }
+// Write types something in.
+func (*PTY) Write([]byte) (int, error) { return 0, errNoPTY }
 
-// SignalGroup is only implemented on Linux.
-func SignalGroup(int, syscall.Signal) {}
+// Resize tells the programs on the terminal its size.
+func (*PTY) Resize(cols, rows int) error { return errNoPTY }
 
-// ProcessName is only implemented on Linux.
+// Start starts a program on the terminal.
+func (*PTY) Start(*exec.Cmd) error { return errNoPTY }
+
+// Release says that the editor starts no more programs on the terminal.
+func (*PTY) Release() {}
+
+// Drain waits until what programs have written has been read.
+func (*PTY) Drain(<-chan struct{}) {}
+
+// Close ends the terminal.
+func (*PTY) Close() error { return errNoPTY }
+
+// Foreground returns the process group that reads from the terminal, or 0.
+func (*PTY) Foreground() int { return 0 }
+
+// Raw reports whether the program on the terminal reads single keys.
+func (*PTY) Raw() bool { return false }
+
+// Interrupt asks the program in the foreground to stop.
+func (*PTY) Interrupt(force, shell bool) bool { return false }
+
+// HangUp tells the programs on the terminal that it is gone.
+func (*PTY) HangUp(int, bool) (stop func()) { return func() {} }
+
+// ProcessName returns the name of a running program, or "".
 func ProcessName(int) string { return "" }

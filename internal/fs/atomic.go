@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const modeKeep = os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky
@@ -11,13 +12,18 @@ const modeKeep = os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky
 // writeFileSafe replaces p with data without ever leaving a truncated file behind.
 //
 // It writes a temporary sibling, fsyncs it, and renames it over the target. Cases where a rename
-// would silently change the file's identity (hard links, foreign owner or group) or is impossible
-// because the directory itself is not writable fall back to an in-place write. Errors such as a
+// would silently change the file's identity (hard links, foreign owner, group or permissions) or is
+// impossible because the directory itself is not writable fall back to an in-place write. Errors such as a
 // full disk never fall back, so an existing file is left untouched when there is no room for the
 // new one. Read-only files are never replaced: a rename would succeed regardless of the file's
 // own mode, so permission is checked first.
 func writeFileSafe(p string, data []byte, newMode os.FileMode) error {
-	return writeFileSafeHop(p, data, newMode, 0)
+	for end := time.Now().Add(300 * time.Millisecond); ; time.Sleep(10 * time.Millisecond) {
+		err := writeFileSafeHop(p, data, newMode, 0)
+		if err == nil || !inUse(err) || time.Now().After(end) {
+			return err
+		}
+	}
 }
 
 func writeFileSafeHop(p string, data []byte, newMode os.FileMode, hops int) error {
@@ -36,9 +42,10 @@ func writeFileSafeHop(p string, data []byte, newMode os.FileMode, hops int) erro
 		if openErr != nil {
 			return openErr
 		}
+		inPlace := !info.Mode().IsRegular() || mustWriteInPlace(probe, info)
 		_ = probe.Close()
 		mode = info.Mode() & modeKeep
-		if !info.Mode().IsRegular() || mustWriteInPlace(info) {
+		if inPlace {
 			return writeInPlace(p, data, mode, info.Mode().IsRegular())
 		}
 	case errors.Is(err, os.ErrNotExist):
@@ -84,7 +91,7 @@ func writeAtomicOrFallback(p string, data []byte, mode os.FileMode, info os.File
 		return fail(err)
 	}
 	if info != nil {
-		if !preserveGroup(tmp, info) {
+		if !preserveIdentity(tmp, p, info) {
 			_ = fail(nil)
 			return writeInPlace(p, data, mode, info.Mode().IsRegular())
 		}
@@ -100,7 +107,7 @@ func writeAtomicOrFallback(p string, data []byte, mode os.FileMode, info os.File
 	if err := tmp.Close(); err != nil {
 		return fail(err)
 	}
-	if err := os.Rename(tmpName, p); err != nil {
+	if err := replaceFile(tmpName, p); err != nil {
 		_ = os.Remove(tmpName)
 		if info != nil && canFallbackInPlace(err) {
 			return writeInPlace(p, data, mode, info.Mode().IsRegular())
@@ -116,6 +123,12 @@ func writeInPlace(p string, data []byte, mode os.FileMode, regular bool) error {
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE, mode&os.ModePerm)
 	if err != nil {
 		return err
+	}
+	if st, err := f.Stat(); shortenFirst && regular && err == nil && st.Size() > int64(len(data)) {
+		if err := f.Truncate(int64(len(data))); err != nil {
+			_ = f.Close()
+			return err
+		}
 	}
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()

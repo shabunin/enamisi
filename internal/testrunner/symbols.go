@@ -50,7 +50,11 @@ func readSymbols(path string) (*symbolTable, error) {
 		}
 	} else if f, err := pe.Open(path); err == nil {
 		defer f.Close()
+		t.dynamic = true // an address is counted from where the program is loaded
 		for _, s := range f.Symbols {
+			if strings.HasPrefix(s.Name, ".") { // a section
+				continue
+			}
 			if n := int(s.SectionNumber); n >= 1 && n <= len(f.Sections) && f.Sections[n-1].Name == ".text" {
 				t.add(uint64(f.Sections[n-1].VirtualAddress+s.Value), s.Name)
 				t.end = uint64(f.Sections[n-1].VirtualAddress + f.Sections[n-1].VirtualSize)

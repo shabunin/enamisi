@@ -3,13 +3,14 @@ package tui
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/shabunin/enamisi/internal/debugger"
 	"github.com/shabunin/enamisi/internal/editor"
 	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 func TestMovedLine(t *testing.T) {
@@ -130,7 +131,7 @@ func TestBreakpointsAreKeptAndFollowEdits(t *testing.T) {
 		t.Errorf("kept: %s", got)
 	}
 	ex(again, "args")
-	if again.StatusMsg != `The program is started with: one 'two words'` {
+	if again.StatusMsg != "The program is started with: one "+debugger.ShellQuote("two words") {
 		t.Error(again.StatusMsg)
 	}
 	ex(again, "unwatch 1")
@@ -146,7 +147,7 @@ func TestBreakpointsAreKeptAndFollowEdits(t *testing.T) {
 
 // TestProgramIsRunWithItsArguments runs a program with what :args and :env say.
 func TestProgramIsRunWithItsArguments(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
+	if platform.ResolveTool("python3") == "" {
 		t.Skip("python3 is not installed")
 	}
 	app, root := terminalApp(t, map[string]string{
@@ -164,7 +165,7 @@ func TestProgramIsRunWithItsArguments(t *testing.T) {
 // TestDebuggerTellsAndCatches debugs a Python program with a breakpoint that tells, a breakpoint
 // where nothing runs, a watch that is kept, and a stop where an exception is raised.
 func TestDebuggerTellsAndCatches(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
+	if platform.ResolveTool("python3") == "" {
 		t.Skip("python3 is not installed")
 	}
 	src := "import sys\n\ndef half(n):\n    try:\n        return 10 // n\n    except ZeroDivisionError:\n        return 0\n\ntotal = 0\n# nothing runs here\nfor i in range(3):\n    total += half(i)\nprint(total, sys.argv[1:])\n"
@@ -241,7 +242,7 @@ func TestDebuggerTellsAndCatches(t *testing.T) {
 // TestCoverageColoursLineNumbers measures the coverage of a Go package and checks that the line
 // numbers say which lines ran, until the file is edited.
 func TestCoverageColoursLineNumbers(t *testing.T) {
-	if _, err := exec.LookPath("go"); err != nil {
+	if platform.ResolveTool("go") == "" {
 		t.Skip("go is not installed")
 	}
 	app, root := newProject(t, map[string]string{
@@ -253,7 +254,8 @@ func TestCoverageColoursLineNumbers(t *testing.T) {
 	app.OpenFile(file)
 	ex(app, "cover")
 	until(t, app, "the coverage", func() bool { return app.Coverage != nil })
-	if got := fmt.Sprint(app.Coverage[file]); got != "map[4:1 5:2 6:2 7:1]" {
+	// Go 1.27 leaves out the line of a closing brace.
+	if got := fmt.Sprint(app.Coverage[file]); got != "map[4:1 5:2 6:2 7:1]" && got != "map[4:1 5:2 7:1]" {
 		t.Fatalf("the lines that ran: %s", got)
 	}
 	app.ActiveBuffer().Cursor.Line = 0

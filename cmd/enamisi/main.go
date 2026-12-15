@@ -43,12 +43,14 @@ func main() {
 		case "sessions":
 			os.Exit(listSessionsCLI())
 		case "attach":
+			needTerminal()
 			os.Exit(attachCLI(os.Args[2:]))
 		case sessionServerArg:
 			os.Exit(runSessionServer(os.Args[2:]))
 		}
 	}
 
+	needTerminal()
 	// -s starts the editor as a session, which :detach leaves running, and the setting
 	// "sessions" does so at every start. --direct starts it as a program of this terminal.
 	args, asSession, direct := os.Args[1:], false, false
@@ -142,7 +144,7 @@ parsed:
 		defer close(stdinCh)
 		buf := make([]byte, 32*1024)
 		for {
-			n, err := os.Stdin.Read(buf)
+			n, err := terminalInput.Read(buf)
 			if n > 0 {
 				stdinCh <- append([]byte(nil), buf[:n]...)
 			}
@@ -152,6 +154,14 @@ parsed:
 		}
 	}()
 	runLoop(app, stdinCh)
+}
+
+// needTerminal ends the program where no key would come to it.
+func needTerminal() {
+	if why := noTerminal(); why != "" {
+		fmt.Fprintln(os.Stderr, "enamisi:", why)
+		os.Exit(1)
+	}
 }
 
 const (

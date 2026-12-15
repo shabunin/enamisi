@@ -12,7 +12,7 @@ import (
 )
 
 // mustWriteInPlace reports whether replacing the file by rename would break hard links or change its owner.
-func mustWriteInPlace(info os.FileInfo) bool {
+func mustWriteInPlace(_ *os.File, info os.FileInfo) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return false
@@ -20,9 +20,9 @@ func mustWriteInPlace(info os.FileInfo) bool {
 	return st.Nlink > 1 || int(st.Uid) != os.Geteuid()
 }
 
-// preserveGroup keeps the file's group on tmp when it differs from the process's effective group.
+// preserveIdentity keeps the file's group on tmp when it differs from the process's effective group.
 // It reports false when the user cannot set that group, so the caller can write in place instead.
-func preserveGroup(tmp *os.File, info os.FileInfo) bool {
+func preserveIdentity(tmp *os.File, _ string, info os.FileInfo) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok || int(st.Gid) == os.Getegid() {
 		return true
@@ -39,6 +39,15 @@ func canFallbackInPlace(err error) bool {
 		errors.Is(err, syscall.EPERM) ||
 		errors.Is(err, syscall.EROFS)
 }
+
+// replaceFile gives tmp the name of the file.
+func replaceFile(tmp, p string) error { return os.Rename(tmp, p) }
+
+// inUse reports whether an error means that another program is in the way. None can be here.
+func inUse(error) bool { return false }
+
+// shortenFirst would have a file made shorter before it is written, and not after.
+const shortenFirst = false
 
 // processUmask reads the umask once. On Linux /proc/self/status reports it without mutating
 // process-wide kernel state; other Unix systems fall back to syscall.Umask once.

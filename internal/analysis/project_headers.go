@@ -4,11 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/shabunin/enamisi/internal/cbuild"
-	"github.com/shabunin/enamisi/internal/platform"
-	"io/fs"
+	iofs "io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,6 +13,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // ProjectIncludeDiscovery summarizes real C/C++ library include directories discovered from
@@ -69,7 +70,7 @@ func DiscoverProjectCIncludeDirs(projectRoot string) ProjectIncludeDiscovery {
 			}
 			d = filepath.Join(baseDir, d)
 		}
-		d = filepath.Clean(d)
+		d = fs.Native(d)
 		if seenDir[d] {
 			return
 		}
@@ -106,7 +107,7 @@ func DiscoverProjectCIncludeDirs(projectRoot string) ProjectIncludeDiscovery {
 			}
 			args := e.Arguments
 			if len(args) == 0 && e.Command != "" {
-				args = splitShellArgs(e.Command)
+				args = cbuild.SplitWords(e.Command)
 			}
 			for _, inc := range extractIncludeFlagsFromArgs(args) {
 				addDir(inc, base, "compile_commands.json")
@@ -214,7 +215,7 @@ func DiscoverProjectCIncludeDirs(projectRoot string) ProjectIncludeDiscovery {
 				"$(PWD)", absRoot,
 				"${PWD}", absRoot,
 			).Replace(trimmed)
-			args := splitShellArgs(expanded)
+			args := cbuild.SplitWords(expanded)
 			for _, inc := range extractIncludeFlagsFromArgs(args) {
 				addDir(inc, absRoot, mfName)
 			}
@@ -234,12 +235,12 @@ func DiscoverProjectCIncludeDirs(projectRoot string) ProjectIncludeDiscovery {
 		if pcBin := ResolveNativeTool("pkg-config"); pcBin != "" {
 			for _, pkg := range pkgConfigPkgs {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				out, err := exec.CommandContext(ctx, pcBin, "--cflags-only-I", pkg).Output()
+				out, err := platform.Background(ctx, pcBin, "--cflags-only-I", pkg).Output()
 				cancel()
 				if err != nil {
 					continue
 				}
-				for _, inc := range extractIncludeFlagsFromArgs(splitShellArgs(string(out))) {
+				for _, inc := range extractIncludeFlagsFromArgs(cbuild.SplitWords(string(out))) {
 					addDir(inc, absRoot, "pkg-config("+pkg+")")
 				}
 			}
@@ -281,39 +282,6 @@ func expandCMakeVars(tok, rootDir, curDir string) string {
 		"${CMAKE_BINARY_DIR}", filepath.Join(rootDir, "build"),
 		"${CMAKE_CURRENT_BINARY_DIR}", filepath.Join(curDir, "build"),
 	).Replace(tok)
-}
-
-func splitShellArgs(s string) []string {
-	var args []string
-	var cur strings.Builder
-	inQuote := byte(0)
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if inQuote != 0 {
-			if c == inQuote {
-				inQuote = 0
-			} else {
-				cur.WriteByte(c)
-			}
-			continue
-		}
-		if c == '"' || c == '\'' {
-			inQuote = c
-			continue
-		}
-		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-			if cur.Len() > 0 {
-				args = append(args, cur.String())
-				cur.Reset()
-			}
-			continue
-		}
-		cur.WriteByte(c)
-	}
-	if cur.Len() > 0 {
-		args = append(args, cur.String())
-	}
-	return args
 }
 
 func extractIncludeFlagsFromArgs(args []string) []string {
@@ -371,7 +339,7 @@ func ScanProjectLibraryHeadersWithProgress(projectRoot string, onProgress DocPro
 		if isRawSystemIncludeRoot(dir) {
 			continue // The system's headers are already scanned by GetCHeaderIndexWithProgress
 		}
-		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(dir, func(p string, d iofs.DirEntry, err error) error {
 			if err != nil {
 				return nil
 			}
@@ -392,7 +360,7 @@ func ScanProjectLibraryHeadersWithProgress(projectRoot string, onProgress DocPro
 			}
 			headers = append(headers, hdrItem{rel: filepath.ToSlash(rel), full: p})
 			if len(headers) >= maxProjectHeaders {
-				return fs.SkipAll
+				return iofs.SkipAll
 			}
 			return nil
 		})
@@ -575,7 +543,7 @@ func ProjectCIncludeDirsForFile(filePath string) []string {
 	bestRoot := ""
 	var bestDirs []string
 	for root, dirs := range projectIncludesByRoot {
-		if (absPath == root || strings.HasPrefix(absPath, root+string(filepath.Separator))) && len(root) > len(bestRoot) {
+		if _, ok := fs.Inside(root, absPath); (ok || absPath == root) && len(root) > len(bestRoot) {
 			bestRoot = root
 			bestDirs = dirs
 		}
@@ -595,7 +563,7 @@ func GetProjectHeaderIndexForFile(filePath string) *NativeDocIndex {
 	bestRoot := ""
 	var bestIdx *NativeDocIndex
 	for root, idx := range projectHeadersByRoot {
-		if (absPath == root || strings.HasPrefix(absPath, root+string(filepath.Separator))) && len(root) > len(bestRoot) {
+		if _, ok := fs.Inside(root, absPath); (ok || absPath == root) && len(root) > len(bestRoot) {
 			bestRoot = root
 			bestIdx = idx
 		}

@@ -9,18 +9,18 @@ import (
 )
 
 func TestWriteFilePreservesModeAndLinks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX modes")
-	}
 	dir := t.TempDir()
 	target := filepath.Join(dir, "run.sh")
 	if err := os.WriteFile(target, []byte("old"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(dir, "link.sh")
-	if err := os.Symlink(target, link); err != nil {
+	if err := os.Symlink(target, link); runtime.GOOS == "windows" && err != nil {
+		t.Skip("links are for administrators and developers:", err)
+	} else if err != nil {
 		t.Fatal(err)
 	}
+	before, _ := os.Stat(target)
 	if err := NewOSFS().WriteFile(link, "new"); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestWriteFilePreservesModeAndLinks(t *testing.T) {
 	}
 	b, _ := os.ReadFile(target)
 	fi, _ := os.Stat(target)
-	if string(b) != "new" || fi.Mode().Perm() != 0o755 {
+	if string(b) != "new" || fi.Mode() != before.Mode() || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o755 {
 		t.Errorf("content %q mode %v", b, fi.Mode().Perm())
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, ".enamisi-*")); len(left) != 0 {
@@ -49,14 +49,14 @@ func TestWriteFileKeepsHardLinks(t *testing.T) {
 	if err := NewOSFS().WriteFile(a, "new"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(b); runtime.GOOS != "windows" && string(got) != "new" {
+	if got, _ := os.ReadFile(b); string(got) != "new" {
 		t.Errorf("hard link broken: other name still holds %q", got)
 	}
 }
 
 func TestWriteFileRefusesReadOnly(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs an unprivileged POSIX user")
+	if os.Geteuid() == 0 {
+		t.Skip("needs an unprivileged user")
 	}
 	p := filepath.Join(t.TempDir(), "ro")
 	if err := os.WriteFile(p, []byte("old"), 0o444); err != nil {

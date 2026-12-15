@@ -1,9 +1,10 @@
 package analysis
 
 import (
-	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 func TestRenameC(t *testing.T) {
@@ -128,7 +129,7 @@ int g(void) { return x; }
 		{name: "a header's name", files: map[string]string{"a.c": "#include <stdio.h>\nint ^f(int c) { return getchar() + c; }\n"}, to: "puts", wantErr: "not compile", cc: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := exec.LookPath("cc"); err != nil && c.cc {
+			if platform.ResolveTool("cc") == "" && c.cc {
 				t.Skip("there is no C compiler")
 			}
 			got, _, err := markedRename(t, c.files, c.to, RenameC)

@@ -18,6 +18,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // keepOpen is how many files the server is told to keep in memory.
@@ -108,7 +111,7 @@ var ErrNotRunning = errors.New("the language server is not running")
 // Start runs a server for a project. It takes a moment until it answers. onDiagnostics, if given,
 // is called on any goroutine when there is news of what is wrong with a file.
 func Start(server Server, root string, onDiagnostics func(path string)) (*Client, error) {
-	cmd := exec.Command(server.Argv[0], server.Argv[1:]...)
+	cmd := platform.Background(context.Background(), server.Argv[0], server.Argv[1:]...)
 	cmd.Dir = root
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -318,7 +321,7 @@ func (c *Client) fail(err error) {
 		if errors.Is(err, errStuck) {
 			_ = c.cmd.Process.Kill()
 		} else {
-			c.killTimer = time.AfterFunc(2*time.Second, func() { _ = c.cmd.Process.Kill() })
+			c.killTimer = time.AfterFunc(time.Second, func() { _ = c.cmd.Process.Kill() })
 		}
 	}
 	c.mu.Unlock()
@@ -587,10 +590,14 @@ func fromURI(uri string) string {
 	}
 	path := u.Path
 	if runtime.GOOS == "windows" {
-		path = strings.TrimPrefix(path, "/")
+		if u.Host != "" {
+			path = "//" + u.Host + path // a folder that another computer shares
+		} else if len(path) > 2 && path[2] == ':' {
+			path = path[1:]
+		}
 	}
 	if path == "" {
 		return ""
 	}
-	return filepath.Clean(filepath.FromSlash(path))
+	return fs.Native(filepath.Clean(filepath.FromSlash(path)))
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/fs"
 	"github.com/shabunin/enamisi/internal/platform"
 	"github.com/shabunin/enamisi/internal/ui"
 )
@@ -50,8 +51,10 @@ func (a *App) aboutRows() [][2]string {
 }
 
 func tildeHome(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home+string(filepath.Separator)) {
-		return "~" + p[len(home):]
+	if home, err := os.UserHomeDir(); err == nil {
+		if rest, ok := fs.Inside(home, p); ok {
+			return "~" + string(filepath.Separator) + rest
+		}
 	}
 	return p
 }

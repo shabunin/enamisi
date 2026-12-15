@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -52,7 +53,7 @@ func (a *App) openFileMenu(fp string, tabOf int) {
 		dir = d + "/"
 	}
 	items := []menuItem{
-		{"Nav", "Open " + path.Base(fp), "", func() { a.executeHitbox(Hitbox{Kind: "explorer", Payload: fp}) }},
+		{"Nav", "Open " + filepath.Base(fp), "", func() { a.executeHitbox(Hitbox{Kind: "explorer", Payload: fp}) }},
 		{"Nav", "Open in a window of its own", "", func() {
 			a.OpenEditorWindow(fp)
 			a.StatusMsg = "Opened " + rel + " in a new window"

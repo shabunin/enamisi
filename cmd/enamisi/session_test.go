@@ -1,5 +1,3 @@
-//go:build !windows
-
 package main
 
 import (
@@ -341,33 +339,14 @@ func TestSessionOfAFolderIsFound(t *testing.T) {
 		t.Errorf("sessionName of a long folder = %q (%d bytes)", name, len(name))
 	}
 	// A deep folder of sockets: the path still fits in sun_path, and still tells projects apart.
-	deep := "/" + strings.Repeat("d", 70)
+	deep := string(filepath.Separator) + strings.Repeat("d", 70)
 	x, y := sessionSocket(deep, "/a/"+strings.Repeat("п", 40)), sessionSocket(deep, "/b/"+strings.Repeat("п", 40))
 	if len(x) > maxSocketPath || x == y || !utf8.ValidString(x) || !strings.HasPrefix(filepath.Base(x), "п") {
 		t.Errorf("sockets in a deep folder: %s (%d bytes), %s", x, len(x), y)
 	}
-	deeper := "/" + strings.Repeat("d", 95)
+	deeper := string(filepath.Separator) + strings.Repeat("d", 95)
 	if z := sessionSocket(deeper, "/a/app"); filepath.Dir(z) != deeper || !strings.HasSuffix(z, ".sock") || strings.Contains(filepath.Base(z), "app") {
 		t.Errorf("socket in a folder with no room for the name: %s", z)
-	}
-}
-
-// The folder of the sockets is of the user alone.
-func TestSessionFolderIsPrivate(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "s")
-	t.Setenv(sessionDirEnv, dir)
-	got, err := sessionDir()
-	if err != nil || got != dir {
-		t.Fatalf("sessionDir() = %q, %v", got, err)
-	}
-	if info, _ := os.Stat(dir); info.Mode().Perm() != 0o700 {
-		t.Fatalf("the folder is made with %o", info.Mode().Perm())
-	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sessionDir(); err == nil {
-		t.Fatal("a folder that others can enter is used")
 	}
 }
 

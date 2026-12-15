@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -88,7 +87,7 @@ func (a *App) layoutNow() savedLayout {
 					if rel, err := filepath.Rel(a.ProjectRoot, win.FilePath); err == nil && filepath.IsLocal(rel) {
 						sn.File = filepath.ToSlash(rel)
 					} else {
-						sn.File = filepath.ToSlash(strings.TrimPrefix(win.FilePath, a.ProjectRoot+"/"))
+						sn.File = filepath.ToSlash(a.relPath(win.FilePath))
 					}
 					sn.Line, sn.Col, sn.Top = win.Cursor.Line+1, win.Cursor.Col, win.ScrollTop
 				}
@@ -259,11 +258,11 @@ func (a *App) applyLayout(layout savedLayout) error {
 					}
 				}
 				win := &EditorWindow{ID: a.allocWinID(), FilePath: fp, ScrollTop: maxInt(0, sn.Top)}
-				if fp != fallback || sn.File == "" || strings.HasSuffix(fp, "/"+sn.File) {
+				if fp != fallback || sn.File == "" || strings.HasSuffix(filepath.ToSlash(fp), "/"+sn.File) {
 					win.Cursor = editor.Pos{Line: maxInt(0, sn.Line-1), Col: maxInt(0, sn.Col)}
 				}
 				ws.wins[win.ID] = win
-				pane.ID, pane.Title = editorPaneID(win.ID), path.Base(fp)
+				pane.ID, pane.Title = editorPaneID(win.ID), filepath.Base(fp)
 			default:
 				return nil
 			}

@@ -12,12 +12,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"github.com/shabunin/enamisi/internal/config"
 	"github.com/shabunin/enamisi/internal/fs"
 )
 
@@ -78,13 +80,7 @@ func StdlibCachePath() string {
 	if override != "" {
 		return override
 	}
-	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "enamisi", "stdlib-docs.gob")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".cache", "enamisi", "stdlib-docs.gob")
-	}
-	return filepath.Join(os.TempDir(), "enamisi-stdlib-docs.gob")
+	return filepath.Join(config.CacheDir(), "stdlib-docs.gob")
 }
 
 // ReadGoVersion reads the installed Go toolchain version from <GOROOT>/VERSION.
@@ -92,8 +88,8 @@ func ReadGoVersion(fsys fs.FileSystem, goRootSrc string) string {
 	if goRootSrc == "" {
 		return ""
 	}
-	goRoot := path.Dir(strings.TrimRight(goRootSrc, "/"))
-	verFile := path.Join(goRoot, "VERSION")
+	goRoot := filepath.Dir(filepath.Clean(goRootSrc))
+	verFile := filepath.Join(goRoot, "VERSION")
 	if data, err := os.ReadFile(verFile); err == nil {
 		line := strings.TrimSpace(strings.SplitN(string(data), "\n", 2)[0])
 		if line != "" {
@@ -127,11 +123,11 @@ func StdlibSourceFingerprint(fsys fs.FileSystem) (goRootSrc, goVersion, fp strin
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "schema=%d\nroot=%s\nver=%s\n", stdlibCacheSchemaVersion, goRootSrc, goVersion)
 
-	goRoot := path.Dir(strings.TrimRight(goRootSrc, "/"))
-	if vi, err := os.Stat(path.Join(goRoot, "VERSION")); err == nil {
+	goRoot := filepath.Dir(filepath.Clean(goRootSrc))
+	if vi, err := os.Stat(filepath.Join(goRoot, "VERSION")); err == nil {
 		_, _ = fmt.Fprintf(h, "VERSION:%d:%d\n", vi.Size(), vi.ModTime().UnixNano())
 	}
-	if gi, err := os.Stat(path.Join(goRootSrc, "go.mod")); err == nil {
+	if gi, err := os.Stat(filepath.Join(goRootSrc, "go.mod")); err == nil {
 		_, _ = fmt.Fprintf(h, "go.mod:%d:%d\n", gi.Size(), gi.ModTime().UnixNano())
 	}
 
@@ -143,7 +139,7 @@ func StdlibSourceFingerprint(fsys fs.FileSystem) (goRootSrc, goVersion, fp strin
 	for _, rel := range sentinels {
 		dir := goRootSrc
 		if rel != "" {
-			dir = path.Join(goRootSrc, rel)
+			dir = filepath.Join(goRootSrc, rel)
 		}
 		di, statErr := os.Stat(dir)
 		if statErr != nil {
@@ -425,7 +421,7 @@ func lookupStdlibOnDemand(fsys fs.FileSystem, pkgOrWord string) *Symbol {
 		if impPath == "" {
 			return nil
 		}
-		syms := IndexPackageDir(fsys, path.Join(stdRoot, impPath))
+		syms := IndexPackageDir(fsys, filepath.Join(stdRoot, impPath))
 		if hit := findSymbolInList(syms, parts[1]); hit != nil {
 			return hit
 		}
@@ -433,7 +429,7 @@ func lookupStdlibOnDemand(fsys fs.FileSystem, pkgOrWord string) *Symbol {
 	}
 
 	// Check GOROOT/src/builtin for builtin functions/types (`len`, `make`, `append`, `error`, `any`, ...)
-	if bSyms := IndexPackageDir(fsys, path.Join(stdRoot, "builtin")); len(bSyms) > 0 {
+	if bSyms := IndexPackageDir(fsys, filepath.Join(stdRoot, "builtin")); len(bSyms) > 0 {
 		if hit := findSymbolInList(bSyms, pkgOrWord); hit != nil {
 			return hit
 		}
@@ -441,7 +437,7 @@ func lookupStdlibOnDemand(fsys fs.FileSystem, pkgOrWord string) *Symbol {
 
 	// Check bare stdlib package name
 	if impPath := resolveImportPath(pkgOrWord, nil, fsys); impPath != "" {
-		dir := path.Join(stdRoot, impPath)
+		dir := filepath.Join(stdRoot, impPath)
 		if syms, pkgDoc := parseStdlibPackageDir(dir, impPath); len(syms) > 0 || pkgDoc != "" {
 			ver := ReadGoVersion(fsys, stdRoot)
 			if ver == "" {
@@ -467,9 +463,9 @@ func lookupStdlibOnDemand(fsys fs.FileSystem, pkgOrWord string) *Symbol {
 	return nil
 }
 
-// skipNonLinuxStdlibFile filters out Go stdlib files exclusively targeting non-Linux OSes
-// so scanning is faster and avoids Windows/Darwin/Plan9 duplicate declarations on Linux.
-func skipNonLinuxStdlibFile(name string) bool {
+// skipForeignStdlibFile filters out Go stdlib files exclusively targeting other OSes than this one
+// so scanning is faster and avoids their duplicate declarations, such as those of Windows on Linux.
+func skipForeignStdlibFile(name string) bool {
 	if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 		return true
 	}
@@ -480,10 +476,16 @@ func skipNonLinuxStdlibFile(name string) bool {
 	}
 	for _, p := range parts[1:] {
 		switch p {
-		case "windows", "darwin", "plan9", "js", "wasip1",
+		case "linux", "windows", "darwin", "plan9", "js", "wasip1",
 			"freebsd", "openbsd", "netbsd", "dragonfly",
 			"solaris", "illumos", "aix", "ios", "android", "hurd":
-			return true
+			if p != runtime.GOOS {
+				return true
+			}
+		case "unix":
+			if runtime.GOOS == "windows" {
+				return true
+			}
 		}
 	}
 	return false
@@ -588,7 +590,7 @@ func parseStdlibPackageDir(dir, importPath string) ([]Symbol, string) {
 	pkgDoc := ""
 
 	for _, e := range entries {
-		if e.IsDir() || skipNonLinuxStdlibFile(e.Name()) {
+		if e.IsDir() || skipForeignStdlibFile(e.Name()) {
 			continue
 		}
 		fp := filepath.Join(dir, e.Name())

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shabunin/enamisi/internal/platform"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
 	"golang.org/x/mod/semver"
@@ -56,7 +57,7 @@ func loadEnv() *goEnv {
 		env.goBin = goBin
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, goBin, "env", "-json", "GOROOT", "GOMODCACHE", "GOPATH")
+		cmd := platform.Background(ctx, goBin, "env", "-json", "GOROOT", "GOMODCACHE", "GOPATH")
 		cmd.Dir = os.TempDir() // the answers must not depend on a go.mod nearby
 		if out, err := cmd.Output(); err == nil {
 			_ = json.Unmarshal(out, &vals)
@@ -531,7 +532,7 @@ func subPath(importPath, modPath string) (string, bool) {
 func goListDir(goBin, dir, importPath string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, goBin, "list", "-find", "-f", "{{.Dir}}", "--", importPath)
+	cmd := platform.Background(ctx, goBin, "list", "-find", "-f", "{{.Dir}}", "--", importPath)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

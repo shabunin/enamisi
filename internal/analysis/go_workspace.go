@@ -1,7 +1,7 @@
 package analysis
 
 import (
-	"path"
+	"path/filepath"
 	"sort"
 
 	"github.com/shabunin/enamisi/internal/fs"
@@ -18,7 +18,7 @@ func AnalyzeGoFiles(fsys fs.FileSystem, projectRoot string, files []string, over
 	var dirs []string
 	for _, fp := range files {
 		want[fp] = true
-		d := path.Dir(fp)
+		d := filepath.Dir(fp)
 		if _, ok := byDir[d]; !ok {
 			byDir[d] = fp
 			dirs = append(dirs, d)

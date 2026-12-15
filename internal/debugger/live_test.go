@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shabunin/enamisi/internal/platform"
 	"github.com/shabunin/enamisi/internal/term"
 )
 
@@ -50,10 +51,11 @@ func launchIn(t *testing.T, root, active, target string, stops []int) (*DebugSes
 	}
 	var tty *term.Session
 	if term.Supported() {
-		tty, o.TTY, err = term.Open(term.Options{Cols: 80, Rows: 10, Scrollback: 100})
+		tty, err = term.Open(term.Options{Cols: 80, Rows: 10, Scrollback: 100})
 		if err != nil {
 			t.Fatal(err)
 		}
+		o.TTY = tty
 		t.Cleanup(tty.Close)
 	}
 	s := Launch(context.Background(), o)
@@ -172,17 +174,68 @@ func testClose(t *testing.T, s *DebugSession) {
 	finish()
 }
 
+// withThreads makes a C program that uses <pthread.h> one that Microsoft's C library will do for, which
+// has none: it gets as much of it as the tests need.
+func withThreads(src string) map[string]string {
+	if runtime.GOOS != "windows" {
+		return map[string]string{"a.c": src}
+	}
+	return map[string]string{"a.c": strings.Replace(src, "<pthread.h>", `"threads.h"`, 1), "threads.h": `#ifndef _MSC_VER
+#include <pthread.h>
+#else
+#include <windows.h>
+typedef HANDLE pthread_t;
+static void *(*to_run)(void *);
+static DWORD WINAPI start(void *arg) { to_run(arg); return 0; }
+static int pthread_create(pthread_t *t, void *attr, void *(*run)(void *), void *arg) {
+	to_run = run;
+	return !(*t = CreateThread(0, 0, start, arg, 0, 0));
+}
+static int pthread_join(pthread_t t, void **result) { return WaitForSingleObject(t, INFINITE) != 0; }
+#endif
+`}
+}
+
 // noneLeft checks that no process of a program is left.
-func noneLeft(t *testing.T, name string) {
+func noneLeft(t *testing.T, bin string) {
 	t.Helper()
+	left := ""
 	for range 100 {
-		if out, _ := exec.Command("pgrep", "-f", name).Output(); len(out) == 0 {
+		if left = processesOf(bin); left == "" {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	out, _ := exec.Command("pgrep", "-af", name).Output()
-	t.Errorf("still running: %s", out)
+	t.Errorf("still running: %s", left)
+}
+
+// processesOf lists the processes of a program.
+func processesOf(bin string) string {
+	if runtime.GOOS == "windows" {
+		out, _ := exec.Command("tasklist", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq "+filepath.Base(bin)).Output()
+		if !strings.Contains(string(out), filepath.Base(bin)) {
+			return ""
+		}
+		return string(out)
+	}
+	out, _ := exec.Command("pgrep", "-af", "^"+bin).Output()
+	return string(out)
+}
+
+// delveWatches tells whether Delve stops a program where a variable changes. On Windows it cannot,
+// and the variable is compared at each stop.
+const delveWatches = runtime.GOOS != "windows"
+
+// watchWithDelve has a variable watched.
+func watchWithDelve(t *testing.T, s *DebugSession, name string) {
+	t.Helper()
+	want := "compared at each stop"
+	if delveWatches {
+		want = "Will stop"
+	}
+	if msg := s.AddWatchpoint(name); !strings.Contains(msg, want) {
+		t.Fatal(msg)
+	}
 }
 
 func TestPython(t *testing.T) {
@@ -280,7 +333,7 @@ int main(void) {
 	s.RunConsoleCommand("delete")
 	bin := s.backend.(*gdbBackend).binFile
 	testClose(t, s)
-	noneLeft(t, "^"+bin)
+	noneLeft(t, bin)
 
 	s, _ = launch(t, "c.c", "", nil, map[string]string{"c.c": "int main(void) {\n\tint *p = 0;\n\treturn *p;\n}\n"})
 	if msg := s.Continue(); s.Exited || !strings.Contains(msg, "SIGSEGV") || s.CurrentStep().Line != 3 {
@@ -365,16 +418,20 @@ func twice(x int) int { return 2 * x }
 	if !states["waiting"] || states["goroutine"] {
 		t.Errorf("goroutine states: %v", states)
 	}
-	if msg := s.AddWatchpoint("n"); !strings.Contains(msg, "Will stop") {
-		t.Error(msg)
+	watchWithDelve(t, s, "n")
+	change := s.Continue
+	if !delveWatches { // the change is seen where the program stops after it
+		at(t, s, s.StepOver(), 14)
+		at(t, s, s.StepOver(), 15)
+		change = s.StepOver
 	}
-	if msg := s.Continue(); s.Exited || !strings.Contains(msg, "n: 5 -> 10") {
+	if msg := change(); s.Exited || !strings.Contains(msg, "n: 5 -> 10") {
 		t.Errorf("watchpoint: %s", msg)
 	}
 	s.RunConsoleCommand("clearall")
 	bin := s.backend.(*dlvBackend).binFile
 	testClose(t, s)
-	noneLeft(t, "^"+bin)
+	noneLeft(t, bin)
 }
 
 // TestConditions stops in a loop only when the condition of the breakpoint holds.
@@ -470,7 +527,7 @@ int main(void) {
 	return first.val;
 }
 `
-	s, _ := launch(t, "a.c", "", []int{10}, map[string]string{"a.c": src})
+	s, _ := launch(t, "a.c", "", []int{10}, withThreads(src))
 	at(t, s, s.Continue(), 10)
 	st := s.CurrentStep()
 	vars := func(frame int) string {
@@ -493,11 +550,12 @@ int main(void) {
 	for _, g := range st.Goroutines {
 		threads = append(threads, fmt.Sprintf("%v %s %s:%d", g.Current, g.FuncName, filepath.Base(g.FilePath), g.Line))
 	}
-	if got := strings.Join(threads, "; "); len(threads) != 2 || !strings.Contains(got, "true deep a.c:10") {
+	// Windows may have started more of them, to load the program.
+	if got := strings.Join(threads, "; "); len(threads) < 2 || len(threads) > 2 && runtime.GOOS != "windows" || !strings.Contains(got, "true deep a.c:10") {
 		t.Errorf("threads: %s", got)
 	}
 
-	s, _ = launch(t, "a.c", "", []int{24}, map[string]string{"a.c": src})
+	s, _ = launch(t, "a.c", "", []int{24}, withThreads(src))
 	at(t, s, s.Continue(), 24)
 	st = s.CurrentStep()
 	if got := vars(0); !strings.Contains(got, "local struct node last = {val = 2, next = 0x0}; local struct node first = {val = 1, next = 0x") {
@@ -988,6 +1046,9 @@ func started(t *testing.T, argv ...string) int {
 
 // alive tells whether a process still runs.
 func alive(pid int) bool {
+	if runtime.GOOS == "windows" {
+		return platform.ProcessAlive(pid)
+	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
 		return false
@@ -997,13 +1058,13 @@ func alive(pid int) bool {
 }
 
 func TestAttachToAProgramThatRuns(t *testing.T) {
-	if scope, err := os.ReadFile("/proc/sys/kernel/yama/ptrace_scope"); runtime.GOOS != "linux" || err == nil && strings.TrimSpace(string(scope)) != "0" {
+	if scope, err := os.ReadFile("/proc/sys/kernel/yama/ptrace_scope"); runtime.GOOS != "linux" && runtime.GOOS != "windows" || err == nil && strings.TrimSpace(string(scope)) != "0" {
 		t.Skip("this system lets a debugger attach only to what it started")
 	}
 	if !missing("gdb") && !missing("cc") {
 		root := project(t, map[string]string{"a.c": "#include <unistd.h>\nvolatile long count;\nint main(void) {\n\tfor (;;) {\n\t\tcount++;\n\t\tusleep(1000);\n\t}\n}\n"})
-		bin := filepath.Join(root, "a")
-		if out, err := exec.Command("cc", "-g", "-O0", "-o", bin, filepath.Join(root, "a.c")).CombinedOutput(); err != nil {
+		bin := filepath.Join(root, "a"+platform.ExeSuffix())
+		if out, err := exec.Command(platform.ResolveTool("cc"), "-g", "-O0", "-o", bin, filepath.Join(root, "a.c")).CombinedOutput(); err != nil {
 			t.Fatalf("%v: %s", err, out)
 		}
 		pid := started(t, bin)
@@ -1033,7 +1094,7 @@ func TestAttachToAProgramThatRuns(t *testing.T) {
 			"go.mod":  "module probe\n\ngo 1.22\n",
 			"main.go": "package main\n\nimport \"time\"\n\nvar count int\n\nfunc main() {\n\tfor {\n\t\tcount++\n\t\ttime.Sleep(time.Millisecond)\n\t}\n}\n",
 		})
-		bin := filepath.Join(root, "a")
+		bin := filepath.Join(root, "a"+platform.ExeSuffix())
 		build := exec.Command("go", "build", "-buildvcs=false", "-gcflags=all=-N -l", "-o", bin, ".")
 		build.Dir = root
 		if out, err := build.CombinedOutput(); err != nil {
@@ -1135,10 +1196,8 @@ func main() {
 
 	// A watchpoint can be taken back.
 	_ = s.SyncBreakpoint(s.EntryFile, 27, false, "")
-	if msg := s.AddWatchpoint("n"); !strings.Contains(msg, "Will stop") {
-		t.Fatal(msg)
-	}
-	if msg := s.RemoveWatch("n"); !strings.Contains(msg, "no longer stops") {
+	watchWithDelve(t, s, "n")
+	if msg := s.RemoveWatch("n"); !strings.Contains(msg, "no longer stops") && (delveWatches || !strings.Contains(msg, "no longer watched")) {
 		t.Error(msg)
 	}
 	if msg := s.Continue(); !s.Exited {
@@ -1169,9 +1228,7 @@ func main() {
 `
 	s := launchWith(t, map[string]string{"main.go": src, "go.mod": "module probe\n\ngo 1.22\n"}, "main.go", []int{5}, nil)
 	at(t, s, s.Continue(), 5)
-	if msg := s.AddWatchpoint("n"); !strings.Contains(msg, "Will stop") {
-		t.Fatal(msg)
-	}
+	watchWithDelve(t, s, "n")
 	_ = s.SyncBreakpoint(s.EntryFile, 5, false, "")
 	var notes []string
 	for i := 0; i < 4 && !s.Exited; i++ {
@@ -1181,7 +1238,7 @@ func main() {
 		}
 	}
 	told := strings.Join(notes, "\n")
-	if !strings.Contains(told, "`n` is gone with its function, and is no longer watched") {
+	if delveWatches && !strings.Contains(told, "`n` is gone with its function, and is no longer watched") {
 		t.Errorf("nothing said of the watched variable that is gone:\n%s", told)
 	}
 	if !strings.Contains(told, "fatal error: all goroutines are asleep - deadlock!") {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/shabunin/enamisi/internal/cbuild"
 	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/fs"
 	"github.com/shabunin/enamisi/internal/platform"
 )
 
@@ -255,7 +256,26 @@ func cWith(req Request, cc string, extra ...string) func(tmp, bin string) ([][]s
 	}
 }
 
+// sanitizerEnv is what a program that clang has built with a sanitizer needs besides: on Windows the
+// sanitizer is a DLL, which is kept with clang.
+func sanitizerEnv(ctx context.Context, cc string) []string {
+	if !platform.ForMicrosoft(cc) {
+		return nil
+	}
+	var dirs []string
+	if out, err := run(ctx, "", nil, cc, "-print-resource-dir"); err == nil && len(out) > 0 {
+		dirs = append(dirs, filepath.Join(out[0], "lib", "windows"))
+	}
+	if out, err := run(ctx, "", nil, cc, "-print-runtime-dir"); err == nil && len(out) > 0 {
+		dirs = append(dirs, out[0]) // where it is if clang was built for more than one system
+	}
+	return []string{"PATH=" + strings.Join(append(dirs, os.Getenv("PATH")), string(os.PathListSeparator))}
+}
+
 func cRace(ctx context.Context, req Request) *SuiteReport {
+	if runtime.GOOS == "windows" {
+		return note("ThreadSanitizer, which finds data races, does not work on Windows.")
+	}
 	const flag = "-fsanitize=thread"
 	cc := compilerWith(ctx, flag)
 	if cc == "" {
@@ -310,7 +330,10 @@ func cFuzz(ctx context.Context, req Request) *SuiteReport {
 	}
 	// An input that fails is saved next to the source, as go test does.
 	dir := filepath.Dir(req.File) + string(filepath.Separator)
-	o, err := run(ctx, req.Root, nil, bin, fmt.Sprintf("-max_total_time=%d", max(1, int(req.Fuzz.Seconds()))), "-artifact_prefix="+dir)
+	o, err := run(ctx, req.Root, sanitizerEnv(ctx, cc), bin, fmt.Sprintf("-max_total_time=%d", max(1, int(req.Fuzz.Seconds()))), "-artifact_prefix="+dir)
+	if err != nil && len(o) == 0 {
+		return buildFailed(command, out, fmt.Errorf("the fuzzer did not run: %s", exitText(err)))
+	}
 	fz := FuzzResult{Name: "LLVMFuzzerTestOneInput", Passed: err == nil}
 	for _, ln := range o {
 		if m := reLibFuzzerDone.FindStringSubmatch(ln); m != nil {
@@ -373,6 +396,7 @@ func cCover(ctx context.Context, req Request) *SuiteReport {
 				if !filepath.IsAbs(file) {
 					file = filepath.Join(filepath.Dir(req.File), file)
 				}
+				file = fs.Native(file)
 				for _, l := range f.Lines {
 					rep.mark(file, l.Number, l.Count > 0)
 				}
@@ -404,35 +428,60 @@ func cCover(ctx context.Context, req Request) *SuiteReport {
 
 // profileC compiles the program so that it records every call, and runs it.
 func profileC(ctx context.Context, req Request, mode ProfileMode) *FlameProfile {
-	title, unit, scale := "Time in every call", "ms", 1e-6
-	define, wrap := "-DCHARM_TIME", []string(nil)
-	switch mode {
-	case ProfHeap:
-		title, unit, scale = "Memory allocated", "KB", 1.0/1024
-		define, wrap = "-DCHARM_HEAP", []string{"-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc"}
-	case ProfMutex:
-		title = "Waiting for mutexes"
-		define, wrap = "-DCHARM_MUTEX", []string{"-Wl,--wrap=pthread_mutex_lock"}
-	case ProfGoroutine:
-		return noProfile("C has no goroutines; the mutex profile shows what threads wait for.", nil)
-	}
-	if wrap != nil && runtime.GOOS != "linux" {
-		return noProfile(title+" can only be measured on Linux.", nil)
-	}
 	cc, _ := platform.ResolveCCompiler()
 	if cc == "" {
 		return noProfile("No C compiler is installed — "+platform.InstallHint(), nil)
+	}
+	microsoft := platform.ForMicrosoft(cc)
+	title, unit, scale := "Time in every call", "ms", 1e-6
+	define, wrap := []string{"-DCHARM_TIME"}, []string(nil) // the functions that others are put in the place of
+	switch mode {
+	case ProfHeap:
+		title, unit, scale = "Memory allocated", "KB", 1.0/1024
+		define, wrap = []string{"-DCHARM_HEAP"}, []string{"malloc", "calloc", "realloc"}
+	case ProfMutex:
+		title = "Waiting for mutexes"
+		define, wrap = []string{"-DCHARM_MUTEX"}, []string{"pthread_mutex_lock"}
+		if microsoft {
+			wrap = []string{"EnterCriticalSection", "AcquireSRWLockExclusive", "AcquireSRWLockShared"}
+			if slices.ContainsFunc(debugger.CSources(req.File), func(src string) bool {
+				b, _ := os.ReadFile(src)
+				return strings.Contains(string(b), "mtx_lock")
+			}) {
+				define, wrap = append(define, "-DCHARM_MTX"), append(wrap, "mtx_lock")
+			}
+		}
+	case ProfGoroutine:
+		return noProfile("C has no goroutines; the mutex profile shows what threads wait for.", nil)
+	}
+	if wrap != nil && runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		return noProfile(title+" can only be measured on Linux and Windows.", nil)
+	}
+	link := []string{"-pthread"}
+	if microsoft {
+		link = []string{"-fuse-ld=lld", "-Wl,-debug:symtab"} // Microsoft's linker can do neither
+	}
+	for _, name := range wrap {
+		if microsoft {
+			link = append(link, "-Wl,-wrap:"+name)
+		} else {
+			link = append(link, "-Wl,--wrap="+name)
+		}
 	}
 	tmp, bin, _, out, err := nativeBuild(ctx, req, func(tmp, bin string) ([][]string, error) {
 		src, obj := filepath.Join(tmp, "profile.c"), filepath.Join(tmp, "profile.o")
 		if err := os.WriteFile(src, []byte(cProfileSource), 0o600); err != nil {
 			return nil, err
 		}
-		args, err := debugger.CBuildArgs(req.File, bin, append([]string{"-O2", "-finstrument-functions", obj, "-pthread"}, wrap...)...)
+		args, err := debugger.CBuildArgs(req.File, bin, append([]string{"-O2", "-finstrument-functions", obj}, link...)...)
 		if err != nil {
 			return nil, err
 		}
-		return [][]string{{cc, "-O2", define, "-pthread", "-c", src, "-o", obj}, args}, nil
+		compile := append([]string{cc, "-O2", "-c", src, "-o", obj}, define...)
+		if !microsoft {
+			compile = append(compile, "-pthread")
+		}
+		return [][]string{compile, args}, nil
 	})
 	defer os.RemoveAll(tmp)
 	if err != nil {

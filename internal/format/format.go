@@ -36,13 +36,13 @@ func failed(src string, err error) Result { return Result{Code: src, Err: err} }
 
 func formatted(src, code string) Result { return Result{Code: code, Changed: code != src} }
 
-const toolTimeout = 20 * time.Second
+var toolTimeout = 20 * time.Second // the tests give more
 
 // pipe runs a tool in the directory of a file with src as its input and returns its output.
 func pipe(filePath, src, bin string, args ...string) (stdout, stderr string, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), toolTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := platform.Background(ctx, bin, args...)
 	if dir := filepath.Dir(filePath); filepath.IsAbs(dir) {
 		if _, err := os.Stat(dir); err == nil {
 			cmd.Dir = dir
@@ -54,7 +54,9 @@ func pipe(filePath, src, bin string, args ...string) (stdout, stderr string, err
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err = cmd.Run()
 	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("%s took longer than %v", strings.TrimSuffix(filepath.Base(bin), ".exe"), toolTimeout)
+	} else if errors.As(err, &exit) {
 		if msg := strings.TrimSpace(errOut.String()); msg != "" {
 			err = errors.New(msg)
 		}

@@ -8,13 +8,14 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/shabunin/enamisi/internal/config"
 	"github.com/shabunin/enamisi/internal/fs"
 )
 
@@ -35,7 +36,7 @@ var reHTTPMethodLine = regexp.MustCompile(`^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTI
 
 // IsHTTPFile reports whether filePath is an executable `.http` or `.rest` request file.
 func IsHTTPFile(filePath string) bool {
-	ext := strings.ToLower(path.Ext(filePath))
+	ext := strings.ToLower(filepath.Ext(filePath))
 	return ext == ".http" || ext == ".rest"
 }
 
@@ -240,16 +241,7 @@ func ExecuteHTTPRequest(reqSpec HTTPRequestSpec) ([]string, string) {
 // --- 2. Persistent Scratch Files (:scratch) ---
 
 func scratchesRootDir() string {
-	if cfgEnv := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); cfgEnv != "" {
-		return filepath.Join(filepath.Dir(cfgEnv), "scratches")
-	}
-	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "enamisi", "scratches")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".config", "enamisi", "scratches")
-	}
-	return filepath.Join(os.TempDir(), "enamisi-scratches")
+	return filepath.Join(filepath.Dir(config.GlobalPath()), "scratches")
 }
 
 // CreateOrOpenScratchFile creates (or opens) a real runnable sandbox scratch file outside the project repository.
@@ -327,6 +319,9 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 			defaultContent = initialSelection + "\n"
 		} else {
 			defaultContent = ".global _start\n.text\n_start:\n    mov $60, %rax\n    xor %rdi, %rdi\n    syscall\n"
+			if runtime.GOOS == "windows" { // where a program calls the system by way of its libraries only
+				defaultContent = ".global main\n.text\nmain:\n    xor %eax, %eax\n    ret\n"
+			}
 		}
 
 	case "http", "rest":
@@ -459,16 +454,7 @@ type Bookmark struct {
 }
 
 func bookmarksFilePath() string {
-	if cfgEnv := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); cfgEnv != "" {
-		return filepath.Join(filepath.Dir(cfgEnv), "bookmarks.json")
-	}
-	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "enamisi", "bookmarks.json")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".config", "enamisi", "bookmarks.json")
-	}
-	return filepath.Join(os.TempDir(), "enamisi-bookmarks.json")
+	return filepath.Join(filepath.Dir(config.GlobalPath()), "bookmarks.json")
 }
 
 // LoadBookmarks loads persisted bookmarks from disk.

@@ -78,28 +78,25 @@ func NewOSFS() *OSFS { return &OSFS{} }
 
 func (o *OSFS) IsOS() bool { return true }
 
+// ResolvePath returns the full name of what the user calls target in the folder cwd. A file that is
+// there has one such name only, however it is called.
 func (o *OSFS) ResolvePath(cwd, target string) string {
-	if target == "" || target == "." {
-		abs, err := filepath.Abs(cwd)
-		if err == nil {
-			return abs
-		}
-		return cwd
-	}
-	if strings.HasPrefix(target, "~") {
+	if rest, ok := underHome(target); ok {
 		if home, err := os.UserHomeDir(); err == nil {
-			if target == "~" {
-				return home
-			}
-			if strings.HasPrefix(target, "~/") {
-				return filepath.Join(home, target[2:])
-			}
+			target = filepath.Join(home, rest)
 		}
 	}
-	if filepath.IsAbs(target) {
-		return filepath.Clean(target)
+	switch {
+	case filepath.VolumeName(target) != "" || filepath.IsAbs(target):
+	case target != "" && os.IsPathSeparator(target[0]): // on Windows: from the root of this drive
+		target = filepath.VolumeName(cwd) + target
+	default:
+		target = filepath.Join(cwd, target)
 	}
-	return filepath.Clean(filepath.Join(cwd, target))
+	if abs, err := filepath.Abs(target); err == nil {
+		target = abs
+	}
+	return onDisk(nativeName(target))
 }
 
 func (o *OSFS) ReadFile(p string) (string, error) {

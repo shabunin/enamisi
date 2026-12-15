@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -297,7 +297,7 @@ func (a *App) scheduleGoTypeWarm(files []string) {
 			if a.Settings.LiveDiagnostics {
 				a.RefreshWorkspace()
 			}
-			if fp := a.ActiveFile; a.heavyFiles[fp] || a.slowGoDirs[path.Dir(fp)] {
+			if fp := a.ActiveFile; a.heavyFiles[fp] || a.slowGoDirs[filepath.Dir(fp)] {
 				a.checkGoInBackground(fp, 0) // what takes long does not stop the keys for this either
 			} else if fp != "" {
 				a.reanalyzeActive()
@@ -342,7 +342,7 @@ func (a *App) checkGoInBackground(fp string, delay time.Duration) {
 			}
 			took := time.Since(start)
 			a.PostAsync(func() {
-				a.goCheckTook(path.Dir(fp), took)
+				a.goCheckTook(filepath.Dir(fp), took)
 				if seq != a.goDiagSeq || !a.textIs(fp, src) {
 					return
 				}
@@ -383,7 +383,7 @@ func (a *App) goCheckTook(dir string, took time.Duration) {
 // refreshGoDiagnostics updates the diagnostics of the Go file being edited, inline while that is
 // fast enough to go unnoticed and in the background otherwise.
 func (a *App) refreshGoDiagnostics(fp, src string) {
-	dir := path.Dir(fp)
+	dir := filepath.Dir(fp)
 	if a.slowGoDirs[dir] {
 		a.scheduleGoDiag(fp)
 		return

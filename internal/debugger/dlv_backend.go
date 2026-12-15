@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -123,6 +124,14 @@ type dlvLocation struct {
 	File     string       `json:"file"`
 	Line     int          `json:"line"`
 	Function *dlvFunction `json:"function"`
+}
+
+// name is the function that a place is in.
+func (l dlvLocation) name() string {
+	if l.Function == nil {
+		return ""
+	}
+	return l.Function.Name
 }
 
 type dlvStackframe struct {
@@ -373,8 +382,11 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 	w := &dlvSyncWriter{mu: &d.outMu, buf: &d.outBuf}
 
 	dlvArgs := []string{"exec", binFile, "--headless", "--listen=" + addr, "--api-version=2", "--accept-multiclient", "--check-go-version=false", "--log=false"}
-	if o.TTY != "" {
-		dlvArgs = append(dlvArgs, "--tty", o.TTY)
+	if tty := o.tty(); tty != "" {
+		dlvArgs = append(dlvArgs, "--tty", tty)
+	}
+	if o.onTerminal() {
+		dlvArgs = append(dlvArgs, "--log-dest", os.DevNull) // it would tell the terminal where it listens
 	}
 	var programArgs []string
 	if isTest && targetName != "" && targetName != "main" {
@@ -393,9 +405,14 @@ func startDelveSession(parentCtx context.Context, o Options) (DebugBackend, Debu
 	cmd := exec.Command(dlvBin, dlvArgs...)
 	cmd.Dir = filepath.Dir(entryFile)
 	cmd.Env = programEnv(o)
-	cmd.Stdout = w
-	cmd.Stderr = w
-	if err := cmd.Start(); err != nil {
+	if o.onTerminal() {
+		err = o.TTY.Start(cmd) // the program gets what Delve has
+	} else {
+		cmd.Stdout, cmd.Stderr = w, w
+		platform.HideConsole(cmd)
+		err = cmd.Start()
+	}
+	if err != nil {
 		_ = os.Remove(binFile)
 		return nil, DebugStep{}, nil, true, err
 	}
@@ -489,6 +506,17 @@ func envWithDumbTerm() []string {
 	return append(env, "TERM=dumb", "NO_COLOR=1")
 }
 
+// dlvReady is what Delve's own command line prints when it waits for the next command. On Windows it
+// prompts nobody who does not type on a console. There each command is followed by dlvAsk, which it
+// refuses in words that are known.
+var dlvReady, dlvAsk = "(dlv)", ""
+
+func init() {
+	if runtime.GOOS == "windows" {
+		dlvReady, dlvAsk = `Command failed: "(dlv)" is not a configuration parameter`, "config (dlv)\n"
+	}
+}
+
 func (d *dlvBackend) ensureCLIClient() error {
 	d.cliMu.Lock()
 	if d.cliStdin != nil && !d.cliEOF {
@@ -505,6 +533,7 @@ func (d *dlvBackend) ensureCLIClient() error {
 	cliCmd := exec.Command(d.dlvBin, "connect", d.addr)
 	cliCmd.Dir = filepath.Dir(d.entryFile)
 	cliCmd.Env = envWithDumbTerm()
+	platform.HideConsole(cliCmd)
 	stdin, err := cliCmd.StdinPipe()
 	if err != nil {
 		return err
@@ -552,6 +581,7 @@ func (d *dlvBackend) ensureCLIClient() error {
 		}
 	}()
 
+	_, _ = io.WriteString(stdin, dlvAsk)
 	if out, err := d.readCLIUntilPrompt(8 * time.Second); err != nil {
 		d.closeCLIClient()
 		if out != "" {
@@ -583,11 +613,12 @@ func (d *dlvBackend) readCLIUntilPrompt(timeout time.Duration) (string, error) {
 	for {
 		raw := d.cliBuf.String()
 		trimmed := strings.TrimRight(raw, " \t\r")
-		if strings.HasSuffix(trimmed, "(dlv)") {
+		if dlvAsk != "" {
+			trimmed = strings.TrimRight(trimmed, " \t\r\n") // it is a line of its own
+		}
+		if out, ok := strings.CutSuffix(trimmed, dlvReady); ok {
 			d.cliBuf.Reset()
-			out := trimmed[:len(trimmed)-len("(dlv)")]
-			out = strings.TrimRight(out, "\r\n")
-			return out, nil
+			return strings.TrimRight(out, "\r\n"), nil
 		}
 		if strings.HasSuffix(trimmed, "[Y/n]") || strings.HasSuffix(trimmed, "[y/n]") {
 			if d.cliStdin != nil {
@@ -819,7 +850,7 @@ func (d *dlvBackend) ExecConsole(rawCmd string, _ int) ([]string, *DebugStep, bo
 	if stdin == nil {
 		return nil, nil, false, fmt.Errorf("dlv CLI stdin not available")
 	}
-	if _, werr := io.WriteString(stdin, cmd+"\n"); werr != nil {
+	if _, werr := io.WriteString(stdin, cmd+"\n"+dlvAsk); werr != nil {
 		d.closeCLIClient()
 		if err := d.ensureCLIClient(); err != nil {
 			return nil, nil, false, err
@@ -831,7 +862,7 @@ func (d *dlvBackend) ExecConsole(rawCmd string, _ int) ([]string, *DebugStep, bo
 		if stdin == nil {
 			return nil, nil, false, werr
 		}
-		if _, werr2 := io.WriteString(stdin, cmd+"\n"); werr2 != nil {
+		if _, werr2 := io.WriteString(stdin, cmd+"\n"+dlvAsk); werr2 != nil {
 			return nil, nil, false, werr2
 		}
 	}
@@ -1043,6 +1074,8 @@ func (d *dlvBackend) stoppedIn(st dlvState, name string) (DebugStep, []string, b
 	gID := int64(-1)
 	if st.SelectedGoroutine != nil {
 		gID = st.SelectedGoroutine.ID
+	} else if th := st.CurrentThread; runtime.GOOS == "windows" && (th == nil || th.Breakpoint == nil) {
+		gID = d.pausedGoroutine()
 	}
 	d.activeGID = gID
 
@@ -1092,6 +1125,32 @@ func (d *dlvBackend) stoppedIn(st dlvState, name string) (DebugStep, []string, b
 		}
 	}
 	return step, outLines, false, nil
+}
+
+// pausedGoroutine has Delve select the goroutine that the user wants to see after a pause: one that
+// was running, else the first one, of main. Windows pauses a program with a thread of its own, which
+// is the one that stops, and which no goroutine runs on.
+func (d *dlvBackend) pausedGoroutine() int64 {
+	var all struct {
+		Goroutines []*dlvGoroutine `json:"Goroutines"`
+	}
+	if d.client.Call("RPCServer.ListGoroutines", struct {
+		Start int `json:"Start"`
+		Count int `json:"Count"`
+	}{}, &all) != nil {
+		return -1
+	}
+	chosen := int64(-1)
+	for _, g := range all.Goroutines {
+		if g.ID == 1 && chosen < 0 || g.state() == "running" && !strings.HasPrefix(g.UserLoc.name(), "runtime.") {
+			chosen = g.ID
+		}
+	}
+	var out struct{}
+	if chosen < 0 || d.client.Call("RPCServer.Command", dlvCommandIn{Name: "switchGoroutine", GoroutineID: chosen}, &out) != nil {
+		return -1
+	}
+	return chosen
 }
 
 // dlvValues shows the values that a function returned.
@@ -1240,5 +1299,5 @@ func (d *dlvBackend) Close() {
 		_ = d.cmd.Process.Kill()
 		_ = d.cmd.Wait()
 	}
-	_ = os.Remove(d.binFile)
+	removeBuilt(d.binFile)
 }

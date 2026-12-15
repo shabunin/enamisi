@@ -2,7 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -45,7 +45,7 @@ func (a *App) ensureWM() {
 	}
 	edTitle := "Editor"
 	if win.FilePath != "" {
-		edTitle = path.Base(win.FilePath)
+		edTitle = filepath.Base(win.FilePath)
 	}
 	edLeaf := tree.AddLeafDirect(tree.NewContainer(top, ui.WMLayoutTabbed, 0.78), ui.WMPane{
 		ID:       editorPaneID(win.ID),
@@ -117,7 +117,7 @@ func (a *App) OpenEditorWindow(fp string) *EditorWindow {
 	a.EditorWins[win.ID] = win
 	title := "Editor"
 	if fp != "" {
-		title = path.Base(fp)
+		title = filepath.Base(fp)
 	}
 	pane := ui.WMPane{
 		ID:       editorPaneID(win.ID),
@@ -317,7 +317,7 @@ func (a *App) syncWMLayout() {
 	}
 	for _, edNode := range a.WM.FindByKind("editor") {
 		if win := a.findWindowByPaneID(edNode.Pane.ID); win != nil && win.FilePath != "" {
-			a.WM.UpdateTitle(edNode.Pane.ID, path.Base(win.FilePath))
+			a.WM.UpdateTitle(edNode.Pane.ID, filepath.Base(win.FilePath))
 		}
 	}
 

@@ -3,7 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -479,9 +479,9 @@ func (a *App) scheduleGoVet(fp string) {
 						a.vetChecked = make(map[string]string)
 					}
 					a.vetChecked[fp] = src
-					dir := path.Dir(fp)
+					dir := filepath.Dir(fp)
 					for file := range a.VetDiagnostics {
-						if path.Dir(file) == dir {
+						if filepath.Dir(file) == dir {
 							delete(a.VetDiagnostics, file)
 						}
 					}
@@ -529,7 +529,7 @@ func (a *App) askGopls(mode, root, fp, src string, unsaved map[string]string, go
 func (a *App) goplsFiles() []string {
 	var out []string
 	for _, fp := range a.Files {
-		switch path.Base(fp) {
+		switch filepath.Base(fp) {
 		case "go.mod", "go.sum", "go.work":
 			out = append(out, fp)
 		default:
@@ -583,7 +583,7 @@ func (a *App) watchProject() {
 	a.watcher.Close()
 	a.watcher, a.watchedRoot = nil, root
 	w, err := platform.Watch(root, func(dir string) bool {
-		return strings.HasPrefix(path.Base(dir), ".") || fs.SkippedDir(dir)
+		return strings.HasPrefix(filepath.Base(dir), ".") || fs.SkippedDir(dir)
 	}, func(paths []string) {
 		a.PostAsync(func() { a.onProjectChanged(root, paths) })
 	})
@@ -606,7 +606,7 @@ func (a *App) onProjectChanged(root string, paths []string) {
 				continue
 			}
 		}
-		base := path.Base(p)
+		base := filepath.Base(p)
 		if analysis.IsSupportedSource(p) || analysis.IsHTTPFile(p) || base == "go.mod" || base == "go.work" || a.FS.IsDir(p) || !a.FS.Exists(p) {
 			relevant = true
 		}
@@ -839,7 +839,7 @@ func (a *App) finishRefactoring(buf *editor.Buffer, kind string, sel analysis.Se
 			continue
 		}
 		if err := a.FS.WriteFile(fp, content); err != nil && failed == nil {
-			failed = fmt.Errorf("%s: %s", path.Base(fp), errText(err))
+			failed = fmt.Errorf("%s: %s", filepath.Base(fp), errText(err))
 		}
 	}
 	selecting := buf.Anchor != nil

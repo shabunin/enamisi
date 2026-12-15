@@ -1,8 +1,12 @@
 package analysis
 
 import (
+	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 func TestNativePythonASTDiagnosticsQuickActionsAndRename(t *testing.T) {
@@ -398,5 +402,23 @@ func TestPythonJumpLandsOnTheNameMeant(t *testing.T) {
 	}
 	if got := where("/p/shapes.py", "from .other import total\nprint(total())\n", 1, 7); got != "/p/other.py" {
 		t.Errorf("a name imported from .other is the one of %s", got)
+	}
+}
+
+// A missing header is named for types, macros and functions, whichever compiler there is.
+func TestMissingCHeaders(t *testing.T) {
+	if platform.ResolveTool("cc") == "" {
+		t.Skip("there is no C compiler")
+	}
+	src := "int main(void) {\n\tuint8_t x = 1;\n\tputs(\"x\");\n\treturn x + INT_MAX + (int)strlen(\"x\");\n}\n"
+	got := make(map[int]string)
+	for _, d := range AnalyzeFile(filepath.Join(t.TempDir(), "a.c"), src) {
+		if d.Fix != nil && got[d.Line] == "" {
+			got[d.Line], _, _ = strings.Cut(d.Fix.Replacement, "\n")
+		}
+	}
+	want := map[int]string{2: "#include <stdint.h>", 3: "#include <stdio.h>", 4: "#include <limits.h>"}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

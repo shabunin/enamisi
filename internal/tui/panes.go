@@ -2,7 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -285,7 +285,7 @@ func (a *App) tabStrip(n *ui.WMNode, r Rect, endCol int) string {
 func (a *App) paneLabel(n *ui.WMNode) string {
 	if n.Pane.Kind == "editor" {
 		if win := a.findWindowByPaneID(n.Pane.ID); win != nil && win.FilePath != "" {
-			label := path.Base(win.FilePath)
+			label := filepath.Base(win.FilePath)
 			if buf := a.Buffers[win.FilePath]; buf != nil && buf.Dirty {
 				label += " ●"
 			}
@@ -400,7 +400,7 @@ func (a *App) openFilePane(beside *EditorWindow, fp string, buf *editor.Buffer) 
 	if !a.WM.IsFloating(node) {
 		a.editorGroup(node)
 	}
-	a.WM.OpenNextTo(node, ui.WMPane{ID: editorPaneID(win.ID), Kind: "editor", Title: path.Base(fp), Closable: true})
+	a.WM.OpenNextTo(node, ui.WMPane{ID: editorPaneID(win.ID), Kind: "editor", Title: filepath.Base(fp), Closable: true})
 	a.showWindow(win)
 	return win
 }
@@ -438,7 +438,7 @@ func (a *App) closeEditorPane(id int, force bool) bool {
 	shownElsewhere := slices.ContainsFunc(a.windowsEverywhere(), func(w *EditorWindow) bool { return w.ID != id && w.FilePath == fp })
 	buf := a.Buffers[fp]
 	if !shownElsewhere && buf != nil && buf.Dirty && buf.LoadErr == "" && !force {
-		a.StatusMsg = path.Base(fp) + " has unsaved changes"
+		a.StatusMsg = filepath.Base(fp) + " has unsaved changes"
 		a.tip("UNSAVED", ":w", "Save", ":q!", "Close, Losing Them")
 		return false
 	}
@@ -450,7 +450,7 @@ func (a *App) closeEditorPane(id int, force bool) bool {
 	if !shownElsewhere && fp != "" && a.activeWindow() != nil && a.ActiveFile != fp {
 		a.forgetTab(fp)
 		a.fileRenamedInWorkspaces(fp, "")
-		a.StatusMsg = fmt.Sprintf("Closed %s (%d open)", path.Base(fp), len(a.OpenTabs))
+		a.StatusMsg = fmt.Sprintf("Closed %s (%d open)", filepath.Base(fp), len(a.OpenTabs))
 	}
 	return true
 }

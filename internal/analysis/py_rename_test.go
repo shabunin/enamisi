@@ -2,19 +2,19 @@ package analysis
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // pyRename renames what is marked with ^ in one of the files, and returns all files afterwards, with
 // those that changed, joined.
 func pyRename(t *testing.T, files map[string]string, newName string) (map[string]string, RenameResult, error) {
 	t.Helper()
-	if _, err := exec.LookPath("python3"); err != nil {
+	if platform.ResolveTool("python3") == "" {
 		t.Skip("python3 is not installed")
 	}
 	return markedRename(t, files, newName, RenamePython)
@@ -57,7 +57,7 @@ func markedRename(t *testing.T, files map[string]string, newName string, rename 
 	res, err := rename(fs.NewOSFS(), root, paths, nil, active, line, col, old, newName)
 	for path, src := range res.Files {
 		rel, _ := filepath.Rel(root, path)
-		after[rel] = src
+		after[filepath.ToSlash(rel)] = src
 	}
 	return after, res, err
 }

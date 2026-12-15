@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/shabunin/enamisi/internal/analysis"
 	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
 	"github.com/shabunin/enamisi/internal/search"
 	"github.com/shabunin/enamisi/internal/ui"
 )
@@ -380,7 +381,7 @@ func (a *App) openFound(idx int) {
 		if len(m.Spans) > 0 && !m.Cut {
 			col = m.Spans[0][0] + 1
 		}
-		a.found[i] = PaletteItem{ID: fmt.Sprintf("ref:%d", i), Label: fmt.Sprintf("%s:%d", path.Base(m.Path), m.Line),
+		a.found[i] = PaletteItem{ID: fmt.Sprintf("ref:%d", i), Label: fmt.Sprintf("%s:%d", filepath.Base(m.Path), m.Line),
 			Detail: m.Text, Category: "Found", FilePath: m.Path, Line: m.Line, Col: col}
 	}
 	a.Overlay = OverlayNone
@@ -453,7 +454,7 @@ func (a *App) replaceFound(only int) {
 			files[m.Path] = content
 		}
 		if m.Line > len(content) || strings.TrimSuffix(content[m.Line-1], "\r") != m.Text {
-			a.StatusMsg = fmt.Sprintf("Refused: %s has changed meanwhile, please try again", path.Base(m.Path))
+			a.StatusMsg = fmt.Sprintf("Refused: %s has changed meanwhile, please try again", filepath.Base(m.Path))
 			a.findAgain()
 			return
 		}
@@ -728,9 +729,10 @@ func (a *App) findPreview(m search.Match, width, height int) []string {
 	return out
 }
 
-// relPath returns a path as seen from the root of the project.
+// relPath returns the name that a file is shown and found by: from the root of the project, with
+// slashes. One that is not in the project has its full name.
 func (a *App) relPath(fp string) string {
-	return strings.TrimPrefix(fp, a.ProjectRoot+"/")
+	return fs.Rel(a.ProjectRoot, fp)
 }
 
 func (a *App) handleFindHitbox(hb Hitbox) bool {

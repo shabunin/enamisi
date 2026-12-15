@@ -615,7 +615,7 @@ func TestFindingsMoveWithTheirLines(t *testing.T) {
 // the check answers: an error was underlined one line off while one typed new lines above it.
 func TestProblemsOfASlowPackageMoveWithTheirLines(t *testing.T) {
 	was := slowGoCheck
-	slowGoCheck = 0
+	slowGoCheck = -1 // a clock that ticks slowly may say that a check took no time
 	t.Cleanup(func() { slowGoCheck = was })
 	root := t.TempDir()
 	fp := filepath.Join(root, "main.go")

@@ -2,18 +2,18 @@ package tui
 
 import (
 	"fmt"
-	"github.com/shabunin/enamisi/internal/analysis"
-	"github.com/shabunin/enamisi/internal/editor"
-	"github.com/shabunin/enamisi/internal/fuzzy"
-	"github.com/shabunin/enamisi/internal/testrunner"
-	"github.com/shabunin/enamisi/internal/ui"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/testrunner"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 func (a *App) editorViewportHeight() int {
@@ -477,7 +477,7 @@ func (a *App) renderZenHeader() string {
 	rel := "No file"
 	dirty := ""
 	if buf := a.ActiveBuffer(); buf != nil {
-		rel = strings.TrimPrefix(buf.FilePath, a.ProjectRoot+"/")
+		rel = a.relPath(buf.FilePath)
 		if buf.Dirty {
 			dirty = " \x1b[38;5;214m●\x1b[0m"
 		}
@@ -816,10 +816,10 @@ func (a *App) renderProblemsBody(startRow, startCol, width, height int) ([]strin
 		if hinted {
 			hintBadge = a.formatHintBadge(hintLbl, false)
 		}
-		styled := fmt.Sprintf(" %s \x1b[38;5;141m[%s]\x1b[0m %s:%d  %s", sev, d.Code, path.Base(d.FilePath), d.Line, d.Message)
-		plain := fmt.Sprintf("[%s] %s:%d  %s", d.Code, path.Base(d.FilePath), d.Line, d.Message)
+		styled := fmt.Sprintf(" %s \x1b[38;5;141m[%s]\x1b[0m %s:%d  %s", sev, d.Code, filepath.Base(d.FilePath), d.Line, d.Message)
+		plain := fmt.Sprintf("[%s] %s:%d  %s", d.Code, filepath.Base(d.FilePath), d.Line, d.Message)
 		if !hinted {
-			plain = fmt.Sprintf(" ▶ [%s] %s:%d  %s", d.Code, path.Base(d.FilePath), d.Line, d.Message)
+			plain = fmt.Sprintf(" ▶ [%s] %s:%d  %s", d.Code, filepath.Base(d.FilePath), d.Line, d.Message)
 		}
 		rowText := ui.ListRow(styled, plain, width, a.Focus == "bottom" && i == a.ProblemsIdx, true, hinted, hintBadge)
 		a.addHitbox(startRow+(i-a.ProblemsScroll), startCol, startCol+width-1, "problem", idxPayload, 0)
@@ -1327,7 +1327,7 @@ func (a *App) testReportRows(rep *testrunner.SuiteReport) []testRow {
 		if file == "" {
 			return ""
 		}
-		return fmt.Sprintf("%s:%d", path.Base(filepath.ToSlash(file)), line)
+		return fmt.Sprintf("%s:%d", filepath.Base(filepath.ToSlash(file)), line)
 	}
 	color, mark := "\x1b[1;38;5;114m", "✓"
 	switch {
@@ -1829,17 +1829,16 @@ func (a *App) renderOverlay() string {
 		y := 4
 		a.renderModal(&out, x, y, w, modalH, " Docs · "+a.HoverDoc.Name+" ", func(inW, inH int) []string {
 			src := "Go stdlib"
-			stdRoot := analysis.GoRootSrcDir(a.FS)
 			if a.HoverDoc.FilePath != "" {
-				if strings.HasPrefix(a.HoverDoc.FilePath, stdRoot+"/") {
-					ver := analysis.ReadGoVersion(a.FS, stdRoot)
+				if name, ok := a.stdlibName(a.HoverDoc.FilePath); ok {
+					ver := analysis.ReadGoVersion(a.FS, analysis.GoRootSrcDir(a.FS))
 					if ver != "" {
-						src = fmt.Sprintf("%s · %s:%d", ver, strings.TrimPrefix(a.HoverDoc.FilePath, stdRoot+"/"), a.HoverDoc.Line)
+						src = fmt.Sprintf("%s · %s:%d", ver, name, a.HoverDoc.Line)
 					} else {
-						src = fmt.Sprintf("GOROOT/src/%s:%d", strings.TrimPrefix(a.HoverDoc.FilePath, stdRoot+"/"), a.HoverDoc.Line)
+						src = fmt.Sprintf("GOROOT/src/%s:%d", name, a.HoverDoc.Line)
 					}
 				} else {
-					src = fmt.Sprintf("%s:%d", path.Base(a.HoverDoc.FilePath), a.HoverDoc.Line)
+					src = fmt.Sprintf("%s:%d", filepath.Base(a.HoverDoc.FilePath), a.HoverDoc.Line)
 				}
 			}
 			var rows []string

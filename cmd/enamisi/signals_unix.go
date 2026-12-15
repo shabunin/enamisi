@@ -3,10 +3,17 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
 )
+
+// noTerminal says why the editor cannot be used in the window that it is started from, or "".
+func noTerminal() string { return "" }
+
+// terminalInput is what is typed, as the terminal sends it.
+var terminalInput io.Reader = os.Stdin
 
 func watchResizeAndSignals(onResize func(cols, rows int), onShutdown func()) func() {
 	winch := make(chan os.Signal, 1)

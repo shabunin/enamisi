@@ -85,19 +85,29 @@ int main(void) {
 	s.RunConsoleCommand("watchpoint delete")
 	bin := s.backend.(*lldbBackend).binFile
 	testClose(t, s)
-	noneLeft(t, "^"+bin)
+	noneLeft(t, bin)
 
 	s, _ = launch(t, "c.c", "", nil, map[string]string{"c.c": "int main(void) {\n\tint *p = 0;\n\treturn *p;\n}\n"})
-	if msg := s.Continue(); s.Exited || !strings.Contains(msg, "SIGSEGV") || s.CurrentStep().Line != 3 {
+	diedOf := "SIGSEGV"
+	if runtime.GOOS == "windows" {
+		diedOf = "access violation reading location 0x00000000"
+	}
+	if msg := s.Continue(); s.Exited || !strings.Contains(msg, diedOf) || s.CurrentStep().Line != 3 {
 		t.Errorf("crash: %s", msg)
 	}
 }
 
 func TestLLDBAssembly(t *testing.T) {
-	if lldb(t); missing("as") || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+	lldb(t)
+	end := "\tmov $60, %rax\n\txor %rdi, %rdi\n\tsyscall\n"
+	switch {
+	case runtime.GOARCH == "amd64" && runtime.GOOS == "linux" && !missing("as"):
+	case runtime.GOARCH == "amd64" && runtime.GOOS == "windows" && platform.ForMicrosoft(platform.ResolveTool("clang")):
+		end = "\tsub $40, %rsp\n\txor %ecx, %ecx\n\tcall ExitProcess\n"
+	default:
 		t.Skip()
 	}
-	s, _ := launch(t, "a.s", "_start", nil, map[string]string{"a.s": ".globl _start\n.text\n_start:\n\tmov $7, %rbx\n\tmov $60, %rax\n\txor %rdi, %rdi\n\tsyscall\n"})
+	s, _ := launch(t, "a.s", "_start", nil, map[string]string{"a.s": ".globl _start\n.text\n_start:\n\tmov $7, %rbx\n" + end})
 	if s.BackendName != "lldb" {
 		t.Fatalf("debugged with %s, want lldb", s.BackendName)
 	}
@@ -112,6 +122,22 @@ func TestLLDBAssembly(t *testing.T) {
 	}
 	if msg := s.Continue(); !s.Exited {
 		t.Error(msg)
+	}
+
+	// A program that begins with the C library, and calls it.
+	call := "\tlea text(%rip), %rdi\n\txor %eax, %eax\n\tcall printf@PLT\n"
+	note := ".section .note.GNU-stack,\"\",@progbits\n"
+	if runtime.GOOS == "windows" {
+		call, note = "\tlea text(%rip), %rcx\n\tcall printf\n", ""
+	}
+	s, tty := launch(t, "b.s", "", []int{7}, map[string]string{"b.s": ".globl main\n.text\nmain:\n\tsub $40, %rsp\n\tmov $7, %rbx\n" + call + "\tadd $40, %rsp\n\txor %eax, %eax\n\tret\n.data\ntext:\t.asciz \"hello\n\"\n" + note})
+	at(t, s, "start", 4)
+	at(t, s, s.Continue(), 7)
+	if msg := s.Continue(); !s.Exited {
+		t.Error(msg)
+	}
+	if tty != nil {
+		shows(t, tty, "hello")
 	}
 }
 
@@ -146,7 +172,7 @@ int main(void) {
 	return first.val;
 }
 `
-	s, _ := launch(t, "a.c", "", []int{10}, map[string]string{"a.c": src})
+	s, _ := launch(t, "a.c", "", []int{10}, withThreads(src))
 	at(t, s, s.Continue(), 10)
 	st := s.CurrentStep()
 	vars := func(frame int) string {
@@ -169,7 +195,8 @@ int main(void) {
 	for _, g := range st.Goroutines {
 		threads = append(threads, fmt.Sprintf("%v %s %s:%d", g.Current, g.FuncName, filepath.Base(g.FilePath), g.Line))
 	}
-	if got := strings.Join(threads, "; "); len(threads) != 2 || !strings.Contains(got, "true deep a.c:10") {
+	// Windows may have started more of them, to load the program.
+	if got := strings.Join(threads, "; "); len(threads) < 2 || len(threads) > 2 && runtime.GOOS != "windows" || !strings.Contains(got, "true deep a.c:10") {
 		t.Errorf("threads: %s", got)
 	}
 	// The other thread is main's, which waits for this one, or is still starting it.
@@ -188,7 +215,7 @@ int main(void) {
 		t.Errorf("the other thread is not in main: %+v", s.CurrentStep().Frames)
 	}
 
-	s, _ = launch(t, "a.c", "", []int{24}, map[string]string{"a.c": src})
+	s, _ = launch(t, "a.c", "", []int{24}, withThreads(src))
 	at(t, s, s.Continue(), 24)
 	st = s.CurrentStep()
 	if got := vars(0); !strings.Contains(got, "local node last = {val = 2, next = NULL}; local node first = {val = 1, next = 0x") {

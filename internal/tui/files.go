@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -39,7 +38,7 @@ func (a *App) loadBuffer(fp string) *editor.Buffer {
 	refuse := func(why string) *editor.Buffer {
 		b := editor.NewBuffer(fp, "")
 		b.LoadErr = why
-		b.Lines = []string{"", "  " + path.Base(fp) + ": " + why, "", "  This view is read-only."}
+		b.Lines = []string{"", "  " + filepath.Base(fp) + ": " + why, "", "  This view is read-only."}
 		return b
 	}
 	if st, ok := statStamp(fp); ok && a.FS.IsOS() && st.size > maxEditableBytes {
@@ -123,7 +122,7 @@ func (a *App) checkDiskConflict(buf *editor.Buffer) error {
 	if disk == buf.SavedContent() || disk == buf.Content() {
 		return nil
 	}
-	return fmt.Errorf("%s changed on disk — :w! overwrites it, :e! reloads it", path.Base(buf.FilePath))
+	return fmt.Errorf("%s changed on disk — :w! overwrites it, :e! reloads it", filepath.Base(buf.FilePath))
 }
 
 // applySaveTransforms returns the text to write: trailing whitespace of the lines that were
@@ -148,7 +147,7 @@ func (a *App) applySaveTransforms(buf *editor.Buffer) (content, note string) {
 // keepsTrailingSpaces tells the files in which spaces at the end of a line mean something: in
 // Markdown two of them break the line.
 func keepsTrailingSpaces(fp string) bool {
-	switch strings.ToLower(path.Ext(fp)) {
+	switch strings.ToLower(filepath.Ext(fp)) {
 	case ".md", ".markdown", ".mdx":
 		return true
 	}
@@ -212,7 +211,7 @@ func (a *App) saveActive(force bool) bool {
 	if a.SidebarTab == "git" {
 		a.refreshGitPanelData()
 	}
-	a.StatusMsg = "Saved " + path.Base(buf.FilePath) + note
+	a.StatusMsg = "Saved " + filepath.Base(buf.FilePath) + note
 	return true
 }
 
@@ -244,7 +243,7 @@ func (a *App) autoSave() bool {
 func (a *App) saveAll(force bool) error {
 	for _, fp := range a.dirtyFiles() {
 		if _, err := a.writeBuffer(a.Buffers[fp], force); err != nil {
-			return fmt.Errorf("%s: %w", path.Base(fp), err)
+			return fmt.Errorf("%s: %w", filepath.Base(fp), err)
 		}
 	}
 	return nil
@@ -263,14 +262,14 @@ func (a *App) saveCopy(arg string, force, switchTo bool) {
 		return
 	}
 	if a.FS.IsDir(dst) {
-		dst = filepath.Join(dst, path.Base(buf.FilePath))
+		dst = filepath.Join(dst, filepath.Base(buf.FilePath))
 	}
 	if a.FS.Exists(dst) && !force {
-		a.StatusMsg = fmt.Sprintf("%s already exists (add ! to overwrite)", path.Base(dst))
+		a.StatusMsg = fmt.Sprintf("%s already exists (add ! to overwrite)", filepath.Base(dst))
 		return
 	}
 	if other := a.Buffers[dst]; other != nil && other.Dirty && !force {
-		a.StatusMsg = fmt.Sprintf("%s is open with unsaved changes (add ! to overwrite)", path.Base(dst))
+		a.StatusMsg = fmt.Sprintf("%s is open with unsaved changes (add ! to overwrite)", filepath.Base(dst))
 		return
 	}
 	src := buf.FilePath
@@ -298,7 +297,7 @@ func (a *App) saveCopy(arg string, force, switchTo bool) {
 		}
 	}
 	a.RefreshWorkspace()
-	a.StatusMsg = "Saved " + path.Base(dst)
+	a.StatusMsg = "Saved " + filepath.Base(dst)
 }
 
 // forgetTab removes fp from the open tabs and buffers without touching the active file.
@@ -329,7 +328,7 @@ func (a *App) reloadActive() {
 	a.rememberDisk(buf.FilePath)
 	a.dropRecovery(buf.FilePath)
 	a.reanalyzeActive()
-	a.StatusMsg = "Reloaded " + path.Base(buf.FilePath) + " (u to undo)"
+	a.StatusMsg = "Reloaded " + filepath.Base(buf.FilePath) + " (u to undo)"
 }
 
 // dirtyFiles lists buffers with unsaved changes, sorted.
@@ -354,7 +353,7 @@ func (a *App) tryExit(force bool) bool {
 					names = append(names, "…")
 					break
 				}
-				names = append(names, path.Base(fp))
+				names = append(names, filepath.Base(fp))
 			}
 			a.StatusMsg = "Unsaved: " + strings.Join(names, ", ")
 			a.tip("UNSAVED", ":wqa", "Save All and Quit", ":qa!", "Quit, Losing the Changes")
@@ -392,7 +391,7 @@ func (a *App) closeTab(force bool) {
 	idx := a.ActiveTabIndex()
 	closedPath := a.OpenTabs[idx]
 	if b := a.Buffers[closedPath]; b != nil && b.Dirty && b.LoadErr == "" && !force {
-		a.StatusMsg = path.Base(closedPath) + " has unsaved changes"
+		a.StatusMsg = filepath.Base(closedPath) + " has unsaved changes"
 		a.tip("UNSAVED", ":w", "Save", ":bd!", "Close, Losing Them")
 		return
 	}
@@ -423,7 +422,7 @@ func (a *App) closeTab(force bool) {
 		a.ActiveFile = replacement
 		a.OpenFile(replacement)
 	}
-	a.StatusMsg = fmt.Sprintf("Closed buffer %s (%d open)", path.Base(closedPath), len(a.OpenTabs))
+	a.StatusMsg = fmt.Sprintf("Closed buffer %s (%d open)", filepath.Base(closedPath), len(a.OpenTabs))
 }
 
 func (a *App) closeOtherTabs(force bool) {
@@ -457,7 +456,7 @@ func (a *App) closeOtherTabs(force bool) {
 		}
 		closed++
 	}
-	a.StatusMsg = fmt.Sprintf("Closed %d other tab(s) · kept %s", closed, path.Base(a.ActiveFile))
+	a.StatusMsg = fmt.Sprintf("Closed %d other tab(s) · kept %s", closed, filepath.Base(a.ActiveFile))
 	if kept > 0 {
 		a.StatusMsg += fmt.Sprintf(" and %d unsaved", kept)
 	}
@@ -483,7 +482,7 @@ func (a *App) pollDiskChanges() bool {
 		}
 		changed = true
 		if buf.Dirty {
-			a.StatusMsg = fmt.Sprintf("WARNING: %s changed on disk while you have unsaved edits", path.Base(fp))
+			a.StatusMsg = fmt.Sprintf("WARNING: %s changed on disk while you have unsaved edits", filepath.Base(fp))
 			a.tip("CHANGED ON DISK", ":w!", "Keep Yours", ":e!", "Take Theirs")
 			continue
 		}
@@ -491,7 +490,7 @@ func (a *App) pollDiskChanges() bool {
 		if fp == a.ActiveFile {
 			a.reanalyzeActive()
 		}
-		a.StatusMsg = fmt.Sprintf("Reloaded %s (changed on disk)", path.Base(fp))
+		a.StatusMsg = fmt.Sprintf("Reloaded %s (changed on disk)", filepath.Base(fp))
 	}
 	return changed
 }
@@ -502,7 +501,7 @@ func (a *App) applyFileEdits(edits map[string]string, label string) error {
 	var firstErr error
 	fail := func(fp string, err error) {
 		if firstErr == nil {
-			firstErr = fmt.Errorf("%s: %s", path.Base(fp), errText(err))
+			firstErr = fmt.Errorf("%s: %s", filepath.Base(fp), errText(err))
 		}
 	}
 	for fp, next := range edits {

@@ -8,8 +8,6 @@ import (
 	iofs "io/fs"
 	"maps"
 	"os"
-	"os/exec"
-	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -117,7 +115,7 @@ type cRenamer struct {
 	extern   bool                    // other languages may use the name
 }
 
-func (r *cRenamer) rel(fp string) string { return strings.TrimPrefix(fp, r.root+"/") }
+func (r *cRenamer) rel(fp string) string { return fs.Rel(r.root, fp) }
 
 func (r *cRenamer) edit(f *cFile, u cUse) {
 	if r.edits[f.path] == nil {
@@ -389,7 +387,7 @@ func newCChecker(ctx context.Context, r *cRenamer, sources map[string]string) *c
 		if _, ok := sources[p]; ok {
 			return nil
 		}
-		return os.Symlink(p, filepath.Join(dir, rel))
+		return standIn(p, filepath.Join(dir, rel), d)
 	})
 	c.dir = dir
 	if err == nil {
@@ -400,6 +398,28 @@ func newCChecker(ctx context.Context, r *cRenamer, sources map[string]string) *c
 	}
 	return c
 }
+
+// standIn puts a file at another place for the compiler to read: a link, or a copy where links
+// cannot be made. On Windows symbolic links take a right that users do not have by default, and
+// hard links stay on one drive.
+func standIn(file, at string, d iofs.DirEntry) error {
+	if os.Symlink(file, at) == nil {
+		return nil
+	}
+	if !d.Type().IsRegular() || os.Link(file, at) == nil {
+		return nil
+	}
+	if info, err := d.Info(); err != nil || info.Size() > maxCopiedFile {
+		return nil // not what a C file includes
+	}
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	return os.WriteFile(at, src, 0o600)
+}
+
+const maxCopiedFile = 4 << 20
 
 func (c *cChecker) close() {
 	if c.dir != "" {
@@ -428,15 +448,15 @@ func (c *cChecker) compile(fp string, args ...string) (out, msgs string, err err
 	}
 	flags := CIncludeFlags(fp)
 	for i, f := range flags {
-		if f == c.r.root || strings.HasPrefix(f, c.r.root+"/") {
-			flags[i] = c.dir + strings.TrimPrefix(f, c.r.root)
+		if rest, ok := fs.Inside(c.r.root, f); ok || f == c.r.root {
+			flags[i] = filepath.Join(c.dir, rest)
 		}
 	}
 	args = append(args, "-w", "-x", "c")
 	if platform.IsGCC(c.cc) {
 		args = append(args, "-fdiagnostics-column-unit=byte")
 	}
-	cmd := exec.CommandContext(c.ctx, c.cc, append(append(args, flags...), rel)...)
+	cmd := platform.Background(c.ctx, c.cc, append(append(args, flags...), rel)...)
 	cmd.Dir = c.dir
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stdout, stderr bytes.Buffer
@@ -449,7 +469,7 @@ func (c *cChecker) compile(fp string, args ...string) (out, msgs string, err err
 func (c *cChecker) affected(changed map[string]string) []string {
 	var out []string
 	for fp := range c.r.project.files {
-		if path.Ext(fp) != ".c" {
+		if filepath.Ext(fp) != ".c" {
 			continue
 		}
 		for dep := range c.r.project.sees(fp) {
@@ -505,6 +525,8 @@ func each(files []string, do func(i int, fp string)) {
 	wg.Wait()
 }
 
+var reBlanks = regexp.MustCompile(`[ \t]+`)
+
 // sameCode checks that files compile to the same code as before, apart from the name.
 func (c *cChecker) sameCode(files map[string]string) error {
 	if c.cc == "" {
@@ -519,7 +541,8 @@ func (c *cChecker) sameCode(files map[string]string) error {
 			if err != nil {
 				errs[i] = errors.New(firstError(msgs, c.r))
 			}
-			out[i] = names.ReplaceAllString(asm, "@")
+			// clang lines its comments up, so the length of a name moves them.
+			out[i] = reBlanks.ReplaceAllString(names.ReplaceAllString(asm, "@"), " ")
 		})
 		return out, errs
 	}
@@ -555,7 +578,7 @@ func firstError(msgs string, r *cRenamer) string {
 	return strings.TrimSpace(msgs)
 }
 
-var reCMemberError = regexp.MustCompile(`^([^:\n]+):(\d+):(\d+): (?:fatal )?error: (?:.*no member named ['"‘](\w+)|unknown field ['"‘](\w+)|field designator ['"‘](\w+))`)
+var reCMemberError = regexp.MustCompile(`^((?:[A-Za-z]:[\\/])?[^:\n]+):(\d+):(\d+): (?:fatal )?error: (?:.*no member named ['"‘](\w+)|unknown field ['"‘](\w+)|field designator ['"‘](\w+))`)
 
 // followErrors renames the uses of the member that the compiler does not find any more, until it
 // is satisfied.
@@ -587,7 +610,7 @@ func (c *cChecker) followErrors() error {
 				continue
 			}
 			failed = true
-			fp := m[1]
+			fp := fs.Native(m[1])
 			if !filepath.IsAbs(fp) {
 				fp = filepath.Join(c.r.root, fp)
 			} else {

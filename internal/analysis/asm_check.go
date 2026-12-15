@@ -296,7 +296,7 @@ func (t *asmTool) run(filePath, src, header, obj string) (string, bool) {
 		}
 		names = append(names, copyPath)
 	}
-	cmd := exec.CommandContext(ctx, t.bin, args...)
+	cmd := platform.Background(ctx, t.bin, args...)
 	cmd.Dir = filepath.Dir(filePath)
 	if stdin != nil {
 		cmd.Stdin = stdin

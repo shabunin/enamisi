@@ -27,6 +27,7 @@ import (
 type gdbBackend struct {
 	cmd      *exec.Cmd
 	stdin    io.WriteCloser
+	answers  *os.File
 	scanner  *bufio.Scanner
 	lang     analysis.Lang
 	outFile  string
@@ -76,16 +77,12 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 	}
 	cmd.Dir = o.dir()
 	cmd.Env = programEnv(o)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, DebugStep{}, nil, true, err
+	var on Terminal
+	if o.onTerminal() { // the program shares the terminal of gdb
+		on = o.TTY
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdin, stdout, err := startDebugger(cmd, false, on)
 	if err != nil {
-		return nil, DebugStep{}, nil, true, err
-	}
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
 		return nil, DebugStep{}, nil, true, err
 	}
 
@@ -96,6 +93,7 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 	g := &gdbBackend{
 		cmd:     cmd,
 		stdin:   stdin,
+		answers: stdout,
 		scanner: sc,
 		lang:    lang,
 		outFile: outFile,
@@ -181,11 +179,15 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 	for _, arg := range o.Args { // gdb starts the program with a shell
 		runArgs += ShellQuote(arg) + " "
 	}
-	consoleRun := fmt.Sprintf("run %s< %s > %s 2>&1", runArgs, ShellQuote(os.DevNull), ShellQuote(outFile))
+	in, out := os.DevNull, outFile
+	if on != nil {
+		in, out = "CONIN$", "CONOUT$"
+	}
+	consoleRun := fmt.Sprintf("run %s< %s > %s 2>&1", runArgs, ShellQuote(in), ShellQuote(out))
 	escRun := strings.ReplaceAll(strings.ReplaceAll(consoleRun, `\`, `\\`), `"`, `\"`)
 	launch := fmt.Sprintf(`-interpreter-exec console "%s"`, escRun)
-	if o.TTY != "" {
-		_, _ = g.sendCmd("-inferior-tty-set " + o.TTY)
+	if tty := o.tty(); tty != "" {
+		_, _ = g.sendCmd("-inferior-tty-set " + tty)
 		if runArgs != "" {
 			_, _ = g.sendCmd("-exec-arguments " + runArgs)
 		}
@@ -196,8 +198,8 @@ func startGDBSession(parentCtx context.Context, lang analysis.Lang, o Options) (
 		g.Close()
 		return nil, DebugStep{}, nil, true, err
 	}
-	step, out, exited := g.inspectStop(records, "Started "+entrySym)
-	return g, step, out, exited, nil
+	step, output, exited := g.inspectStop(records, "Started "+entrySym)
+	return g, step, output, exited, nil
 }
 
 func (g *gdbBackend) SetBreakpoint(filePath string, line int, cond string) error {
@@ -338,11 +340,7 @@ func (g *gdbBackend) Interrupt() error {
 	if pid <= 0 {
 		return errors.New("the program's process is not known")
 	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return err
-	}
-	return p.Signal(os.Interrupt)
+	return platform.Pause(pid)
 }
 
 // notice reads what every record may tell.
@@ -683,6 +681,11 @@ func (g *gdbBackend) inspectStop(records []string, fallbackNote string) (DebugSt
 	}
 
 	threads, thread := g.threads()
+	if own := ownThread(threads); own > 0 {
+		_, _ = g.sendCmd(fmt.Sprintf("-thread-select %d", own))
+		threads, thread = g.threads()
+		signal, reason = "paused, ", "paused"
+	}
 	g.thread = thread
 
 	// Fetch real stack frames
@@ -869,6 +872,7 @@ func (g *gdbBackend) Close() {
 	if !g.closing.CompareAndSwap(false, true) {
 		return
 	}
+	defer g.answers.Close()
 	if g.attached {
 		// The program goes on by itself: gdb has to take its breakpoints out of it and let go, which
 		// it does only while the program is stopped.
@@ -910,8 +914,7 @@ func (g *gdbBackend) Close() {
 	_ = g.stdin.Close()
 	_ = g.cmd.Wait()
 	_ = os.Remove(g.outFile)
-	_ = os.Remove(g.binFile)
-	_ = os.Remove(g.binFile + ".o")
+	removeBuilt(g.binFile)
 }
 
 // buildError is what the compiler had to say.
@@ -953,6 +956,9 @@ func buildForDebugging(ctx context.Context, lang analysis.Lang, o Options, bin s
 		} else {
 			c.Steps = [][]string{{goBin, "build", "-buildvcs=false", "-gcflags=all=-N", "-gcflags=.=-N -l", "-o", bin, "."}}
 		}
+		if runtime.GOOS == "windows" { // where the debugging information is compressed as Go alone knows it
+			c.Steps[0] = slices.Insert(c.Steps[0], 2, "-ldflags=-compressdwarf=false")
+		}
 	}
 	for _, argv := range c.Steps {
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -974,7 +980,7 @@ func buildForDebugging(ctx context.Context, lang analysis.Lang, o Options, bin s
 
 // programEnv is the environment for a program that runs in the debugger.
 func programEnv(o Options) []string {
-	if o.TTY == "" {
+	if o.TTY == nil {
 		return append(os.Environ(), o.Env...)
 	}
 	return append(term.Environ(), o.Env...)

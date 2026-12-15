@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -18,8 +19,8 @@ import (
 
 // GoRootSrcDir locates the real Go standard library source directory on disk across Linux, macOS, FreeBSD, and Windows.
 func GoRootSrcDir(fsys fs.FileSystem) string {
-	if root := os.Getenv("GOROOT"); root != "" && fsys != nil && fsys.IsDir(path.Join(root, "src")) {
-		return path.Join(root, "src")
+	if root := os.Getenv("GOROOT"); root != "" && fsys != nil && fsys.IsDir(filepath.Join(root, "src")) {
+		return filepath.Join(root, "src")
 	}
 	if p := platform.GoRootSrcDir(); p != "" && (fsys == nil || fsys.IsDir(p)) {
 		return p
@@ -72,7 +73,8 @@ func IndexPackageDir(fsys fs.FileSystem, dir string) []Symbol {
 		return nil
 	}
 	stdRoot := GoRootSrcDir(fsys)
-	isStdlib := strings.HasPrefix(dir, stdRoot+"/") || dir == stdRoot
+	_, isStdlib := fs.Inside(stdRoot, dir)
+	isStdlib = isStdlib || dir == stdRoot
 	var syms []Symbol
 	for _, e := range entries {
 		if e.IsDir || !strings.HasSuffix(e.Name, ".go") || strings.HasSuffix(e.Name, "_test.go") {
@@ -103,7 +105,7 @@ func PrimaryPackageFile(fsys fs.FileSystem, pkgPath string) (string, bool) {
 		return "", false
 	}
 	pkgPath = strings.Trim(pkgPath, `/ "`)
-	dir := path.Join(GoRootSrcDir(fsys), pkgPath)
+	dir := filepath.Join(GoRootSrcDir(fsys), pkgPath)
 	if !fsys.IsDir(dir) {
 		return "", false
 	}
@@ -115,7 +117,7 @@ func PrimaryPackageFile(fsys fs.FileSystem, pkgPath string) (string, bool) {
 		"file.go",
 	}
 	for _, name := range preferred {
-		cand := path.Join(dir, name)
+		cand := filepath.Join(dir, name)
 		if fsys.Exists(cand) && !fsys.IsDir(cand) {
 			return cand, true
 		}
@@ -149,15 +151,15 @@ func ListStdlibPackages(fsys fs.FileSystem) []string {
 		return nil
 	}
 	seen := make(map[string]bool)
-	prefix := stdRoot + "/"
 	for _, fp := range files {
 		if !strings.HasSuffix(fp, ".go") || strings.HasSuffix(fp, "_test.go") {
 			continue
 		}
-		if !strings.HasPrefix(fp, prefix) {
+		rel, ok := fs.Inside(stdRoot, fp)
+		if !ok {
 			continue
 		}
-		relDir := path.Dir(strings.TrimPrefix(fp, prefix))
+		relDir := path.Dir(filepath.ToSlash(rel)) // the path that the package is imported by
 		if relDir == "." || relDir == "" || strings.HasPrefix(relDir, "internal/") || relDir == "internal" {
 			continue
 		}
@@ -294,7 +296,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 					Kind:      SymPackage,
 					Package:   path.Base(impPath),
 					Signature: fmt.Sprintf("package %s (Go stdlib: %s)", path.Base(impPath), impPath),
-					Doc:       fmt.Sprintf("Go standard library package %q at %s.", impPath, path.Dir(fp)),
+					Doc:       fmt.Sprintf("Go standard library package %q at %s.", impPath, filepath.Dir(fp)),
 					FilePath:  fp,
 					Line:      1,
 					Col:       1,
@@ -305,7 +307,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 			if idx != nil && idx.ProjectRoot != "" && fsys != nil {
 				parts := strings.SplitN(impPath, "/", 2)
 				if len(parts) == 2 {
-					candDir := path.Join(idx.ProjectRoot, parts[1])
+					candDir := filepath.Join(idx.ProjectRoot, parts[1])
 					if fsys.IsDir(candDir) {
 						if entries, err := fsys.ReadDir(candDir); err == nil {
 							for _, e := range entries {
@@ -350,7 +352,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 		pkgIdent, _, _ := identAt(ln, start-2)
 		if pkgIdent != "" {
 			if impPath := resolveImportPath(pkgIdent, imports, fsys); impPath != "" {
-				stdDir := path.Join(GoRootSrcDir(fsys), impPath)
+				stdDir := filepath.Join(GoRootSrcDir(fsys), impPath)
 				if syms := IndexPackageDir(fsys, stdDir); len(syms) > 0 {
 					if hit := findSymbolInList(syms, tok); hit != nil {
 						return hit
@@ -369,7 +371,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 					Kind:      SymPackage,
 					Package:   path.Base(impPath),
 					Signature: fmt.Sprintf("package %s (Go stdlib: %s)", path.Base(impPath), impPath),
-					Doc:       fmt.Sprintf("Go standard library package %q at %s.", impPath, path.Dir(fp)),
+					Doc:       fmt.Sprintf("Go standard library package %q at %s.", impPath, filepath.Dir(fp)),
 					FilePath:  fp,
 					Line:      1,
 					Col:       1,
@@ -381,8 +383,8 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 
 	// 4. Same-package lookup when navigating inside GOROOT/src/...
 	if isGo && fsys != nil && curFilePath != "" {
-		curDir := path.Dir(curFilePath)
-		if strings.HasPrefix(curDir, GoRootSrcDir(fsys)) {
+		curDir := filepath.Dir(curFilePath)
+		if _, ok := fs.Inside(GoRootSrcDir(fsys), curDir); ok {
 			if syms := IndexPackageDir(fsys, curDir); len(syms) > 0 {
 				if hit := findSymbolInList(syms, tok); hit != nil {
 					return hit
@@ -398,7 +400,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 
 	// 6. Same-directory fallback (for files outside ProjectRoot)
 	if isGo && fsys != nil && curFilePath != "" {
-		if syms := IndexPackageDir(fsys, path.Dir(curFilePath)); len(syms) > 0 {
+		if syms := IndexPackageDir(fsys, filepath.Dir(curFilePath)); len(syms) > 0 {
 			if hit := findSymbolInList(syms, tok); hit != nil {
 				return hit
 			}
@@ -414,7 +416,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 					Kind:      SymPackage,
 					Package:   path.Base(impPath),
 					Signature: fmt.Sprintf("package %s (Go stdlib: %s)", path.Base(impPath), impPath),
-					Doc:       fmt.Sprintf("Go standard library package %q at %s.", impPath, path.Dir(fp)),
+					Doc:       fmt.Sprintf("Go standard library package %q at %s.", impPath, filepath.Dir(fp)),
 					FilePath:  fp,
 					Line:      1,
 					Col:       1,
@@ -447,7 +449,7 @@ func ResolveHover(fsys fs.FileSystem, curFilePath, curSrc string, line, col int,
 				}
 			}
 			if fsys != nil {
-				dir := path.Join(GoRootSrcDir(fsys), def.Name)
+				dir := filepath.Join(GoRootSrcDir(fsys), def.Name)
 				if _, pdoc := parseStdlibPackageDir(dir, def.Name); pdoc != "" {
 					cp := *def
 					cp.Doc = pdoc
@@ -504,7 +506,7 @@ func CompleteWithFS(fsys fs.FileSystem, src string, line, col int, idx *ProjectI
 							}
 						}
 						if len(stdSyms) == 0 {
-							stdSyms = IndexPackageDir(fsys, path.Join(GoRootSrcDir(fsys), impPath))
+							stdSyms = IndexPackageDir(fsys, filepath.Join(GoRootSrcDir(fsys), impPath))
 						}
 						if len(stdSyms) > 0 {
 							var items []CompletionItem

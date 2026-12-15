@@ -2,15 +2,19 @@ package format
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/shabunin/enamisi/internal/platform"
 )
+
+func init() { toolTimeout = 2 * time.Minute } // all packages are tested at once, and start many programs
 
 func need(t *testing.T, tool string) {
 	t.Helper()
-	if _, err := exec.LookPath(tool); err != nil {
+	if platform.ResolveTool(tool) == "" {
 		t.Skip(tool + " is not installed")
 	}
 }
@@ -29,10 +33,10 @@ func same(t *testing.T, do func(string) Result, src, want string) {
 
 func TestPythonFormat(t *testing.T) {
 	need(t, "python3")
-	if _, err := exec.LookPath("ruff"); err == nil {
+	if platform.ResolveTool("ruff") != "" {
 		t.Skip("ruff does it")
 	}
-	if _, err := exec.LookPath("black"); err == nil {
+	if platform.ResolveTool("black") != "" {
 		t.Skip("black does it")
 	}
 	do := func(src string) Result { res, _ := FormatPython("/tmp/a.py", src); return res }
@@ -46,7 +50,7 @@ func TestPythonFormat(t *testing.T) {
 
 func TestPythonImports(t *testing.T) {
 	need(t, "python3")
-	if _, err := exec.LookPath("ruff"); err == nil {
+	if platform.ResolveTool("ruff") != "" {
 		t.Skip("ruff does it")
 	}
 	do := func(src string) Result { res, _ := OrganizePythonImports("/tmp/a.py", src); return res }

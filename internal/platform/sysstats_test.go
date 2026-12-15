@@ -3,9 +3,22 @@ package platform
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
+
+func TestReadSysStats(t *testing.T) {
+	switch runtime.GOOS {
+	case "linux", "windows":
+	default:
+		t.Skip("only what the editor itself uses is known here")
+	}
+	st := ReadSysStats(time.Now())
+	if st.Uptime < time.Second || st.MemUsedBytes < 1<<24 || st.MemUsedBytes >= st.MemTotalBytes {
+		t.Errorf("up for %v, %d of %d bytes in use", st.Uptime, st.MemUsedBytes, st.MemTotalBytes)
+	}
+}
 
 func TestSysStatsParsingAndFormatting(t *testing.T) {
 	dir := t.TempDir()

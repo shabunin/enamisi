@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -877,7 +878,7 @@ func (p cProject) sees(filePath string) map[string]bool {
 		fp := todo[0]
 		todo = todo[1:]
 		for _, inc := range p.files[fp].includes {
-			h := path.Join(path.Dir(fp), inc)
+			h := filepath.Join(filepath.Dir(fp), inc)
 			if p.files[h] == nil {
 				h = p.header(inc)
 			}
@@ -898,7 +899,7 @@ func (p cProject) header(inc string) string {
 	}
 	best := ""
 	for fp := range p.files {
-		if strings.HasSuffix(fp, "/"+path.Clean(inc)) && (best == "" || len(fp) < len(best) || len(fp) == len(best) && fp < best) {
+		if strings.HasSuffix(filepath.ToSlash(fp), "/"+path.Clean(inc)) && (best == "" || len(fp) < len(best) || len(fp) == len(best) && fp < best) {
 			best = fp
 		}
 	}

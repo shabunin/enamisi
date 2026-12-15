@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/shabunin/enamisi/internal/editor"
@@ -70,9 +70,15 @@ func (a *App) handlePanic(what string, r any, stack []byte) {
 	}
 }
 
+// cacheDir is where what the editor keeps for itself is: copies of what is not saved, and what is
+// known of each project. As for the other caches, XDG_CACHE_HOME wins on every system, which also
+// keeps the tests out of the user's own.
 func cacheDir(sub string) string {
-	base, err := os.UserCacheDir()
-	if err != nil || base == "" {
+	base := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME"))
+	if base == "" {
+		base, _ = os.UserCacheDir()
+	}
+	if base == "" {
 		base = os.TempDir()
 	}
 	return filepath.Join(base, "enamisi", sub)
@@ -311,7 +317,7 @@ func (a *App) noteRecovery(b *editor.Buffer) {
 // announceRecovery tells the user about unsaved work found for the active file.
 func (a *App) announceRecovery() {
 	if rec, ok := a.pendingRecovery[a.ActiveFile]; ok {
-		a.StatusMsg = fmt.Sprintf("Unsaved changes to %s from %s were found", path.Base(a.ActiveFile), rec.Time.Format("Jan 2 15:04"))
+		a.StatusMsg = fmt.Sprintf("Unsaved changes to %s from %s were found", filepath.Base(a.ActiveFile), rec.Time.Format("Jan 2 15:04"))
 		a.tip("RECOVER", ":recover", "Restore Them")
 	}
 }

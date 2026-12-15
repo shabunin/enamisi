@@ -1,10 +1,11 @@
 package analysis
 
 import (
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // selected returns the content without the marks « and », and what is between them; a lone | is
@@ -27,7 +28,7 @@ func selected(t *testing.T, marked string) (string, Selection) {
 }
 
 func TestRefactorPython(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
+	if platform.ResolveTool("python3") == "" {
 		t.Skip("python3 is not installed")
 	}
 	for _, c := range []struct {

@@ -3,7 +3,7 @@ package analysis
 import (
 	"fmt"
 	"os"
-	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -77,9 +77,10 @@ var sameKindOfError = map[string]bool{
 }
 
 var (
-	reGoCompilerErr = regexp.MustCompile(`^([^:\s][^:\n]*(?:\.(?:go|c|h|py|s|S|asm|mk|cmake)|[Mm]akefile|CMakeLists\.txt)):(\d+):(?:(\d+):)?\s*(.+)$`)
+	// The name of a file may begin with the letter of a drive, as in C:\x\a.c:3:5.
+	reGoCompilerErr = regexp.MustCompile(`^((?:[A-Za-z]:[\\/])?[^:\s][^:\n]*(?:\.(?:go|c|h|py|s|S|asm|mk|cmake)|[Mm]akefile|CMakeLists\.txt)):(\d+):(?:(\d+):)?\s*(.+)$`)
 
-	reCMakeMessage = regexp.MustCompile(`^CMake (Error|Warning)(?: \(dev\))? at ([^:]+):(\d+)`)
+	reCMakeMessage = regexp.MustCompile(`^CMake (Error|Warning)(?: \(dev\))? at ((?:[A-Za-z]:[\\/])?[^:]+):(\d+)`)
 	reMakeEnters   = regexp.MustCompile(`: Entering directory '(.*)'$`)
 )
 
@@ -89,22 +90,22 @@ func ParseCompilerOutputDiagnostics(projectRoot, activeFile string, lines []stri
 	seen := make(map[string]bool)
 	dirs := []string{projectRoot} // where make is
 	locate := func(file string) string {
-		if path.IsAbs(file) {
-			return path.Clean(file)
+		if file = fs.Native(file); filepath.IsAbs(file) {
+			return filepath.Clean(file)
 		}
-		tries := append(slices.Clone(dirs), path.Dir(activeFile))
+		tries := append(slices.Clone(dirs), filepath.Dir(activeFile))
 		slices.Reverse(tries[:len(dirs)])
 		for _, dir := range tries {
-			if _, err := os.Stat(path.Join(dir, file)); err == nil {
-				return path.Join(dir, file)
+			if _, err := os.Stat(filepath.Join(dir, file)); err == nil {
+				return filepath.Join(dir, file)
 			}
 		}
-		return path.Join(projectRoot, file)
+		return filepath.Join(projectRoot, file)
 	}
 	for i, raw := range lines {
 		trimmed := strings.TrimSpace(raw)
 		if m := reMakeEnters.FindStringSubmatch(trimmed); m != nil {
-			dirs = append(dirs, m[1])
+			dirs = append(dirs, fs.Native(m[1]))
 		} else if strings.Contains(trimmed, ": Leaving directory '") && len(dirs) > 1 {
 			dirs = dirs[:len(dirs)-1]
 		}
@@ -150,7 +151,7 @@ func ParseCompilerOutputDiagnostics(projectRoot, activeFile string, lines []stri
 			severity = SevWarning
 		}
 		fp := locate(rawFile)
-		if ext := path.Ext(fp); ext == ".c" || ext == ".h" {
+		if ext := filepath.Ext(fp); ext == ".c" || ext == ".h" {
 			if cc, _ := platform.ResolveCCompiler(); platform.IsGCC(cc) {
 				col = byteColumn(fp, ln, col)
 			}

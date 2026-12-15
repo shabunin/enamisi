@@ -45,6 +45,13 @@ func TestEscKey(t *testing.T) {
 	if got := d.Feed([]byte("\x1bj")); !reflect.DeepEqual(got, []string{"\x1bj"}) {
 		t.Fatalf("Esc then j = %q", got)
 	}
+	// Esc and then O opens a line: it must not be lost when it is typed quickly.
+	if got := append(d.Feed([]byte("\x1bO")), d.Flush()...); !reflect.DeepEqual(got, []string{"\x1b", "O"}) {
+		t.Fatalf("Esc then O = %q", got)
+	}
+	if got := d.Feed([]byte("\x1bO" + pasteStart + "a" + pasteEnd)); !reflect.DeepEqual(got, []string{"\x1b", "O", pasteStart + "a" + pasteEnd}) {
+		t.Fatalf("Esc, O and a paste = %q", got)
+	}
 }
 
 func TestUnterminatedPasteFlushes(t *testing.T) {

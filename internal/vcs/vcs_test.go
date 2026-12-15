@@ -50,11 +50,22 @@ func TestLocalHistorySnapshotsAndLineDiff(t *testing.T) {
 	}
 }
 
+// setTempDir names the directory for temporary files.
+func setTempDir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil { // Windows takes no other one
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, dir)
+	}
+}
+
 // The history of a file is of use while the file is there, and for a while after it is gone.
 func TestLocalHistoryOfGoneFilesIsPruned(t *testing.T) {
 	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
 	work := t.TempDir() // stands for a project: not below the directory for temporary files
-	t.Setenv("TMPDIR", filepath.Join(work, "tmp"))
+	setTempDir(t, filepath.Join(work, "tmp"))
 	here := filepath.Join(work, "here.go")
 	gone := filepath.Join(work, "gone.go")
 	scratch := filepath.Join(work, "tmp", "scratch.go")
@@ -95,7 +106,7 @@ func TestLocalHistoryOfAFileOnAnotherBranchIsKept(t *testing.T) {
 	}
 	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
 	repo := t.TempDir()
-	t.Setenv("TMPDIR", filepath.Join(repo, "tmp")) // the repository is not a temporary directory
+	setTempDir(t, filepath.Join(repo, "tmp")) // the repository is not a temporary directory
 	runGit := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)

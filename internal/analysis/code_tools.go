@@ -5,7 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -1213,7 +1213,7 @@ func FindImplementations(fsys fs.FileSystem, projectRoot string, idx *ProjectInd
 				if structSatisfiesInterface(st, iface) {
 					matches = append(matches, ImplementationMatch{
 						Label:    fmt.Sprintf("type %s (implements %s)", st.Name, iface.Name),
-						Detail:   fmt.Sprintf("%s:%d", path.Base(st.FilePath), st.Line),
+						Detail:   fmt.Sprintf("%s:%d", filepath.Base(st.FilePath), st.Line),
 						Relation: "implemented-by",
 						FilePath: st.FilePath,
 						Line:     st.Line,
@@ -1242,7 +1242,7 @@ func FindImplementations(fsys fs.FileSystem, projectRoot string, idx *ProjectInd
 			if len(iface.Methods) > 0 && structSatisfiesInterface(st, iface) {
 				matches = append(matches, ImplementationMatch{
 					Label:    fmt.Sprintf("interface %s (satisfied by %s)", iface.Name, st.Name),
-					Detail:   fmt.Sprintf("%s:%d (%d methods)", path.Base(iface.FilePath), iface.Line, len(iface.Methods)),
+					Detail:   fmt.Sprintf("%s:%d (%d methods)", filepath.Base(iface.FilePath), iface.Line, len(iface.Methods)),
 					Relation: "implements",
 					FilePath: iface.FilePath,
 					Line:     iface.Line,
@@ -1307,7 +1307,7 @@ func FindImplementations(fsys fs.FileSystem, projectRoot string, idx *ProjectInd
 				if m := rePyClass.FindStringSubmatch(ln); len(m) == 4 && strings.Contains(m[3], target) {
 					matches = append(matches, ImplementationMatch{
 						Label:    fmt.Sprintf("class %s(%s)", m[2], m[3]),
-						Detail:   fmt.Sprintf("subclass in %s:%d", path.Base(fp), i+1),
+						Detail:   fmt.Sprintf("subclass in %s:%d", filepath.Base(fp), i+1),
 						Relation: "subclass",
 						FilePath: fp,
 						Line:     i + 1,
@@ -1318,7 +1318,7 @@ func FindImplementations(fsys fs.FileSystem, projectRoot string, idx *ProjectInd
 				if m := reCFunc.FindStringSubmatch(ln); len(m) == 4 && m[2] == target {
 					matches = append(matches, ImplementationMatch{
 						Label:    fmt.Sprintf("%s %s(%s)", strings.TrimSpace(m[1]), m[2], strings.TrimSpace(m[3])),
-						Detail:   fmt.Sprintf("C implementation in %s:%d", path.Base(fp), i+1),
+						Detail:   fmt.Sprintf("C implementation in %s:%d", filepath.Base(fp), i+1),
 						Relation: "definition",
 						FilePath: fp,
 						Line:     i + 1,

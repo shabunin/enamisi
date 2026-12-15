@@ -4,6 +4,7 @@ Its one argument says what to do, as JSON: the port to report to and the secret 
 program and what it is started with, the function to stop in first, the breakpoints, the directory
 of the project, and whether to stop where an exception is raised.
 """
+import _thread
 import bdb
 import importlib.util
 import io
@@ -357,6 +358,12 @@ def pause(signum, frame):
         raise KeyboardInterrupt
 
 
+def wait_for_pause(ask):
+    """Pauses the program whenever the IDE asks for it, where there is no signal for that."""
+    while ask.recv(1):
+        signal.raise_signal(signal.SIGINT)
+
+
 def run_test():
     """Runs one test function; returns whether it passed."""
     if importlib.util.find_spec("pytest"):
@@ -387,6 +394,10 @@ signal.signal(signal.SIGINT, pause)
 threading.settrace(debugger.trace_dispatch)  # the threads that the program starts are followed too
 link.write(SETUP["secret"] + "\n")
 link.flush()
+if os.name == "nt":
+    ask = socket.create_connection(("127.0.0.1", SETUP["port"]))
+    ask.sendall((SETUP["secret"] + "\n").encode())
+    _thread.start_new_thread(wait_for_pause, (ask,))  # which is not one of the program's threads to show
 end = "the program ended normally"
 try:
     if FUNCTION:

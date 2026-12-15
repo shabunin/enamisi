@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -127,6 +128,9 @@ func pyImportDirs(root string) []string {
 			continue
 		}
 		sites, _ := filepath.Glob(filepath.Join(env, "lib", "python3*", "site-packages"))
+		if runtime.GOOS == "windows" {
+			sites = []string{filepath.Join(env, "Lib", "site-packages")}
+		}
 		for _, site := range sites {
 			add(site)
 			// What is installed to be edited is elsewhere.

@@ -2,7 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -190,7 +190,7 @@ func (a *App) showWindow(target *EditorWindow) {
 		buf.Anchor = nil
 		buf.Clamp()
 	}
-	a.StatusMsg = fmt.Sprintf("Window [%d] · %s", a.windowDisplayIndex(target.ID), path.Base(target.FilePath))
+	a.StatusMsg = fmt.Sprintf("Window [%d] · %s", a.windowDisplayIndex(target.ID), filepath.Base(target.FilePath))
 }
 
 func (a *App) windowDisplayIndex(id int) int {
@@ -220,7 +220,7 @@ func (a *App) SplitWindow(dir SplitDir, targetArg string) {
 		}
 		w := a.OpenEditorWindow(newFile)
 		if w != nil {
-			a.StatusMsg = fmt.Sprintf("Opened Editor window · %s", path.Base(w.FilePath))
+			a.StatusMsg = fmt.Sprintf("Opened Editor window · %s", filepath.Base(w.FilePath))
 		}
 		return
 	}
@@ -274,7 +274,7 @@ func (a *App) SplitWindow(dir SplitDir, targetArg string) {
 	if n := a.WM.OpenSplit(curNode, wmDir, ui.WMPane{
 		ID:       editorPaneID(newWin.ID),
 		Kind:     "editor",
-		Title:    path.Base(newFile),
+		Title:    filepath.Base(newFile),
 		Closable: true,
 	}, 0.5); n != nil && !a.WM.IsFloating(n) {
 		a.WM.Wrap(n, ui.WMLayoutTabbed)
@@ -293,7 +293,7 @@ func (a *App) SplitWindow(dir SplitDir, targetArg string) {
 	if dir == SplitHorizontal {
 		dirName = "Horizontal"
 	}
-	a.StatusMsg = fmt.Sprintf("%s split -> Window [%d] %s (%d panes)", dirName, a.windowDisplayIndex(newWin.ID), path.Base(newWin.FilePath), a.WindowCount())
+	a.StatusMsg = fmt.Sprintf("%s split -> Window [%d] %s (%d panes)", dirName, a.windowDisplayIndex(newWin.ID), filepath.Base(newWin.FilePath), a.WindowCount())
 }
 
 // CloseActiveWindow closes the currently focused split window.
@@ -537,7 +537,7 @@ func (a *App) handleWindowModeKey(raw string) {
 func (a *App) OpenBufferPicker() {
 	var items []PaletteItem
 	for i, fp := range a.OpenTabs {
-		rel := strings.TrimPrefix(fp, a.ProjectRoot+"/")
+		rel := a.relPath(fp)
 		flags := " "
 		if fp == a.ActiveFile {
 			flags = "*"
@@ -613,7 +613,7 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 	fileTitle := "No file open"
 	plainTitle := "Editor"
 	if buf != nil {
-		rel := strings.TrimPrefix(buf.FilePath, a.ProjectRoot+"/")
+		rel := a.relPath(buf.FilePath)
 		if totalWins > 1 {
 			plainTitle = fmt.Sprintf("[%d] %s", winIdx, rel)
 		} else {

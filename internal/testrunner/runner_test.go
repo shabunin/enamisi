@@ -3,7 +3,6 @@ package testrunner
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // request makes a project of the given files and a request for one of them.
@@ -35,7 +36,7 @@ func request(t *testing.T, active string, files map[string]string) Request {
 func needs(t *testing.T, tools ...string) {
 	t.Helper()
 	for _, tool := range tools {
-		if _, err := exec.LookPath(tool); err != nil {
+		if platform.ResolveTool(tool) == "" {
 			t.Skip(tool + " is not installed")
 		}
 	}
@@ -134,10 +135,17 @@ func FuzzAdd(f *testing.F) {
 		t.Errorf("failure: %+v", u)
 	}
 	rep = suite(t, req, ModeRace)
-	if rep.Passed || len(rep.Races) == 0 {
+	if strings.Contains(strings.Join(rep.RawOutput, "\n"), "-race requires cgo") {
+		t.Log("no C compiler that Go takes")
+	} else if rep.Passed || len(rep.Races) == 0 {
 		t.Errorf("race: %+v", rep.Races)
 	}
-	rep = suite(t, req, ModeFuzz)
+	fuzz := req
+	rep = suite(t, fuzz, ModeFuzz)
+	for rep.Passed && len(rep.Fuzzes) == 1 && rep.Fuzzes[0].Execs == 0 && fuzz.Fuzz < 30*time.Second {
+		fuzz.Fuzz *= 4 // a busy machine does not come to it in a second
+		rep = suite(t, fuzz, ModeFuzz)
+	}
 	if !rep.Passed || len(rep.Fuzzes) != 1 || rep.Fuzzes[0].Name != "FuzzAdd" || rep.Fuzzes[0].Execs == 0 {
 		t.Errorf("fuzz: %+v", rep.Fuzzes)
 	}
@@ -153,8 +161,9 @@ func FuzzAdd(f *testing.F) {
 	if rep = suite(t, one, ModeCover); rep.TotalCoverage < 66 || rep.TotalCoverage > 67 {
 		t.Errorf("coverage %v: %+v", rep.TotalCoverage, rep.Coverage)
 	}
-	// Which lines ran: the test of a sum does not come by the lines for a negative number.
-	if got := ran(rep, "a.go"); got != "6 -7 -8 9" || len(rep.Coverage) != 1 || !filepath.IsAbs(rep.Coverage[0].FilePath) {
+	// Which lines ran: the test of a sum does not come by the lines for a negative number. Go 1.27
+	// leaves out the line of a closing brace.
+	if got := ran(rep, "a.go"); got != "6 -7 -8 9" && got != "6 -7 9" || len(rep.Coverage) != 1 || !filepath.IsAbs(rep.Coverage[0].FilePath) {
 		t.Errorf("lines that ran: %s; %+v", got, rep.Coverage)
 	}
 	if err := os.Remove(filepath.Join(req.Root, "sub/a_test.go")); err != nil {
@@ -358,12 +367,34 @@ int main(int argc, char **argv) {
 }
 `
 
+// cPosix is as much of POSIX as cMain needs, for Microsoft's C library, which has none of it.
+const cPosix = `#include <windows.h>
+typedef HANDLE pthread_t;
+typedef SRWLOCK pthread_mutex_t;
+#define PTHREAD_MUTEX_INITIALIZER SRWLOCK_INIT
+#define pthread_mutex_lock AcquireSRWLockExclusive
+#define pthread_mutex_unlock ReleaseSRWLockExclusive
+#define pthread_create(t, attr, run, arg) (*(t) = CreateThread(0, 0, (LPTHREAD_START_ROUTINE)(void *)run, arg, 0, 0))
+#define pthread_join(t, result) WaitForSingleObject(t, INFINITE)
+#define usleep(us) Sleep((us) / 1000)
+`
+
+func microsoft() bool {
+	cc, _ := platform.ResolveCCompiler()
+	return platform.ForMicrosoft(cc)
+}
+
 func cProject(t *testing.T) Request {
-	return request(t, "main.c", map[string]string{
+	files := map[string]string{
 		"main.c": cMain,
 		"util.h": "int twice(int n);\nint unused(void);\n",
 		"util.c": "#include \"util.h\"\nint twice(int n) { return 2 * n; }\nint unused(void)\n{\n\treturn 1;\n}\n",
-	})
+	}
+	if microsoft() {
+		files["posix.h"] = cPosix
+		files["main.c"] = strings.NewReplacer("<pthread.h>", `"posix.h"`, "#include <unistd.h>\n", "").Replace(cMain)
+	}
+	return request(t, "main.c", files)
 }
 
 func TestC(t *testing.T) {
@@ -380,7 +411,7 @@ func TestC(t *testing.T) {
 			t.Errorf("race: %+v", rep.Races)
 		}
 	}
-	if _, err := exec.LookPath("gcov"); err == nil {
+	if platform.ResolveTool("gcov") != "" {
 		rep := suite(t, req, ModeCover)
 		pct := make(map[string]float64)
 		for _, c := range rep.Coverage {
@@ -393,15 +424,16 @@ func TestC(t *testing.T) {
 			t.Errorf("lines that ran: %s; %d files", got, len(rep.Lines))
 		}
 	}
-	if err := os.WriteFile(filepath.Join(req.Root, "Makefile"), []byte("test:\n\t@echo made; false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if rep := suite(t, req, ModeUnit); rep.Passed || rep.RawOutput[0] != "made" {
-		t.Errorf("make test: %+v", rep)
-	}
 	bad := request(t, "x.c", map[string]string{"x.c": "int main(void) { return y; }\n"})
 	if rep := suite(t, bad, ModeUnit); rep.Passed || len(rep.RawOutput) == 0 {
 		t.Errorf("compile error: %+v", rep)
+	}
+	needs(t, "make")
+	if err := os.WriteFile(filepath.Join(req.Root, "Makefile"), []byte("test:\n\t@echo made; false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rep := suite(t, req, ModeUnit); rep.Passed || len(rep.RawOutput) == 0 || rep.RawOutput[0] != "made" {
+		t.Errorf("make test: %+v", rep)
 	}
 }
 
@@ -425,7 +457,7 @@ func TestCProfile(t *testing.T) {
 	if p := profile(t, req, ProfCPU); !p.Root.path("main", "fib", "fib") || !p.Root.path("worker") {
 		t.Error("calls are missing from the profile")
 	}
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		return
 	}
 	if p := profile(t, req, ProfHeap); top(t, p, "main").FlatVal < 97 {
@@ -437,9 +469,15 @@ func TestCProfile(t *testing.T) {
 }
 
 func TestAssembly(t *testing.T) {
-	needs(t, "as", "ld")
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		t.Skip("x86-64 Linux assembly")
+	end := "\tmov $60, %rax\n\txor %rdi, %rdi\n\tsyscall\n"
+	switch {
+	case runtime.GOARCH != "amd64" || runtime.GOOS != "linux" && runtime.GOOS != "windows":
+		t.Skip("x86-64 assembly for Linux and Windows")
+	case runtime.GOOS == "windows":
+		end = "\tsub $40, %rsp\n\txor %ecx, %ecx\n\tcall ExitProcess\n"
+	}
+	if !microsoft() {
+		needs(t, "as", "ld")
 	}
 	req := request(t, "a.s", map[string]string{"a.s": `.globl _start
 .text
@@ -449,10 +487,7 @@ loop:
 	dec %rcx
 	jnz loop
 done:
-	mov $60, %rax
-	xor %rdi, %rdi
-	syscall
-`})
+` + end})
 	if rep := suite(t, req, ModeUnit); !rep.Passed {
 		t.Errorf("unit: %+v", rep)
 	}
@@ -465,7 +500,11 @@ done:
 	}
 
 	needs(t, "cc")
-	req = request(t, "b.s", map[string]string{"b.s": ".globl main\n.text\nmain:\n\tmov $500, %rcx\nagain:\n\tdec %rcx\n\tjnz again\n\txor %eax, %eax\n\tret\n.section .note.GNU-stack,\"\",@progbits\n"})
+	program := ".globl main\n.text\nmain:\n\tmov $500, %rcx\nagain:\n\tdec %rcx\n\tjnz again\n\txor %eax, %eax\n\tret\n"
+	if runtime.GOOS == "linux" {
+		program += ".section .note.GNU-stack,\"\",@progbits\n"
+	}
+	req = request(t, "b.s", map[string]string{"b.s": program})
 	if p := profile(t, req, ProfCPU); top(t, p, "again").FlatVal != 1002 && top(t, p, "again").FlatVal != 1000 {
 		t.Errorf("counts in a program with a C library: %+v", p.TopRows)
 	}

@@ -82,6 +82,7 @@ type Screen struct {
 	scrollback    []line
 	maxScrollback int
 	pushed        uint64 // lines ever moved to the scrollback
+	redrawn       bool   // after a change of size the screen is drawn anew by a console of Windows
 
 	top, bottom int // scroll region
 	pen         style
@@ -1089,9 +1090,18 @@ func fitCells(cells []cell, cols int) []cell {
 	return out
 }
 
-// reflowMain rewraps the scrollback and the normal screen to a new width, keeping the cursor on its text.
+// reflowMain rewraps the scrollback and the normal screen to a new width, keeping the cursor on its
+// text. A console of Windows does that with its screen too, and draws it. It does not know what has
+// scrolled off, so nothing of that may come back: the console would draw over it.
 func (s *Screen) reflowMain(cols, rows, oldRows int) {
 	b := &s.main
+	var above []line
+	if n := len(s.scrollback); s.redrawn && n > 0 {
+		joined := s.scrollback[n-1].wrapped
+		above, _, _, _ = rewrap(s.scrollback, cols, -1, cursor{y: -1})
+		above[len(above)-1].wrapped = joined
+		s.scrollback = nil
+	}
 	all := append(append([]line(nil), s.scrollback...), b.lines...)
 	screenTop := len(s.scrollback)
 	curRow := screenTop + b.cur.y
@@ -1103,21 +1113,54 @@ func (s *Screen) reflowMain(cols, rows, oldRows int) {
 		}
 	}
 	all = all[:last+1]
-	full := last-screenTop+1 >= oldRows
+	full := last-screenTop+1 >= oldRows && !s.redrawn
 
-	var out []line
-	newTop, newX, newY := 0, b.cur.x, 0
+	at := b.cur
+	at.y = curRow
+	out, newTop, newX, newY := rewrap(all, cols, screenTop, at)
+	end := len(out) - 1
+	if grown := rows - oldRows; grown > 0 && full {
+		newTop = max(0, newTop-grown)
+	}
+	if end-newTop+1 > rows {
+		newTop = end - rows + 1
+	}
+	newTop = max(0, min(newTop, newY))
+	if newY-newTop >= rows {
+		newTop = newY - rows + 1
+	}
+	pushed := newTop - len(s.scrollback)
+	s.scrollback = append(above, out[:newTop:newTop]...)
+	if pushed > 0 {
+		s.pushed += uint64(pushed)
+	}
+	if n := len(s.scrollback); n > s.maxScrollback {
+		s.scrollback = s.scrollback[n-s.maxScrollback:]
+	}
+	b.lines = append([]line(nil), out[newTop:]...)
+	if len(b.lines) > rows {
+		b.lines = b.lines[:rows]
+	}
+	for i := range b.lines {
+		b.lines[i].cells = fitCells(b.lines[i].cells, cols)
+	}
+	b.cur = cursor{x: min(newX, cols-1), y: newY - newTop, wrapNext: newX >= cols}
+}
+
+// rewrap breaks lines at another width. It returns where row top and the cursor have gone.
+func rewrap(all []line, cols, top int, cur cursor) (out []line, newTop, newX, newY int) {
+	newX = cur.x
 	for i := 0; i < len(all); {
 		// Join the wrapped rows of one line of text.
 		var text []cell
 		topAt, curAt := -1, -1
 		for {
-			if i == screenTop {
+			if i == top {
 				topAt = len(text)
 			}
-			if i == curRow {
-				curAt = len(text) + b.cur.x
-				if b.cur.wrapNext {
+			if i == cur.y {
+				curAt = len(text) + cur.x
+				if cur.wrapNext {
 					curAt++
 				}
 			}
@@ -1164,33 +1207,7 @@ func (s *Screen) reflowMain(cols, rows, oldRows int) {
 			}
 		}
 	}
-	end := len(out) - 1
-	if grown := rows - oldRows; grown > 0 && full {
-		newTop = max(0, newTop-grown)
-	}
-	if end-newTop+1 > rows {
-		newTop = end - rows + 1
-	}
-	newTop = max(0, min(newTop, newY))
-	if newY-newTop >= rows {
-		newTop = newY - rows + 1
-	}
-	pushed := newTop - len(s.scrollback)
-	s.scrollback = out[:newTop:newTop]
-	if pushed > 0 {
-		s.pushed += uint64(pushed)
-	}
-	if n := len(s.scrollback); n > s.maxScrollback {
-		s.scrollback = s.scrollback[n-s.maxScrollback:]
-	}
-	b.lines = append([]line(nil), out[newTop:]...)
-	if len(b.lines) > rows {
-		b.lines = b.lines[:rows]
-	}
-	for i := range b.lines {
-		b.lines[i].cells = fitCells(b.lines[i].cells, cols)
-	}
-	b.cur = cursor{x: min(newX, cols-1), y: newY - newTop, wrapNext: newX >= cols}
+	return out, newTop, newX, newY
 }
 
 // --- Reading the screen ---

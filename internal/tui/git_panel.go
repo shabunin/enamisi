@@ -2,7 +2,7 @@ package tui
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/shabunin/enamisi/internal/ui"
@@ -1330,7 +1330,7 @@ func (a *App) renderGitSidebar(r Rect) []string {
 			writeRow(" \x1b[1;38;5;203mgit not found\x1b[0m")
 			writeRow(" \x1b[38;5;245mRun: apk add git\x1b[0m")
 		} else {
-			writeRow(fmt.Sprintf(" \x1b[1;38;5;220m%s\x1b[0m", path.Base(a.ProjectRoot)))
+			writeRow(fmt.Sprintf(" \x1b[1;38;5;220m%s\x1b[0m", filepath.Base(a.ProjectRoot)))
 			writeRow(" \x1b[38;5;245mNot a Git repo yet.\x1b[0m")
 			writeRow("")
 			btn := ui.Badge("⎇ Run git init", ui.VariantSuccess)

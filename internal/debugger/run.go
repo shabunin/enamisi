@@ -61,20 +61,32 @@ func (c Command) String() string {
 	return strings.Join(parts, " && ")
 }
 
-// Argv returns a single command line that runs every step.
-func (c Command) Argv() []string {
-	if len(c.Steps) == 1 {
-		return c.Steps[0]
+// Argvs returns the command lines that run every step, each to be started once the one before it has
+// succeeded. A shell runs several in one, but not on Windows, where it does not take every word as
+// it is.
+func (c Command) Argvs() [][]string {
+	if len(c.Steps) == 1 || runtime.GOOS == "windows" {
+		return c.Steps
 	}
-	return platform.ShellArgv(c.String())
+	return [][]string{platform.ShellArgv(platform.ShellName(), c.String())}
 }
 
-var reShellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+var (
+	reShellSafe   = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+	reWindowsSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./\\~-]+$`)
+	reSlashes     = regexp.MustCompile(`(\\+)("|$)`)
+)
 
-// ShellQuote quotes a word for the shell.
-func ShellQuote(w string) string {
-	if reShellSafe.MatchString(w) {
+// ShellQuote quotes a word for the shell, so that cbuild.SplitWords reads it again.
+func ShellQuote(w string) string { return shellQuote(w, runtime.GOOS == "windows") }
+
+func shellQuote(w string, windows bool) string {
+	switch {
+	case windows && reWindowsSafe.MatchString(w), !windows && reShellSafe.MatchString(w):
 		return w
+	case windows:
+		// Programs there read a backslash as such, unless a quote comes after it.
+		return `"` + strings.ReplaceAll(reSlashes.ReplaceAllString(w, "$1$1$2"), `"`, `\"`) + `"`
 	}
 	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
 }
@@ -265,9 +277,15 @@ func AsmBuildSteps(file, out string) ([][]string, error) {
 		if cc == "" {
 			return nil, fmt.Errorf("no C compiler is installed — %s", platform.InstallHint())
 		}
+		if platform.ForMicrosoft(cc) {
+			return asmForMicrosoft(cc, file, out, usesLibc), nil
+		}
 		return [][]string{{cc, "-g", file, "-o", out}}, nil
 	}
 	as, err := needTool("as")
+	if clang := platform.ResolveTool("clang"); err != nil && platform.ForMicrosoft(clang) {
+		return asmForMicrosoft(clang, file, out, usesLibc), nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +294,27 @@ func AsmBuildSteps(file, out string) ([][]string, error) {
 		return nil, err
 	}
 	obj := out + ".o"
-	return [][]string{{as, "-g", "-o", obj, file}, {ld, "-o", out, obj}}, nil
+	link := []string{ld, "-o", out, obj}
+	if runtime.GOOS == "windows" { // it would begin with the C library, and calls the system by way of a library
+		link = append(link, "-e", "_start", "-lkernel32")
+	}
+	return [][]string{{as, "-g", "-o", obj, file}, link}, nil
+}
+
+// asmForMicrosoft is AsmBuildSteps for a clang whose programs use Microsoft's C library. Of an assembly
+// file it tells the lines and the names only in the form of other systems, which only LLVM's linker
+// leaves in the program.
+func asmForMicrosoft(clang, file, out string, usesLibc bool) [][]string {
+	obj := out + ".o"
+	link := []string{clang, "-fuse-ld=lld", "-Wl,-debug:dwarf", obj, "-o", out}
+	if usesLibc {
+		// The library is not made a part of the program, which would be the smaller part then. The last
+		// one has printf and its like, which are in the headers of C otherwise.
+		link = append(link, "-Wl,-nodefaultlib:libcmt", "-lmsvcrt", "-llegacy_stdio_definitions")
+	} else {
+		link = append(link, "-nostdlib", "-Wl,-entry:_start,-subsystem:console", "-lkernel32")
+	}
+	return [][]string{{clang, "-c", "-gdwarf", file, "-o", obj}, link}
 }
 
 // CBuildArgs returns the compiler command for a C program. As make does, it honors CC, CPPFLAGS, CFLAGS,
@@ -311,8 +349,12 @@ func CBuildArgsWith(cc []string, file, out string, extra ...string) []string {
 	args = append(args, env("LDFLAGS")...)
 	args = append(args, "-o", out)
 	args = append(args, env("LDLIBS")...)
+	libs := map[string]string{"-lm": "<math.h>", "-pthread": "<pthread.h>"}
+	if runtime.GOOS == "windows" {
+		delete(libs, "-lm") // it is in the C library there, and Microsoft has no such file
+	}
 	for _, src := range sources {
-		for lib, header := range map[string]string{"-lm": "<math.h>", "-pthread": "<pthread.h>"} {
+		for lib, header := range libs {
 			if b, err := os.ReadFile(src); err == nil && strings.Contains(string(b), header) && !contains(args, lib) {
 				args = append(args, lib)
 			}

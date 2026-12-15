@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/fs"
 	"github.com/shabunin/enamisi/internal/platform"
 )
 
@@ -413,13 +415,7 @@ func localHistoryRootDir() string {
 	if cfgEnv := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); cfgEnv != "" {
 		return filepath.Join(filepath.Dir(cfgEnv), "local-history")
 	}
-	if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); xdg != "" {
-		return filepath.Join(xdg, "enamisi", "local-history")
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".cache", "enamisi", "local-history")
-	}
-	return filepath.Join(os.TempDir(), "enamisi-local-history")
+	return filepath.Join(config.CacheDir(), "local-history")
 }
 
 func fileHistoryDir(filePath string) string {
@@ -533,7 +529,7 @@ func PruneLocalHistory(now time.Time) int {
 	if err != nil {
 		return 0
 	}
-	temp := filepath.Clean(os.TempDir()) + string(filepath.Separator)
+	temp := os.TempDir()
 	removed := 0
 	for _, b := range buckets {
 		if !b.IsDir() || !isHexHash(b.Name()) {
@@ -551,7 +547,7 @@ func PruneLocalHistory(now time.Time) int {
 			if _, err := os.Lstat(file); err == nil || !errors.Is(err, os.ErrNotExist) {
 				continue // the file is there, or it cannot be told
 			}
-			if strings.HasPrefix(filepath.Clean(file), temp) {
+			if _, ok := fs.Inside(temp, file); ok {
 				keep = keepGoneTempHistory
 			}
 			for _, snap := range list {
@@ -582,7 +578,7 @@ func mayComeBack(file string) bool {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return false
+			return true // the drive itself is not there, or the server of a share
 		}
 		dir = parent
 	}

@@ -3,18 +3,19 @@ package tui
 import (
 	"context"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/shabunin/enamisi/internal/analysis"
 	"github.com/shabunin/enamisi/internal/cbuild"
 	"github.com/shabunin/enamisi/internal/debugger"
 	"github.com/shabunin/enamisi/internal/editor"
 	"github.com/shabunin/enamisi/internal/format"
 	"github.com/shabunin/enamisi/internal/testrunner"
-	"maps"
-	"os"
-	"path"
-	"slices"
-	"strings"
-	"time"
 )
 
 // ToggleZenMode switches distraction-free Zen Mode on/off while preserving previous panel visibility.
@@ -48,7 +49,7 @@ func (a *App) RunGofmt() {
 	}
 	filePath := buf.FilePath
 	origContent := buf.Content()
-	a.startBgJob("format", "Format "+path.Base(filePath), "", func(_ context.Context) func() {
+	a.startBgJob("format", "Format "+filepath.Base(filePath), "", func(_ context.Context) func() {
 		res, tool := format.FormatFile(filePath, origContent)
 		return func() {
 			if res.Err != nil {
@@ -111,11 +112,11 @@ func (a *App) DisassembleActiveFile() {
 	content := buf.Content()
 	a.BottomVisible = true
 	a.BottomTab = "output"
-	a.OutputLines = []string{fmt.Sprintf("⚙ Disassembly: %s", path.Base(filePath)), "  Disassembling in background…"}
-	a.startBgJob("disasm", "Disasm "+path.Base(filePath), "output", func(_ context.Context) func() {
+	a.OutputLines = []string{fmt.Sprintf("⚙ Disassembly: %s", filepath.Base(filePath)), "  Disassembling in background…"}
+	a.startBgJob("disasm", "Disasm "+filepath.Base(filePath), "output", func(_ context.Context) func() {
 		lines, summary := analysis.DisassembleNativeFile(filePath, content)
 		return func() {
-			a.OutputLines = append([]string{fmt.Sprintf("⚙ Disassembly: %s", path.Base(filePath))}, lines...)
+			a.OutputLines = append([]string{fmt.Sprintf("⚙ Disassembly: %s", filepath.Base(filePath))}, lines...)
 			a.BottomVisible = true
 			a.BottomTab = "output"
 			a.StatusMsg = summary
@@ -151,7 +152,7 @@ func (a *App) RunActiveTarget(targetName string) {
 		return
 	}
 	args, env := slices.Clone(a.RunArgs), slices.Clone(a.RunEnv)
-	a.withCommand("run", "Run "+path.Base(a.ActiveFile), func(ctx context.Context, root, file, program string) (debugger.Command, error) {
+	a.withCommand("run", "Run "+filepath.Base(a.ActiveFile), func(ctx context.Context, root, file, program string) (debugger.Command, error) {
 		cmd, err := debugger.RunCommand(ctx, root, file, program)
 		return cmd.With(args, env), err
 	}, a.runProgram)
@@ -161,7 +162,7 @@ func (a *App) BuildActiveTarget() {
 	if a.Settings.AutoSaveOnRun && !a.autoSave() {
 		return
 	}
-	a.withCommand("build", "Build "+path.Base(a.ActiveFile), func(ctx context.Context, root, file, _ string) (debugger.Command, error) {
+	a.withCommand("build", "Build "+filepath.Base(a.ActiveFile), func(ctx context.Context, root, file, _ string) (debugger.Command, error) {
 		return debugger.BuildCommand(ctx, root, file)
 	}, "")
 }
@@ -265,7 +266,7 @@ func (a *App) startDebugger(targetName string, attach int) {
 	a.BottomTab = "debugger"
 	a.Focus = "editor"
 
-	a.startBgJob("debug", "Debug "+path.Base(entryFile), "debugger", func(ctx context.Context) func() {
+	a.startBgJob("debug", "Debug "+filepath.Base(entryFile), "debugger", func(ctx context.Context) func() {
 		sess := debugger.Launch(ctx, opts)
 		if ctx.Err() == context.Canceled {
 			if sess != nil {
@@ -313,7 +314,7 @@ func (a *App) startDebugger(targetName string, attach int) {
 				var gone []string
 				for _, at := range sess.Refused {
 					a.dropMark(at.File, at.Line)
-					gone = append(gone, fmt.Sprintf("%s:%d", path.Base(at.File), at.Line))
+					gone = append(gone, fmt.Sprintf("%s:%d", filepath.Base(at.File), at.Line))
 				}
 				if len(gone) > 0 {
 					a.StatusMsg = "Refused: no breakpoint at " + strings.Join(gone, ", ") + ": nothing runs there"
@@ -406,7 +407,7 @@ func (a *App) debugStopped(msg string) {
 	a.StatusMsg = msg
 	if st := a.Debug.CurrentStep(); st != nil && !a.debugStale && !a.Debug.Exited && a.newerThanBuilt(st.FilePath) {
 		a.debugStale = true // said once
-		a.StatusMsg += " — " + path.Base(st.FilePath) + " changed since the program was built: lines may not match until it is debugged anew"
+		a.StatusMsg += " — " + filepath.Base(st.FilePath) + " changed since the program was built: lines may not match until it is debugged anew"
 	}
 	a.showDebugOutput()
 }
@@ -565,16 +566,16 @@ func (a *App) toggleBreakpoint(fp string, line int) {
 	}
 	if _, there := a.Breakpoints[fp][line]; there { // on or off: with what it had
 		a.removeBreakpoint(fp, line)
-		a.StatusMsg = fmt.Sprintf("Removed breakpoint at %s:%d", path.Base(fp), line)
+		a.StatusMsg = fmt.Sprintf("Removed breakpoint at %s:%d", filepath.Base(fp), line)
 		return
 	}
 	a.Breakpoints[fp][line] = true
-	a.StatusMsg = fmt.Sprintf("Set breakpoint ● at %s:%d", path.Base(fp), line)
+	a.StatusMsg = fmt.Sprintf("Set breakpoint ● at %s:%d", filepath.Base(fp), line)
 	if a.debugging() {
 		if err := a.Debug.SyncBreakpoint(fp, line, true, ""); err != nil {
 			// The debugger that runs cannot stop there, so the line is not marked as if it would.
 			a.removeBreakpoint(fp, line)
-			a.StatusMsg = fmt.Sprintf("Refused: no breakpoint at %s:%d: %v", path.Base(fp), line, err)
+			a.StatusMsg = fmt.Sprintf("Refused: no breakpoint at %s:%d: %v", filepath.Base(fp), line, err)
 		}
 	}
 }

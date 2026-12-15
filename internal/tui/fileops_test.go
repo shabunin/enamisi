@@ -106,6 +106,46 @@ func TestMoveFile(t *testing.T) {
 	}
 }
 
+// On a disk that does not tell small letters from capital ones, :mv gives a file or a folder the other
+// spelling of its name, and does not take it for another file that is in the way.
+func TestNamesAreRespelled(t *testing.T) {
+	app, root := fileProject(t, map[string]string{"Notes.txt": "one\n", "Src/A.txt": "a\n"}, "Notes.txt")
+	if _, err := os.Stat(filepath.Join(root, "notes.txt")); err != nil {
+		t.Skip("this disk tells small letters from capital ones")
+	}
+	on := func(dir string) string {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		return strings.Join(names, " ")
+	}
+	buf := app.ActiveBuffer()
+	app.executeExCommand("mv notes.txt")
+	if got := on("."); got != "Src notes.txt" && got != "notes.txt Src" {
+		t.Errorf("on disk: %s: %s", got, app.StatusMsg)
+	}
+	if want := filepath.Join(root, "notes.txt"); app.ActiveBuffer() != buf || app.ActiveFile != want || buf.FilePath != want {
+		t.Errorf("open: %s, %s", app.ActiveFile, buf.FilePath)
+	}
+	app.OpenFile(filepath.Join(root, "Src", "A.txt"))
+	app.executeExCommand("mv Src src")
+	if got := on("."); got != "notes.txt src" {
+		t.Errorf("on disk: %s: %s", got, app.StatusMsg)
+	}
+	if want := filepath.Join(root, "src", "A.txt"); app.ActiveFile != want || !slices.Contains(app.Files, want) {
+		t.Errorf("open: %s, files %v: %s", app.ActiveFile, app.Files, app.StatusMsg)
+	}
+	app.executeExCommand("mv src/a.txt")
+	if want := filepath.Join(root, "src", "a.txt"); on("src") != "a.txt" || app.ActiveFile != want || app.ActiveBuffer().Content() != "a\n" {
+		t.Errorf("on disk: %s, open: %s: %s", on("src"), app.ActiveFile, app.StatusMsg)
+	}
+}
+
 // :rm deletes a file of the project, and nothing else: no folder that has files, nothing
 // outside, no file with unsaved text unasked. The text goes into the local history first. With the last file
 // gone the keyboard still opens another.

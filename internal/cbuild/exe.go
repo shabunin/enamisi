@@ -5,7 +5,7 @@ import (
 	"debug/elf"
 	"debug/macho"
 	"debug/pe"
-	"io/fs"
+	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,7 +40,7 @@ func openExe(path string) (debugInfo func() (*dwarf.Data, error), closeFile func
 // executables returns the programs in a directory and the ones in it.
 func executables(dir string) []string {
 	var out []string
-	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(path string, d iofs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

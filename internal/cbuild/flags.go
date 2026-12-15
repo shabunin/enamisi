@@ -6,10 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // command is how one file is compiled.
@@ -185,8 +188,11 @@ func meaningful(args []string, dir string) []string {
 	return out
 }
 
-// SplitWords splits a command line as the shell does, but expands nothing.
-func SplitWords(s string) []string {
+// SplitWords splits a command line as the shell does, but expands nothing. On Windows a backslash is
+// a part of a name, as the programs there read it, unless a double quote comes after it.
+func SplitWords(s string) []string { return splitWords(s, runtime.GOOS == "windows") }
+
+func splitWords(s string, windows bool) []string {
 	var out []string
 	var word strings.Builder
 	in := false
@@ -196,6 +202,21 @@ func SplitWords(s string) []string {
 		switch {
 		case quote == '\'' && c != '\'':
 			word.WriteByte(c)
+		case windows && c == '\\':
+			n := 1
+			for i+n < len(s) && s[i+n] == '\\' {
+				n++
+			}
+			i, in = i+n-1, true
+			if i+1 == len(s) || s[i+1] != '"' {
+				word.WriteString(strings.Repeat(`\`, n))
+				break
+			}
+			word.WriteString(strings.Repeat(`\`, n/2))
+			if n%2 == 1 {
+				i++
+				word.WriteByte('"')
+			}
 		case quote == '"' && c == '\\' && i+1 < len(s):
 			switch next := s[i+1]; next {
 			case '"', '\\', '$', '`', '\n':
@@ -232,7 +253,7 @@ func SplitWords(s string) []string {
 }
 
 var (
-	reCompiler = regexp.MustCompile(`(^|[-/])(cc|gcc|clang|c99|c11|tcc)(-[0-9.]+)?$`)
+	reCompiler = regexp.MustCompile(`(^|[-/\\])(cc|gcc|clang|c99|c11|tcc)(-[0-9.]+)?(\.exe)?$`)
 	reEnter    = regexp.MustCompile(`^.*\[?\d*\]?: Entering directory '(.*)'$`)
 )
 
@@ -246,7 +267,7 @@ func (p Project) LearnFlags(ctx context.Context, files []string) {
 	argv := []string{bin, "-nkw"}
 	for _, f := range files {
 		if rel, err := filepath.Rel(p.Dir, f); err == nil && filepath.Ext(f) == ".c" {
-			argv = append(argv, "-W", rel)
+			argv = append(argv, "-W", filepath.ToSlash(rel))
 		}
 	}
 	out, _ := output(ctx, p.Dir, argv...)
@@ -264,7 +285,7 @@ func commandsIn(out, dir string) []command {
 	stack := []string{dir}
 	for _, ln := range strings.Split(strings.ReplaceAll(out, "\\\n", " "), "\n") {
 		if m := reEnter.FindStringSubmatch(ln); m != nil {
-			stack = append(stack, m[1])
+			stack = append(stack, fs.Native(m[1]))
 			continue
 		}
 		if strings.Contains(ln, ": Leaving directory '") && len(stack) > 1 {

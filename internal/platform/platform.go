@@ -65,15 +65,20 @@ func ResolveTool(name string) string {
 	}
 	toolMu.RUnlock()
 
-	found := resolveSingleTool(name)
+	found := ""
+	if name == "python3" && runtime.GOOS == "windows" {
+		found = resolveWindowsPython()
+	} else {
+		found = resolveSingleTool(name)
+	}
 	// Cross-OS fallbacks when primary name isn't present
 	if found == "" {
 		switch name {
-		case "python3":
-			if runtime.GOOS == "windows" {
-				if p := resolveSingleTool("python"); p != "" && isPython3Binary(p) {
-					found = p
-				}
+		case "cc":
+			found, _ = ResolveCCompiler()
+		case "make":
+			if runtime.GOOS == "windows" { // as MinGW calls GNU make
+				found = resolveSingleTool("mingw32-make")
 			}
 		case "gcc":
 			if runtime.GOOS == "darwin" || runtime.GOOS == "freebsd" {
@@ -141,14 +146,48 @@ func goBinDirs() []string {
 	return dirs
 }
 
-func isPython3Binary(bin string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--version").CombinedOutput()
-	if err != nil {
-		return false
+// resolveWindowsPython finds Python 3 on Windows, where it is mostly called python, or is known to
+// its launcher py only. Windows itself has a python and a python3 that open the Microsoft Store.
+func resolveWindowsPython() string {
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		for _, name := range []string{"python3", "python"} {
+			if bin, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+				if p := pythonOf(bin); p != "" {
+					return p
+				}
+			}
+		}
 	}
-	return strings.Contains(string(out), "Python 3.")
+	if py := resolveSingleTool("py"); py != "" {
+		return pythonOf(py, "-3")
+	}
+	return ""
+}
+
+// pythonOf returns the interpreter that a program called python or py starts, which may not be that
+// program itself, or "" if it is not Python 3.
+func pythonOf(bin string, args ...string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := Background(ctx, bin, append(args, "-I", "-X", "utf8", "-c", "import sys; print(sys.executable if sys.version_info[0] == 3 else '')")...)
+	cmd.Env = append(os.Environ(), "PYTHON_MANAGER_AUTOMATIC_INSTALL=false") // py is asked, and is to install nothing
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	p := strings.TrimSpace(string(out))
+	if st, err := os.Stat(p); err != nil || st.IsDir() {
+		return ""
+	}
+	return filepath.Clean(p)
+}
+
+// Background is exec.CommandContext for a program that does something for the editor, and has no
+// business with the terminal that the editor is in.
+func Background(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	HideConsole(cmd)
+	return cmd
 }
 
 // ResolveCCompiler returns the real C compiler binary (gcc, clang, or cc) and its short label.
@@ -165,7 +204,10 @@ func ResolveCCompiler() (string, string) {
 	return "", ""
 }
 
-var isGCC sync.Map // by path of the compiler
+var (
+	isGCC        sync.Map // by path of the compiler
+	forMicrosoft sync.Map // likewise
+)
 
 // IsGCC reports whether a compiler is GCC, which counts columns as they are displayed, with tabs of
 // 8, unless it is told not to.
@@ -175,9 +217,28 @@ func IsGCC(compiler string) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, compiler, "--version").Output()
+	out, _ := Background(ctx, compiler, "--version").Output()
 	yes := strings.Contains(string(out), "Free Software Foundation")
 	isGCC.Store(compiler, yes)
+	return yes
+}
+
+// ForMicrosoft reports whether the programs of a compiler use Microsoft's C library and linker, as
+// those of clang do on Windows if it is not a part of MinGW.
+func ForMicrosoft(compiler string) bool {
+	if runtime.GOOS != "windows" || compiler == "" {
+		return false
+	}
+	if v, ok := forMicrosoft.Load(compiler); ok {
+		return v.(bool)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := Background(ctx, compiler, "-dumpmachine").Output()
+	yes := strings.Contains(string(out), "msvc")
+	if err == nil {
+		forMicrosoft.Store(compiler, yes)
+	}
 	return yes
 }
 
@@ -194,7 +255,7 @@ func GoRootSrcDir() string {
 	found := ""
 	if goBin := ResolveExactTool("go"); goBin != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		out, err := exec.CommandContext(ctx, goBin, "env", "GOROOT").Output()
+		out, err := Background(ctx, goBin, "env", "GOROOT").Output()
 		cancel()
 		if err == nil {
 			src := filepath.Join(strings.TrimSpace(string(out)), "src")
@@ -249,7 +310,7 @@ func SystemCIncludeDirs() []string {
 func probeCompilerIncludes(ccBin string) []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ccBin, "-E", "-Wp,-v", "-xc", os.DevNull)
+	cmd := Background(ctx, ccBin, "-E", "-Wp,-v", "-xc", os.DevNull)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -287,6 +348,9 @@ func InstallHint() string {
 	}
 }
 
+// programLabel is what a program is called, wherever it is and whatever the system adds to its name.
+func programLabel(bin string) string { return strings.TrimSuffix(filepath.Base(bin), ExeSuffix()) }
+
 // ToolVersion runs `<bin> <args...>` and returns the first clean line of version output.
 func ToolVersion(bin string, args ...string) string {
 	if bin == "" {
@@ -294,7 +358,11 @@ func ToolVersion(bin string, args ...string) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+	cmd := Background(ctx, bin, args...)
+	if programLabel(bin) == "lldb" {
+		AddPython(cmd)
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil && len(out) == 0 {
 		return ""
 	}
@@ -307,5 +375,5 @@ func ToolVersion(bin string, args ...string) string {
 			return ln
 		}
 	}
-	return fmt.Sprintf("installed (%s)", filepath.Base(bin))
+	return fmt.Sprintf("installed (%s)", programLabel(bin))
 }

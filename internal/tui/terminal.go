@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/shabunin/enamisi/internal/debugger"
 	"github.com/shabunin/enamisi/internal/platform"
 	"github.com/shabunin/enamisi/internal/term"
 )
@@ -39,16 +40,12 @@ const keyLeaveTerminal = "\x1c"
 // sendLeaveKeyWithin is how soon a second Ctrl+\ must follow to reach the program instead.
 const sendLeaveKeyWithin = 400 * time.Millisecond
 
-// startPane runs argv on a new pseudo-terminal of the size the bottom panel has.
-func (a *App) startPane(argv []string, dir string, run bool) *termPane {
-	return a.startPaneWith(argv, dir, nil, run)
-}
-
-// startPaneWith starts a program in a pane, with env added to its environment.
-func (a *App) startPaneWith(argv []string, dir string, env []string, run bool) *termPane {
+// startPane runs a command on a new pseudo-terminal of the size the bottom panel has, and the others
+// after it, with env added to their environment.
+func (a *App) startPane(argvs [][]string, dir string, env []string, run bool) *termPane {
 	p := &termPane{run: run}
 	o := a.paneOptions(p)
-	o.Argv, o.Dir, o.Env = argv, dir, env
+	o.Argv, o.Then, o.Dir, o.Env, o.Shell = argvs[0], argvs[1:], dir, env, !run
 	p.sess, p.err = term.Start(o)
 	return p
 }
@@ -73,20 +70,20 @@ func (a *App) paneOptions(p *termPane) term.Options {
 	}
 }
 
-// openDebugTerminal makes the terminal, in the Output tab, for a program that is to be debugged.
-func (a *App) openDebugTerminal() (path string) {
+// openDebugTerminal makes the terminal, in the Output tab, for a program that is to be debugged. It
+// returns nil if there can be none.
+func (a *App) openDebugTerminal() debugger.Terminal {
 	a.closePane(a.debugPane)
 	a.debugPane = nil
 	if !term.Supported() {
-		return ""
+		return nil
 	}
 	p := &termPane{run: true}
-	p.sess, path, p.err = term.Open(a.paneOptions(p))
-	if p.err != nil {
-		return ""
+	if p.sess, p.err = term.Open(a.paneOptions(p)); p.err != nil {
+		return nil
 	}
 	a.debugPane = p
-	return path
+	return p.sess
 }
 
 func (a *App) closeDebugger() {
@@ -173,7 +170,7 @@ func (a *App) ensureTerminal() {
 
 func (a *App) startTerminal() {
 	a.closePane(a.shellPane)
-	a.shellPane = a.startPane([]string{a.terminalShell()}, a.ProjectRoot, false)
+	a.shellPane = a.startPane([][]string{{a.terminalShell()}}, a.ProjectRoot, nil, false)
 }
 
 func (a *App) closePane(p *termPane) {

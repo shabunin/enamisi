@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ var pythonDriver string
 type pythonBackend struct {
 	cmd     *exec.Cmd
 	conn    net.Conn
+	pause   net.Conn // what is written there pauses the program, where there is no signal for that
 	scanner *bufio.Scanner
 	output  *lockedBuffer // of the program, unless it has a terminal
 	exited  chan struct{}
@@ -162,21 +164,15 @@ func startPythonSession(ctx context.Context, o Options) (DebugBackend, DebugStep
 	cmd.Dir = o.dir()
 	cmd.Env = append(programEnv(o), "ENAMISI_PY_DEBUG_SETUP="+string(setup))
 	p := &pythonBackend{cmd: cmd, output: &lockedBuffer{}, exited: make(chan struct{})}
-	if o.TTY != "" {
-		tty, err := os.OpenFile(o.TTY, os.O_RDWR, 0)
-		if err != nil {
-			return fail(err)
-		}
-		err = platform.StartOnPTY(cmd, tty)
-		tty.Close()
-		if err != nil {
-			return fail(err)
-		}
+	if o.TTY != nil {
+		err = o.TTY.Start(cmd)
 	} else {
 		cmd.Stdout, cmd.Stderr = p.output, p.output
-		if err := cmd.Start(); err != nil {
-			return fail(err)
-		}
+		platform.HideConsole(cmd)
+		err = cmd.Start()
+	}
+	if err != nil {
+		return fail(err)
 	}
 	go func() {
 		_ = cmd.Wait()
@@ -186,7 +182,7 @@ func startPythonSession(ctx context.Context, o Options) (DebugBackend, DebugStep
 	defer context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })()
 
 	_ = listener.(*net.TCPListener).SetDeadline(time.Now().Add(startTimeout))
-	for p.conn == nil {
+	for p.conn == nil || p.pause == nil && runtime.GOOS == "windows" {
 		conn, err := listener.Accept()
 		if err != nil {
 			p.Close()
@@ -194,10 +190,13 @@ func startPythonSession(ctx context.Context, o Options) (DebugBackend, DebugStep
 		}
 		sc := bufio.NewScanner(conn)
 		sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
-		if sc.Scan() && sc.Text() == secret {
-			p.conn, p.scanner = conn, sc
-		} else {
+		switch {
+		case !sc.Scan() || sc.Text() != secret:
 			conn.Close()
+		case p.conn == nil:
+			p.conn, p.scanner = conn, sc
+		default:
+			p.pause = conn
 		}
 	}
 	st, out, exited, err := p.waitForStop()
@@ -348,6 +347,10 @@ func (p *pythonBackend) ExecConsole(rawCmd string, frameIdx int) ([]string, *Deb
 }
 
 func (p *pythonBackend) Interrupt() error {
+	if p.pause != nil {
+		_, err := p.pause.Write([]byte{0})
+		return err
+	}
 	return p.cmd.Process.Signal(os.Interrupt)
 }
 
@@ -360,7 +363,9 @@ func (p *pythonBackend) Close() {
 	}
 	_ = p.cmd.Process.Kill()
 	<-p.exited
-	if p.conn != nil {
-		p.conn.Close()
+	for _, conn := range []net.Conn{p.conn, p.pause} {
+		if conn != nil {
+			conn.Close()
+		}
 	}
 }

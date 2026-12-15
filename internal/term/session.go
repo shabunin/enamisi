@@ -1,12 +1,14 @@
 package term
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,8 +21,10 @@ import (
 // Options says what to run and where. Callbacks are called from other goroutines.
 type Options struct {
 	Argv       []string
+	Then       [][]string // what to run after it, on Windows, each once the one before has succeeded
 	Dir        string
 	Env        []string // added to the IDE's own environment
+	Shell      bool     // an interactive shell: the programs with windows that it started outlive it
 	Cols, Rows int
 	Scrollback int
 
@@ -33,12 +37,11 @@ type Options struct {
 // Session is a program running on a pseudo-terminal.
 type Session struct {
 	opts    Options
-	cmd     *exec.Cmd // nil if something else runs the program
-	pty     *os.File
-	slave   *os.File // kept open for programs run by something else
+	pty     *platform.PTY
 	started time.Time
 
 	mu      sync.Mutex
+	cmd     *exec.Cmd // that runs, or ran last; nil if something else runs the program
 	screen  *Screen
 	copies  []string // clipboard contents set during the current write
 	notices []string // desktop notifications sent during the current write
@@ -56,47 +59,75 @@ type Session struct {
 const hangupGrace = 2 * time.Second
 
 // Supported reports whether sessions can be started on this platform.
-func Supported() bool { return platform.PTYSupported }
+func Supported() bool { return platform.PTYSupported() }
 
 // Start runs a program on a new pseudo-terminal.
 func Start(o Options) (*Session, error) {
 	if len(o.Argv) == 0 {
 		return nil, errors.New("no command to run")
 	}
-	s, slave, err := open(o)
+	s, err := open(o)
 	if err != nil {
 		return nil, err
 	}
-	defer slave.Close()
-	s.cmd = exec.Command(o.Argv[0], o.Argv[1:]...)
-	s.cmd.Dir = o.Dir
-	s.cmd.Env = append(Environ(), o.Env...)
-	if err := platform.StartOnPTY(s.cmd, slave); err != nil {
+	if err := s.run(o.Argv); err != nil {
 		s.pty.Close()
+		return nil, err
+	}
+	if len(o.Then) == 0 {
+		s.pty.Release()
+	}
+	s.begin()
+	return s, nil
+}
+
+// run starts a command of the session.
+func (s *Session) run(argv []string) error {
+	cmd := platform.Command(context.Background(), argv)
+	cmd.Dir = s.opts.Dir
+	cmd.Env = append(Environ(), s.opts.Env...)
+	if err := s.pty.Start(cmd); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cmd = cmd
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Session) command() *exec.Cmd {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cmd
+}
+
+// Open makes a pseudo-terminal for a program that something else starts, such as a debugger. The
+// session ends with Release or Close.
+func Open(o Options) (*Session, error) {
+	s, err := open(o)
+	if err != nil {
 		return nil, err
 	}
 	s.begin()
 	return s, nil
 }
 
-// Open makes a pseudo-terminal for a program that something else starts, such as a debugger. It
-// returns the path of the device. The session ends with Release or Close.
-func Open(o Options) (s *Session, path string, err error) {
-	s, slave, err := open(o)
-	if err != nil {
-		return nil, "", err
-	}
-	s.slave = slave
-	s.begin()
-	return s, slave.Name(), nil
-}
+// Path is the name of the device of a terminal made with Open, for a debugger to start its program
+// on. On Windows terminals have none, and what is to be on one must be started with Start.
+func (s *Session) Path() string { return s.pty.Path() }
 
-func open(o Options) (*Session, *os.File, error) {
-	master, slave, err := platform.OpenPTY()
+// Start starts a program on a terminal made with Open. Its standard input, output and error are the
+// terminal; on Windows they may be set to files before.
+func (s *Session) Start(cmd *exec.Cmd) error { return s.pty.Start(cmd) }
+
+func open(o Options) (*Session, error) {
+	screen := newScreen(o.Cols, o.Rows, o.Scrollback)
+	screen.redrawn = runtime.GOOS == "windows"
+	pty, err := platform.OpenPTY(screen.cols, screen.rows)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	s := &Session{opts: o, pty: master, screen: newScreen(o.Cols, o.Rows, o.Scrollback), done: make(chan struct{}), released: make(chan struct{}), started: time.Now()}
+	s := &Session{opts: o, pty: pty, screen: screen, done: make(chan struct{}), released: make(chan struct{}), started: time.Now()}
 	s.screen.clipboard = func(payload string) {
 		if b, err := base64.StdEncoding.DecodeString(payload); err == nil && len(b) > 0 {
 			s.copies = append(s.copies, string(b))
@@ -107,14 +138,13 @@ func open(o Options) (*Session, *os.File, error) {
 			s.notices = append(s.notices, text)
 		}
 	}
-	_ = platform.SetPTYSize(master, s.screen.cols, s.screen.rows)
-	return s, slave, nil
+	return s, nil
 }
 
 func (s *Session) begin() {
 	s.input.init()
 	go s.writeLoop()
-	go s.run()
+	go s.follow()
 }
 
 // Environ is the IDE's environment without what describes the terminal the IDE itself runs in.
@@ -124,8 +154,8 @@ func Environ() []string {
 		k, _, _ := strings.Cut(kv, "=")
 		switch {
 		case k == "TERM", k == "COLORTERM", k == "LINES", k == "COLUMNS", k == "STY", k == "WINDOWID",
-			k == "VTE_VERSION", strings.HasPrefix(k, "TMUX"), strings.HasPrefix(k, "TERM_PROGRAM"),
-			strings.HasPrefix(k, "KITTY_"), strings.HasPrefix(k, "ALACRITTY_"), strings.HasPrefix(k, "WEZTERM_"), strings.HasPrefix(k, "KONSOLE_"):
+			k == "VTE_VERSION", k == "WT_SESSION", k == "WT_PROFILE_ID", strings.HasPrefix(k, "TMUX"), strings.HasPrefix(k, "TERM_PROGRAM"),
+			strings.HasPrefix(k, "KITTY_"), strings.HasPrefix(k, "ALACRITTY_"), strings.HasPrefix(k, "WEZTERM_"), strings.HasPrefix(k, "KONSOLE_"), strings.HasPrefix(k, "ConEmu"):
 		default:
 			env = append(env, kv)
 		}
@@ -133,8 +163,8 @@ func Environ() []string {
 	return append(env, "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=enamisi")
 }
 
-// run reads the program's output until it ends.
-func (s *Session) run() {
+// follow reads the program's output until it ends.
+func (s *Session) follow() {
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
@@ -170,17 +200,21 @@ func (s *Session) run() {
 		}
 	}()
 	var err error
-	if s.cmd != nil {
-		err = s.cmd.Wait()
+	if cmd := s.command(); cmd != nil {
+		err = cmd.Wait()
+		for _, argv := range s.opts.Then {
+			if err != nil || s.closing.Load() {
+				break
+			}
+			if err = s.run(argv); err == nil {
+				err = s.command().Wait()
+			}
+		}
 	} else {
 		<-s.released
-		s.slave.Close()
 	}
-	// Read what is left of the output. A background program may hold the terminal open forever.
-	select {
-	case <-read:
-	case <-time.After(300 * time.Millisecond):
-	}
+	s.pty.Release()
+	s.pty.Drain(read) // what is left of the output
 	s.input.close()
 	s.pty.Close()
 	<-read
@@ -285,7 +319,7 @@ func (s *Session) Resize(cols, rows int) {
 	}
 	s.mu.Unlock()
 	if changed && !s.Exited() {
-		_ = platform.SetPTYSize(s.pty, max(1, cols), max(1, rows))
+		_ = s.pty.Resize(max(1, cols), max(1, rows))
 	}
 }
 
@@ -345,23 +379,19 @@ func (s *Session) Foreground() (pgid int, other bool) {
 	if s.Exited() {
 		return 0, false
 	}
-	pgid = platform.PTYForeground(s.pty)
-	return pgid, pgid != 0 && (s.cmd == nil || pgid != s.cmd.Process.Pid)
+	pgid, cmd := s.pty.Foreground(), s.command()
+	return pgid, pgid != 0 && (cmd == nil || pgid != cmd.Process.Pid)
 }
 
 // ReadsKeys reports whether the program in the foreground handles single keys, as editors do.
 func (s *Session) ReadsKeys() bool {
-	return !s.Exited() && (s.State().AltScreen || platform.PTYRaw(s.pty))
+	return !s.Exited() && (s.State().AltScreen || s.pty.Raw())
 }
 
 // Interrupt asks the program in the foreground to stop.
 func (s *Session) Interrupt(force bool) {
-	if pgid, _ := s.Foreground(); pgid != 0 {
-		sig := syscall.SIGINT
-		if force {
-			sig = syscall.SIGTERM
-		}
-		platform.SignalGroup(pgid, sig)
+	if !s.Exited() && !s.pty.Interrupt(force, s.opts.Shell) {
+		s.Send("\x03") // the terminal makes a signal of it
 	}
 }
 
@@ -388,7 +418,7 @@ func (s *Session) ExitText() string {
 		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 			return "killed: " + ws.Signal().String()
 		}
-		return fmt.Sprintf("exit status %d", exit.ExitCode())
+		return platform.ExitText(exit.ExitCode())
 	}
 	if s.err != nil {
 		return s.err.Error()
@@ -401,24 +431,17 @@ func (s *Session) Close() {
 	if s.Exited() || !s.closing.CompareAndSwap(false, true) {
 		return
 	}
-	if s.cmd == nil {
+	cmd := s.command()
+	if cmd == nil {
 		s.Release()
 		return
 	}
-	pid := s.cmd.Process.Pid
-	fg := platform.PTYForeground(s.pty)
-	platform.SignalGroup(pid, syscall.SIGHUP)
-	if fg != pid {
-		platform.SignalGroup(fg, syscall.SIGHUP)
-	}
+	stop := s.pty.HangUp(cmd.Process.Pid, s.opts.Shell)
 	go func() {
 		select {
 		case <-s.done:
 		case <-time.After(hangupGrace):
-			platform.SignalGroup(pid, syscall.SIGKILL)
-			if fg != pid {
-				platform.SignalGroup(fg, syscall.SIGKILL)
-			}
+			stop()
 		}
 	}()
 }

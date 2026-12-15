@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -67,8 +66,8 @@ func (a *App) loadProjectState() {
 	}
 	for _, bp := range st.Breakpoints {
 		file := bp.File
-		if !path.IsAbs(file) {
-			file = path.Join(a.ProjectRoot, file)
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(a.ProjectRoot, file)
 		}
 		if bp.Line > 0 && a.FS.Exists(file) {
 			a.setMark(file, bp.Line, !bp.Off, bp.Cond, bp.Log)
@@ -81,7 +80,7 @@ func (a *App) loadProjectState() {
 func (a *App) projectStateJSON() []byte {
 	st := projectState{Watches: a.Watches, Args: a.RunArgs, Env: a.RunEnv, Catch: a.CatchRaised}
 	for _, bp := range a.breakpointList() {
-		file := strings.TrimPrefix(bp.File, a.ProjectRoot+"/")
+		file := a.relPath(bp.File)
 		st.Breakpoints = append(st.Breakpoints, savedBreakpoint{File: file, Line: bp.Line, Off: !bp.On, Cond: bp.Cond, Log: bp.Log})
 	}
 	data, _ := json.MarshalIndent(st, "", "  ")
@@ -200,21 +199,21 @@ func (a *App) RemoveAllBreakpoints() {
 func (a *App) MuteBreakpoint(file string, line int) {
 	on, there := a.Breakpoints[file][line]
 	if !there {
-		a.StatusMsg = fmt.Sprintf("No breakpoint at %s:%d", path.Base(file), line)
+		a.StatusMsg = fmt.Sprintf("No breakpoint at %s:%d", filepath.Base(file), line)
 		return
 	}
 	a.Breakpoints[file][line] = !on
 	if a.debugging() {
 		if err := a.Debug.MuteBreakpoint(file, line, on); err != nil && !on {
 			a.Breakpoints[file][line] = false
-			a.StatusMsg = fmt.Sprintf("Refused: no breakpoint at %s:%d: %v", path.Base(file), line, err)
+			a.StatusMsg = fmt.Sprintf("Refused: no breakpoint at %s:%d: %v", filepath.Base(file), line, err)
 			return
 		}
 	}
 	if on {
-		a.StatusMsg = fmt.Sprintf("Breakpoint ○ at %s:%d is off: the program does not stop there", path.Base(file), line)
+		a.StatusMsg = fmt.Sprintf("Breakpoint ○ at %s:%d is off: the program does not stop there", filepath.Base(file), line)
 	} else {
-		a.StatusMsg = fmt.Sprintf("Breakpoint ● at %s:%d is on again", path.Base(file), line)
+		a.StatusMsg = fmt.Sprintf("Breakpoint ● at %s:%d is on again", filepath.Base(file), line)
 	}
 }
 
@@ -236,7 +235,7 @@ func (a *App) SetLogpoint(file string, line int, message string) {
 		if a.debugging() {
 			a.Debug.SetLogpoint(file, line, "")
 		}
-		a.StatusMsg = fmt.Sprintf("Breakpoint ● at %s:%d stops the program again", path.Base(file), line)
+		a.StatusMsg = fmt.Sprintf("Breakpoint ● at %s:%d stops the program again", filepath.Base(file), line)
 		return
 	}
 	if !there {
@@ -246,14 +245,14 @@ func (a *App) SetLogpoint(file string, line int, message string) {
 		if !there || !on {
 			if err := a.Debug.SyncBreakpoint(file, line, true, a.BreakpointConds[file][line]); err != nil {
 				_ = a.Debug.SyncBreakpoint(file, line, false, "")
-				a.StatusMsg = fmt.Sprintf("Refused: no breakpoint at %s:%d: %v", path.Base(file), line, err)
+				a.StatusMsg = fmt.Sprintf("Refused: no breakpoint at %s:%d: %v", filepath.Base(file), line, err)
 				return
 			}
 		}
 		a.Debug.SetLogpoint(file, line, message)
 	}
 	a.setMark(file, line, true, a.BreakpointConds[file][line], message)
-	a.StatusMsg = fmt.Sprintf("Breakpoint ◇ at %s:%d tells `%s` and does not stop", path.Base(file), line, message)
+	a.StatusMsg = fmt.Sprintf("Breakpoint ◇ at %s:%d tells `%s` and does not stop", filepath.Base(file), line, message)
 }
 
 // followEdits moves the breakpoints of the files whose lines changed since they were last looked at.
@@ -344,7 +343,7 @@ func (a *App) handleBreakpointsKey(raw string) {
 	case "d", "x":
 		if bp != nil {
 			a.removeBreakpoint(bp.File, bp.Line)
-			a.StatusMsg = fmt.Sprintf("Removed breakpoint at %s:%d", path.Base(bp.File), bp.Line)
+			a.StatusMsg = fmt.Sprintf("Removed breakpoint at %s:%d", filepath.Base(bp.File), bp.Line)
 		}
 	case "D":
 		a.RemoveAllBreakpoints()
@@ -358,7 +357,7 @@ func (a *App) handleBreakpointsKey(raw string) {
 				buf.EnsureVisible(a.editorViewportHeight())
 				a.syncActiveWindowFromBuffer()
 			}
-			a.StatusMsg = fmt.Sprintf("Breakpoint at %s:%d", path.Base(bp.File), bp.Line)
+			a.StatusMsg = fmt.Sprintf("Breakpoint at %s:%d", filepath.Base(bp.File), bp.Line)
 		}
 	}
 }
@@ -397,7 +396,7 @@ func (a *App) renderBreakpointsOverlay() string {
 		for i := start; i < len(list) && len(rows) < maxList; i++ {
 			bp := list[i]
 			styledMark, plainMark := breakpointMark(bp.On, bp.Cond, bp.Log)
-			where := fmt.Sprintf("%s:%d", strings.TrimPrefix(bp.File, a.ProjectRoot+"/"), bp.Line)
+			where := fmt.Sprintf("%s:%d", a.relPath(bp.File), bp.Line)
 			what := strings.TrimSpace(a.lineText(bp.File, bp.Line))
 			switch {
 			case bp.Log != "" && bp.Cond != "":
