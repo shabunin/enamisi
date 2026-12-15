@@ -122,6 +122,7 @@ func (a *App) startBgJob(kind, label, bottomTab string, work func(ctx context.Co
 				if apply != nil {
 					apply()
 				}
+				a.noticeOfJob(removed)
 			}
 			a.Render()
 		})

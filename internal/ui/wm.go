@@ -189,6 +189,26 @@ func (t *WMTree) Leaves() []*WMNode {
 	return out
 }
 
+// HasLeaf tells whether the tree has a pane, without making the list of them.
+func (t *WMTree) HasLeaf() bool {
+	return hasLeaf(t.Root)
+}
+
+func hasLeaf(n *WMNode) bool {
+	if n == nil {
+		return false
+	}
+	if n.Leaf() {
+		return true
+	}
+	for _, c := range n.Nodes {
+		if hasLeaf(c) {
+			return true
+		}
+	}
+	return false
+}
+
 func (t *WMTree) walkAll(n *WMNode, fn func(*WMNode)) {
 	if n == nil {
 		return

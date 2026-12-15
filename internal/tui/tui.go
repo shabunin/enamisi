@@ -219,7 +219,11 @@ type App struct {
 	tipTitle        string        // what the keys of a tip go on from (keyhelp.go)
 	tipKeys         hintList      // the keys a message tells, in a popup till the next key
 	tipSeq          int           // how many tips were given: a key hides those given before it
-	AutoStartShell  bool          // start the shell as soon as the Terminal tab shows
+	notices         []*notice     // what is done that ran by itself, at the top right (notify.go)
+	noticeSeq       int
+	noticeRects     []ui.Rect  // where the notices are drawn
+	jobOutcome      jobOutcome // how the job that finished last went, as what finished it knows
+	AutoStartShell  bool       // start the shell as soon as the Terminal tab shows
 	OutputLines     []string
 
 	// Persistent user & project settings + :settings modal state
@@ -446,7 +450,7 @@ func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath 
 		TestReports:         make(map[testrunner.TestMode]*testrunner.SuiteReport),
 		ProfileMode:         testrunner.ProfCPU,
 		FlameProfiles:       make(map[testrunner.ProfileMode]*testrunner.FlameProfile),
-		OutputLines:         []string{fmt.Sprintf("CharmIDE ready (%s) · run :doctor to check toolchains.", platform.HostSummary())},
+		OutputLines:         []string{fmt.Sprintf("CharmIDE ready (%s)", platform.HostSummary())},
 		Events:              make(chan func(), 256),
 		StartedAt:           time.Now(),
 		EditorWins:          make(map[int]*EditorWindow),

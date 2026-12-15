@@ -270,6 +270,19 @@ A message that has a key to go on with tells it the same way: "Recording @a" wit
 popup lasts until the next key, and `F1` hides it at once. Only the jump hints of `f` are told in
 the status bar, where they cover none of their labels.
 
+A panel with nothing in it yet tells its keys the same way: the Terminal before its shell starts
+(`Enter`), the Debugger before debugging (`Space d`), Git outside a repository (`I`). A workspace
+where nothing is open tells the keys that open something for as long as it is empty.
+
+### Notices
+
+When something that ran by itself is done — a build, a program, tests, a profile, slow Git — a
+notice says so at the top right: green when it went well, red when it did not. Its button goes
+to what it did: Output, Tests, the Profiler, Git, or Problems when the compiler found errors.
+`f` gives the button a hint, as it gives every button, so the keys of the hint follow it; `×`
+closes it. A notice goes away by itself after 10 seconds, 20 if something failed; at most three
+are shown.
+
 ### Your own shortcuts
 
 Every key can be given another, or taken away, in `~/.config/charm-ide/keys.json` (beside

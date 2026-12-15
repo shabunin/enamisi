@@ -546,6 +546,16 @@ func (a *App) executeHitbox(hb Hitbox) {
 	switch hb.Kind {
 	case "modal-body":
 		return
+	case "notice", "notice-body":
+		if id, err := strconv.Atoi(hb.Payload); err == nil {
+			a.followNotice(id)
+		}
+		return
+	case "notice-close":
+		if id, err := strconv.Atoi(hb.Payload); err == nil {
+			a.dropNotice(id)
+		}
+		return
 	case "modal-close":
 		a.Overlay = OverlayNone
 		a.SettingsFiltering = false

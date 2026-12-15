@@ -56,8 +56,10 @@ var gitKeys = hintList{
 var bottomKeys = map[string]hintList{
 	"problems": {{Key: "j/k", Label: "Move"}, {Key: "Enter", Label: "Go There"}, {Key: "o", Label: "Show, Stay Here"}},
 	"tests":    {{Key: "Enter", Label: "Run"}, {Key: "1-5", Label: "Unit Bench Race Fuzz Cover"}, {Key: "j/k", Label: "Scroll"}},
-	"profiler": {{Key: "Enter", Label: "Profile"}, {Key: "1-5", Label: "What Is Profiled"}, {Key: "j/k", Label: "Scroll"}},
-	"output":   {{Key: "j/k", Label: "Scroll"}, {Key: "d/u", Label: "Page Down / Up"}},
+	"profiler": {{Key: "Enter", Label: "Profile"}, {Key: "1-5", Label: "What Is Profiled"}, {Key: "j/k", Label: "Scroll"},
+		{Key: ":flame <kind>", Label: "Profile heap, mutex, goroutine, top"}},
+	"output":   {{Key: "j/k", Label: "Scroll"}, {Key: "d/u", Label: "Page Down / Up"}, {Key: ":doctor", Label: "Check the Toolchains"}},
+	"terminal": {{Key: "Enter", Label: "Start the Shell"}},
 	"debugger": {{Key: "j/k", Label: "Move"}, {Key: "h/l", Label: "Fold / Unfold"}, {Key: "Enter", Label: "Open"},
 		{Key: "m", Label: "Set"}, {Key: "w", Label: "Watch"}, {Key: "W", Label: "Watchpoint"}, {Key: "p", Label: "Print"},
 		{Key: "n/s/o", Label: "Step Over Into Out"}, {Key: "c", Label: "Continue"}, {Key: "1-5", Label: "Views"}, {Key: ">", Label: "Console"}},
@@ -73,6 +75,18 @@ var tasksKeys = hintList{
 	{Key: "q", Label: "Close"}, {Key: "Esc", Label: "Editor"},
 }
 
+// The keys of a panel that has nothing in it yet are those that give it something.
+var (
+	emptyWorkspaceKeys = hintList{
+		{Key: "e", Label: "Editor"}, {Key: "p", Label: "Project"}, {Key: "t", Label: "Terminal"}, {Key: "j", Label: "Tasks"},
+		{Key: "r", Label: "The Usual Layout"}, {Key: "Space l", Label: "Every Panel"}, {Key: ":e <file>", Label: "Open a File"},
+		{Key: "Space w", Label: "Window Mode"}, {Key: "Space", Label: "The Menu of Keys"}, {Key: ":", Label: "Commands"},
+		{Key: "f", Label: "Hints"},
+	}
+	noRepoKeys  = hintList{{Key: "I", Label: "Make a Git Repo Here"}, {Key: "Esc", Label: "Editor"}}
+	noDebugKeys = hintList{{Key: "Space d", Label: "Start Debugging"}, {Key: ":debug", Label: "The Same"}}
+)
+
 var terminalKeys = hintList{{Key: `C-\`, Label: "Back to the Editor"}, {Key: "Space w", Label: "Window Mode, after C-\\"}}
 
 // keysPlace is where the user is, for the keys that are told: "" where none are.
@@ -84,6 +98,8 @@ func (a *App) keysPlace() string {
 		return "window"
 	case a.paneHasKeyboard():
 		return "terminal"
+	case a.Focus == "empty" || (a.WM != nil && a.WMInitialized && !a.WM.HasLeaf()):
+		return "empty"
 	case a.Focus == "git":
 		return "git"
 	case a.Focus == "explorer" || a.Focus == "outline":
@@ -116,6 +132,11 @@ func (a *App) placeKeys(place string) (string, []keyHint) {
 		title, mode, keys = "OUTLINE", "panel", sidebarKeys
 	case "git":
 		title, mode, keys = "GIT", "panel", gitKeys
+		if !a.Git.Status.InRepo {
+			keys = noRepoKeys
+		}
+	case "empty":
+		title, mode, keys = "NOTHING OPEN", a.keyModeOf(false), emptyWorkspaceKeys
 	case "tasks":
 		title, mode, keys = "TASKS", "panel", tasksKeys
 	case "terminal":
@@ -126,7 +147,11 @@ func (a *App) placeKeys(place string) (string, []keyHint) {
 			return "", nil
 		}
 		title, mode = strings.ToUpper(a.panelTitle(tab)), "panel"
-		keys = append(append(hintList{}, bottomKeys[tab]...), bottomCommonKeys...)
+		keys = bottomKeys[tab]
+		if tab == "debugger" && a.Debug == nil {
+			keys = noDebugKeys
+		}
+		keys = append(append(hintList{}, keys...), bottomCommonKeys...)
 	}
 	return a.mergeHints(title+" · F1 hides", keys, nil, mode)
 }
@@ -184,7 +209,7 @@ func (a *App) placeKeysShown() (string, []keyHint) {
 	switch {
 	case place == "" || len(a.tipKeys) > 0:
 		return "", nil
-	case place == "window" || place == "debug":
+	case lastingKeys(place):
 		if a.placeKeysHidden {
 			return "", nil
 		}
@@ -205,7 +230,7 @@ func (a *App) toggleKeys() {
 	case "":
 		a.StatusMsg = "No keys of their own here"
 		a.tip("KEYS", "Space", "The Menu of Keys")
-	case "window", "debug":
+	case "window", "debug", "empty":
 		a.placeKeysHidden = !a.placeKeysHidden
 	default:
 		if a.placeKeysFor == place {
@@ -224,7 +249,7 @@ func (a *App) keysAfterKey(before string, tips int) {
 		a.tipKeys = nil
 	}
 	switch after := a.keysPlace(); {
-	case after != before && after != "window" && after != "debug":
+	case after != before && !lastingKeys(after):
 		a.placeKeysFor = after
 	case after == before:
 		a.placeKeysFor = ""
@@ -236,5 +261,11 @@ func (a *App) placeKeysOn() bool {
 	if a.placeKeysFor != "" || len(a.tipKeys) > 0 {
 		return true
 	}
-	return !a.placeKeysHidden && (a.isWindowMode() || a.isDebugMode())
+	return !a.placeKeysHidden && (a.isWindowMode() || a.isDebugMode() || a.keysPlace() == "empty")
+}
+
+// lastingKeys tells whether the keys of a place are told for as long as the user is there:
+// in window and DEBUG mode, and where nothing is open, which has nothing else to look at.
+func lastingKeys(place string) bool {
+	return place == "window" || place == "debug" || place == "empty"
 }

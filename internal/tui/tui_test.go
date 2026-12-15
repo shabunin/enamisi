@@ -1725,12 +1725,15 @@ func TestNoAutoRunProfilerOrTestsAndCommandHelpShown(t *testing.T) {
 	if len(app.BgJobs) != 0 {
 		t.Fatalf("expected switching to profiler tab not to auto-run profiler, got %d jobs", len(app.BgJobs))
 	}
+	// The commands are told in the popup of its keys (F1), not in the panel.
+	app.HandleKey("\x1bOP")
 	profFrame := tui.StripANSI(app.RenderFrame())
-	for _, want := range []string{":flame", ":flame heap", ":flame mutex"} {
+	for _, want := range []string{":flame <kind>", "heap, mutex"} {
 		if !strings.Contains(profFrame, want) {
-			t.Fatalf("expected profiler tab empty state to show %q command hint", want)
+			t.Fatalf("expected the keys of the profiler to tell %q", want)
 		}
 	}
+	app.HandleKey("\x1bOP")
 
 	// 2. Click tests bottom tab hitbox -> must NOT start any background job
 	var testsTabHB *tui.Hitbox

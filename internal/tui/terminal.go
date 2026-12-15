@@ -434,7 +434,7 @@ func (a *App) renderPane(p *termPane, row, col, width, height int) (body []strin
 	focused := a.Focus == "bottom"
 	switch {
 	case p == nil:
-		return []string{" \x1b[38;5;245mPress Enter to start the shell\x1b[0m"}, ""
+		return []string{" \x1b[38;5;245mThe shell is not started\x1b[0m"}, ""
 	case p.sess == nil:
 		return []string{" \x1b[38;5;203m" + p.err.Error() + "\x1b[0m"}, ""
 	case width < 1 || height < 1:

@@ -517,6 +517,7 @@ func (a *App) RunTestMode(mode testrunner.TestMode, filterName string) {
 			}
 			a.setBottomScrollOffset("tests", 0)
 			a.StatusMsg = label + ": " + rep.Summary()
+			a.jobOutcome = jobOutcome{label: label, failed: !rep.Passed}
 			if mode == testrunner.ModeCover && len(rep.Lines) > 0 {
 				// The line numbers of what was measured say which lines ran, until the file changes.
 				a.Coverage, a.coverLines = rep.Lines, map[string][]string{}

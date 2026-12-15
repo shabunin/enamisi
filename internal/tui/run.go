@@ -91,6 +91,7 @@ func (a *App) finishOutput(plain []string, label, exit string, cmd debugger.Comm
 	a.setBottomScrollOffset("output", len(a.OutputLines)) // the end; drawing clamps it
 	a.StatusMsg = summary
 	a.syncCompilerDiagnosticsFromRun(cmd.Dir, activeFile, plain, ok)
+	a.jobOutcome = jobOutcome{label: label, failed: !ok, problems: !ok && len(a.CompilerDiagnostics) > 0}
 	a.pollDiskChanges()
 	if ok && cmd.Project != nil {
 		a.projectBuilt(cmd, strings.TrimPrefix(label, "Run "))

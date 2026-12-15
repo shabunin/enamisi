@@ -724,7 +724,7 @@ func (a *App) renderEmptyWorkspace(canvas *ui.Canvas, area ui.Rect) {
 	if resetRowY < y+h-1 {
 		a.addHitbox(resetRowY, x+3, x+3+resetW-1, "wm-open", "reset", 0)
 	}
-	resetLine := "  " + resetBadge + "  \x1b[38;5;244me:Edit · p:Files · t:Term · r:Reset\x1b[0m"
+	resetLine := "  " + resetBadge
 
 	body := []string{
 		"",
@@ -732,7 +732,6 @@ func (a *App) renderEmptyWorkspace(canvas *ui.Canvas, area ui.Rect) {
 		btnLine.String(),
 		"",
 		resetLine,
-		"  \x1b[38;5;244mSpace l: every panel · :e file · Space w: window mode\x1b[0m",
 	}
 	for i := 1; i < h-1; i++ {
 		content := ""
@@ -741,7 +740,7 @@ func (a *App) renderEmptyWorkspace(canvas *ui.Canvas, area ui.Rect) {
 		}
 		lines[i] = ui.BoxRow(content, w, th.Accent)
 	}
-	lines[h-1] = ui.BoxBottom(" \x1b[38;5;244mClick a button or press : Cmd\x1b[0m ", w, th.Accent)
+	lines[h-1] = ui.BoxBottom("", w, th.Accent)
 	canvas.Blit(rect, lines, bg)
 }
 

@@ -509,8 +509,7 @@ func (a *App) handleWindowModeKey(raw string) {
 			a.StatusMsg = "No open windows to close"
 		} else if len(a.WM.Leaves()) == 0 {
 			a.ExitWindowMode()
-			a.StatusMsg = "All windows closed — click a button to open one"
-			a.tip("NO WINDOWS", "e", "Editor", "p", "Project", "t", "Terminal", "j", "Tasks", "r", "The Layout Again")
+			a.StatusMsg = "All windows closed"
 		}
 	case "o":
 		a.CloseOtherWindows()

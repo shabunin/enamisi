@@ -122,7 +122,6 @@ func (a *App) NewWorkspace(name string) bool {
 		a.ExitWindowMode()
 	}
 	a.StatusMsg = fmt.Sprintf("Workspace %s of %d (new, empty)", a.workspaceLabel(a.wsIdx), len(a.workspaces))
-	a.tip("WORKSPACE", "Space l", "Open a Panel", ":e <file>", "Open a File")
 	return true
 }
 

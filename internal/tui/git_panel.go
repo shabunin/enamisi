@@ -157,7 +157,7 @@ func (a *App) refreshGitPreview() {
 		a.Git.DiffLines = vcs.GitShowCommit(root, c.Hash)
 	case gitTabStash:
 		if len(a.Git.Stashes) == 0 {
-			a.Git.DiffLines = []string{"(no stashes — click [+Stash] or press z)"}
+			a.Git.DiffLines = []string{"(no stashes)"}
 			return
 		}
 		s := a.Git.Stashes[a.Git.Idx]
@@ -1337,8 +1337,6 @@ func (a *App) renderGitSidebar(r Rect) []string {
 			btn := ui.Badge("⎇ Run git init", ui.VariantSuccess)
 			a.addHitbox(r.Y+row, r.X+2, r.X+2+VisibleWidth(btn)-1, "git-act", "init", 0)
 			writeRow(" " + btn)
-			writeRow("")
-			writeRow(" \x1b[38;5;244mClick button or press I\x1b[0m")
 			if a.Git.LastError != "" {
 				writeRow(" \x1b[38;5;203m" + a.Git.LastError + "\x1b[0m")
 			}

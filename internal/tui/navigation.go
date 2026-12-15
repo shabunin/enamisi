@@ -627,7 +627,7 @@ func (a *App) ActivateVimperator() {
 		if hb.Row < 0 || hb.Row >= a.Rows || hb.ColStart < 0 || hb.ColStart >= a.Cols {
 			continue
 		}
-		if hb.Kind == "modal-body" {
+		if hb.Kind == "modal-body" || hb.Kind == "notice-body" {
 			continue
 		}
 		fullPayload := hb.Kind + "|" + hb.Payload
@@ -666,6 +666,15 @@ func (a *App) ActivateVimperator() {
 		})
 	}
 
+	if len(a.noticeRects) > 0 { // what a notice hides has no hint
+		kept := targets[:0]
+		for _, tg := range targets {
+			if strings.HasPrefix(tg.Payload, "notice") || !a.underNotice(tg.Col, tg.Row) {
+				kept = append(kept, tg)
+			}
+		}
+		targets = kept
+	}
 	a.VimpTargets = vimperator.AssignLabels(targets)
 	a.VimpPrefix = ""
 	a.Overlay = OverlayVimperator

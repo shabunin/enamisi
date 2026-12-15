@@ -100,6 +100,7 @@ func (a *App) composeTiledCanvas() *ui.Canvas {
 	// 4. Bottom Status Bar
 	a.drawDropZone(canvas)
 	canvas.BlitRow(0, a.Rows-1, a.Cols, a.renderStatusBar(), "")
+	a.drawNotices(canvas)
 
 	// 5. The signature of the call being typed, next to the cursor
 	if sig := a.signatureTip(); sig != nil {
@@ -120,6 +121,7 @@ func (a *App) RenderFrame() string {
 
 	var out strings.Builder
 	if a.ZenMode {
+		a.noticeRects = a.noticeRects[:0] // Zen Mode shows no notices
 		a.Layout = ComputeZenLayout(a.Cols, a.Rows)
 		rows := make([]string, a.Rows)
 		for i := range rows {
@@ -907,7 +909,7 @@ func (a *App) renderDebuggerBody(startRow, startCol, width, height int) ([]strin
 	}
 
 	if a.Debug == nil {
-		out = append(out, " \x1b[38;5;245mClick [◆ Debug] or run :debug (Space d) to start debugging.\x1b[0m")
+		out = append(out, " \x1b[38;5;245mNot debugging: ◆ Debug in the header starts it\x1b[0m")
 		return out, ""
 	}
 
@@ -1177,7 +1179,6 @@ func (a *App) renderProfilerBody(startRow, startCol, width, height int) []string
 		}
 	} else if activeProf == nil {
 		out = append(out, fmt.Sprintf(" \x1b[1;38;5;214m%s\x1b[0m \x1b[38;5;245m— %s\x1b[0m", profileModeLabel(a.ProfileMode), profileModeDesc(a.ProfileMode)))
-		out = append(out, " \x1b[38;5;244mCommands:\x1b[0m \x1b[38;5;81m:flame\x1b[0m · \x1b[38;5;81m:flame heap\x1b[0m · \x1b[38;5;81m:flame mutex\x1b[0m · \x1b[38;5;81m:flame goroutine\x1b[0m · \x1b[38;5;81m:flame top\x1b[0m")
 		if height <= 0 {
 			return nil
 		}
@@ -1735,7 +1736,7 @@ func (a *App) renderOverlay() string {
 				// Header tabs & buttons: place color-matched ▲ badge on row 1 unless it would cover a row-1 panel badge.
 				badge = a.formatColorBadge(t.Label, headerHintBgColor(t.Payload), "▲")
 				badgeW := VisibleWidth(badge)
-				if !overlapsRow1(drawCol, drawCol+badgeW-1) {
+				if !overlapsRow1(drawCol, drawCol+badgeW-1) && !a.underNotice(drawCol, 1) && !a.underNotice(drawCol+badgeW-1, 1) {
 					drawRow = 1
 				} else {
 					drawRow = 0
