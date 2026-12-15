@@ -168,7 +168,13 @@ func (a *App) RenderFrame() string {
 	} else if a.Vim != nil && a.Vim.PendingReg {
 		out.WriteString(a.renderVimRegisterHintWindow())
 	}
-	// A tip is shown over a dialog too: one that has just opened may be what it tells of.
+	// The keys of a dialog are shown over it, and so is a tip: a dialog that has just opened
+	// may be what it tells of.
+	if a.Overlay != OverlayNone || a.gitPromptWindowed() {
+		if title, hints := a.placeKeysShown(); len(hints) > 0 {
+			out.WriteString(a.renderKeyHintsIn(title, hints, 8))
+		}
+	}
 	if title, hints := a.tipShown(); len(hints) > 0 {
 		out.WriteString(a.renderKeyHintsIn(title, hints, 8))
 	}
@@ -687,7 +693,7 @@ func (a *App) renderZenStatusBar() string {
 		posInfo = fmt.Sprintf("Ln %d, Col %d", buf.Cursor.Line+1, buf.Cursor.Col+1)
 	}
 	left := " " + modeStr + a.gitZenSummary() + a.renderBgJobsZenStatus() + a.renderDocScanZenStatus() + pendStr + msgStr
-	right := fmt.Sprintf("\x1b[38;5;242m%s  ·  :zen / Space Z to exit\x1b[0m ", posInfo)
+	right := fmt.Sprintf("\x1b[38;5;242m%s  ·  Zen\x1b[0m ", posInfo)
 	rightW := VisibleWidth(right)
 	maxLeft := ed.W - rightW - 1
 	if maxLeft < 8 {

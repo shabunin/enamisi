@@ -99,11 +99,85 @@ var editorKeys = hintList{
 	{Key: "K", Label: "Docs"}, {Key: "Space w", Label: "Window Mode"}, {Key: ":", Label: "Commands"},
 }
 
+// The keys of the dialogs, which they used to tell on their bottom line.
+type dialogKeyList struct {
+	title string
+	keys  hintList
+}
+
+var dialogKeys = map[OverlayMode]dialogKeyList{
+	OverlayBreakpoints: {"BREAKPOINTS", hintList{{Key: "j/k", Label: "Move"}, {Key: "Enter", Label: "Go There"},
+		{Key: "Space", Label: "Off / On"}, {Key: "d", Label: "Remove"}, {Key: "D", Label: "Remove All"}, {Key: "Esc", Label: "Close"}}},
+	OverlayRecentLocations: {"RECENT LOCATIONS", hintList{{Key: "j/k", Label: "Move"}, {Key: "Enter", Label: "Go There"}, {Key: "Esc", Label: "Close"}}},
+	OverlayCallHierarchy: {"CALL HIERARCHY", hintList{{Key: "j/k", Label: "Move"}, {Key: "Tab", Label: "Callers / Callees"},
+		{Key: "l/→", Label: "Into the Function"}, {Key: "Enter", Label: "Go There"}, {Key: "Esc", Label: "Close"}}},
+	OverlayImplementations: {"IMPLEMENTATIONS", hintList{{Key: "j/k", Label: "Move"}, {Key: "Enter", Label: "Go There"}, {Key: "Esc", Label: "Close"}}},
+	OverlayLocalHistory: {"LOCAL HISTORY", hintList{{Key: "j/k", Label: "Choose a Snapshot"}, {Key: "d/u", Label: "Scroll the Diff"},
+		{Key: "Enter/r", Label: "Restore It"}, {Key: "Esc", Label: "Close"}}},
+	OverlayTodosBookmarks: {"TODOS & BOOKMARKS", hintList{{Key: "j/k", Label: "Move"}, {Key: "Tab", Label: "TODOs / Bookmarks"},
+		{Key: "d", Label: "Delete"}, {Key: "Enter", Label: "Go There"}, {Key: "Esc", Label: "Close"},
+		{Key: "mm", Label: "Bookmark a Line, in the Editor"}}},
+	OverlayCodeActions: {"ACTIONS", hintList{{Key: "1-9", Label: "Run That One"}, {Key: "j/k", Label: "Move"},
+		{Key: "Enter", Label: "Run"}, {Key: "Esc", Label: "Close"}}},
+	OverlayRename: {"RENAME", hintList{{Key: "Enter", Label: "Rename"}, {Key: "Esc", Label: "Cancel"}}},
+	OverlayDebugEval: {"EVALUATE", hintList{{Key: "Enter", Label: "Evaluate, or Set (x = 42)"}, {Key: "C-w", Label: "Watch"},
+		{Key: "C-b", Label: "Watchpoint"}, {Key: "Esc", Label: "Close"}}},
+	OverlayAbout:           {"ABOUT", hintList{{Key: "c", Label: "Copy the Version"}, {Key: "k", Label: "Your Shortcuts"}, {Key: "Esc", Label: "Close"}}},
+	OverlayDocScanProgress: {"SCAN", hintList{{Key: "b/Enter", Label: "Go On in the Background"}}},
+}
+
+var (
+	conditionKeys = hintList{{Key: "Enter", Label: "Save"}, {Key: "Esc", Label: "Cancel"}}
+	gitPromptKeys = hintList{{Key: "Enter", Label: "Do It"}, {Key: "Esc", Label: "Cancel"}, {Key: "C-u", Label: "Clear"}}
+	gitAskKeys    = hintList{{Key: "y", Label: "Yes"}, {Key: "n", Label: "No"}}
+)
+
+// dialogPlace is the dialog that is open, as a place whose keys are told: "" for those that
+// tell none, as the hints of f, whose labels a popup would cover.
+func (a *App) dialogPlace() string {
+	switch {
+	case a.Overlay == OverlayFindInFiles:
+		state, _ := a.Find.keys()
+		return "dialog:find:" + state
+	case a.Overlay == OverlayDebugEval && a.DebugEvalIsCond:
+		return "dialog:condition"
+	}
+	if _, ok := dialogKeys[a.Overlay]; ok {
+		return "dialog:" + string(a.Overlay)
+	}
+	return ""
+}
+
+// dialogKeysOf are the keys of a dialog that dialogPlace named.
+func (a *App) dialogKeysOf(place string) (string, hintList) {
+	name := strings.TrimPrefix(place, "dialog:")
+	switch {
+	case strings.HasPrefix(name, "find:"):
+		_, keys := a.Find.keys()
+		return "FIND", keys
+	case name == "condition":
+		return "CONDITION", conditionKeys
+	case name == "git-prompt":
+		return "GIT", gitPromptKeys
+	case name == "git-ask":
+		return "GIT", gitAskKeys
+	}
+	d := dialogKeys[OverlayMode(name)]
+	return d.title, d.keys
+}
+
 // keysPlace is where the user is, for the keys that are told: "" where none are.
 func (a *App) keysPlace() string {
 	switch {
-	case a.Overlay != OverlayNone || a.HelixLeader != "" || len(a.keyPending) > 0:
+	case a.HelixLeader != "" || len(a.keyPending) > 0:
 		return ""
+	case a.Overlay != OverlayNone:
+		return a.dialogPlace()
+	case a.Focus == "git" && a.Git.PromptMode != "":
+		if a.gitPromptIsConfirm() {
+			return "dialog:git-ask"
+		}
+		return "dialog:git-prompt"
 	case a.isWindowMode():
 		return "window"
 	case a.paneHasKeyboard():
@@ -156,6 +230,14 @@ func (a *App) placeKeys(place string) (string, []keyHint) {
 	case "terminal":
 		title, mode, keys = "TERMINAL", "terminal", terminalKeys
 	default:
+		if strings.HasPrefix(place, "dialog:") {
+			title, keys := a.dialogKeysOf(place)
+			hints := make([]keyHint, len(keys))
+			for i, h := range keys {
+				hints[i] = keyHint{Key: h.Key, Label: h.Label}
+			}
+			return title + " · F1 hides", hints
+		}
 		tab, ok := strings.CutPrefix(place, "bottom:")
 		if !ok {
 			return "", nil

@@ -172,12 +172,12 @@ func (a *App) renderGitPromptWindow() string {
 	}
 	r := a.fitDialog(ui.Rect{X: (a.Cols - 72) / 2, Y: maxInt(3, (a.Rows-5)/2), W: minInt(72, a.Cols-4), H: 5})
 	// The two buttons answer a click, as those in the last row of the panel do.
-	ok, no, keys := ui.Badge(enter, ui.VariantSuccess), "\x1b[48;5;237;38;5;203m Cancel \x1b[0m", "Enter · Esc · Ctrl+U clears"
+	ok, no := ui.Badge(enter, ui.VariantSuccess), "\x1b[48;5;237;38;5;203m Cancel \x1b[0m"
 	if a.gitPromptIsConfirm() {
-		ok, no, keys = ui.Badge("Yes", ui.VariantDanger), "\x1b[48;5;237;38;5;114m No \x1b[0m", "y · n"
+		ok, no = ui.Badge("Yes", ui.VariantDanger), "\x1b[48;5;237;38;5;114m No \x1b[0m"
 	}
 	okW, noW := VisibleWidth(ok), VisibleWidth(no)
-	buttons := " " + ok + " " + no + "  \x1b[38;5;245m" + keys + "\x1b[0m"
+	buttons := " " + ok + " " + no
 	var out strings.Builder
 	ui.RenderModal(&out, r.X, r.Y, r.W, r.H, " "+title+" ", func(innerW, innerH int) []string {
 		if a.gitPromptIsConfirm() {

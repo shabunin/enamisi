@@ -414,8 +414,6 @@ func (a *App) renderBreakpointsOverlay() string {
 		for len(rows) < innerH-2 {
 			rows = append(rows, "")
 		}
-		rows = append(rows, ui.HorizontalRule(innerW, ""))
-		rows = append(rows, " \x1b[38;5;245mj/k Move · Enter Jump · Space Off/On · d Remove · D Remove all · Esc Close\x1b[0m")
 		return rows
 	})
 	return out.String()

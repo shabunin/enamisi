@@ -565,15 +565,32 @@ func (f *findState) help() string {
 				n--
 			}
 		}
-		return fmt.Sprintf(" \x1b[1;38;5;220mReplace in %d line(s)?  y yes · any other key no\x1b[0m", n)
-	case f.field == findList && f.replacing:
-		return dim("a Replace all · r This one · Space Leave out · Enter Open · c Case · w Word · x Regexp · R Only find · Esc Close")
-	case f.field == findList:
-		return dim("Enter Open · j/k Move · c Case · w Word · x Regexp · R Replace · / Text · Esc Close")
-	case f.replacing:
-		return dim("Enter Next · ↑↓ Choose · Tab Next field, then the list with more keys · Esc Close")
+		return fmt.Sprintf(" \x1b[1;38;5;220mReplace in %d line(s)?\x1b[0m", n)
 	}
-	return dim("Enter Open · ↑↓ Choose · Tab Next field, then the list with more keys · Esc Close")
+	return dim("") // the keys are in a popup (keyhelp.go)
+}
+
+// keys are the keys of the dialog as it is now, and what it is now, which changes them.
+func (f *findState) keys() (string, hintList) {
+	switch {
+	case f.confirm:
+		return "confirm", hintList{{Key: "y", Label: "Replace"}, {Key: "any other", Label: "Do Not"}}
+	case f.field == findList && f.replacing:
+		return "list-replace", hintList{{Key: "a", Label: "Replace All"}, {Key: "r", Label: "Replace This One"},
+			{Key: "Space", Label: "Leave It Out"}, {Key: "Enter", Label: "Open"}, {Key: "j/k", Label: "Move"},
+			{Key: "c", Label: "Case"}, {Key: "w", Label: "Word"}, {Key: "x", Label: "Regexp"},
+			{Key: "R", Label: "Only Find"}, {Key: "Esc", Label: "Close"}}
+	case f.field == findList:
+		return "list", hintList{{Key: "Enter", Label: "Open"}, {Key: "j/k", Label: "Move"}, {Key: "c", Label: "Case"},
+			{Key: "w", Label: "Word"}, {Key: "x", Label: "Regexp"}, {Key: "R", Label: "Replace"},
+			{Key: "/", Label: "Back to the Text"}, {Key: "Esc", Label: "Close"}}
+	}
+	enter := "Open"
+	if f.replacing {
+		enter = "Next Field"
+	}
+	return "fields", hintList{{Key: "Enter", Label: enter}, {Key: "↑↓", Label: "Choose"},
+		{Key: "Tab", Label: "Next Field, Then the List"}, {Key: "Esc", Label: "Close"}}
 }
 
 // findFieldRows draws the fields.

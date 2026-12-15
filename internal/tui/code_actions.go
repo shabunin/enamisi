@@ -672,11 +672,7 @@ func (a *App) renderCodeActionsOverlay() string {
 			}
 		}
 		rows = append(rows, ui.HorizontalRule(body.W, "\x1b[38;5;240m"))
-		footer := "1-9 Run · j/k Move · Enter Execute · Esc Close"
-		if scroll > 0 || scroll+len(visibleItems) < len(built) {
-			footer = fmt.Sprintf("1-9 Run · j/k Move (%d/%d) · Enter Execute · Esc Close", a.CodeActionIdx+1, len(built))
-		}
-		rows = append(rows, " \x1b[38;5;245m"+footer+"\x1b[0m")
+		rows = append(rows, fmt.Sprintf(" \x1b[38;5;245m%d/%d\x1b[0m", a.CodeActionIdx+1, len(built)))
 		return rows
 	})
 	return out.String()
@@ -687,7 +683,7 @@ func (a *App) renderRenameOverlay() string {
 	x := (a.Cols - w) / 2
 	y := maxInt(3, (a.Rows-5)/2)
 	var out strings.Builder
-	a.renderModal(&out, x, y, w, 5, fmt.Sprintf(" Rename `%s` (Enter apply · Esc cancel) ", a.RenameOld), func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, 5, fmt.Sprintf(" Rename `%s` ", a.RenameOld), func(innerW, innerH int) []string {
 		return []string{
 			ui.PromptInput("\x1b[38;5;81mNew name:\x1b[0m", a.RenameQuery, "\x1b[48;5;81m"),
 			"",

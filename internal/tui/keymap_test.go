@@ -371,3 +371,41 @@ func TestBordersNameNoKeys(t *testing.T) {
 		t.Fatal("the keys of the editor stay after a key")
 	}
 }
+
+// A dialog tells its keys in a popup when it opens, not on its bottom line; F1 tells them again.
+func TestDialogsTellTheirKeysInAPopup(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "abc\n"}, "a.txt")
+	pressKeys(app, ":", "a", "b", "o", "u", "t", "\r")
+	if app.Overlay != OverlayAbout {
+		t.Fatalf("no About: overlay %q", app.Overlay)
+	}
+	s := wholeScreen(app)
+	if !strings.Contains(s, "ABOUT · F1 hides") || !strings.Contains(s, "Copy the Version") {
+		t.Fatalf("no keys of About:\n%s", s)
+	}
+	if strings.Contains(s, "c copy the version") {
+		t.Fatalf("About still tells its keys on its bottom line:\n%s", s)
+	}
+	pressKeys(app, "j") // a key About has not: the popup goes, About stays
+	if s := wholeScreen(app); app.Overlay != OverlayAbout || strings.Contains(s, "ABOUT · F1 hides") {
+		t.Fatalf("after a key: overlay %q\n%s", app.Overlay, s)
+	}
+	pressKeys(app, "\x1bOP")
+	if !strings.Contains(wholeScreen(app), "ABOUT · F1 hides") {
+		t.Fatal("F1 does not tell the keys of About")
+	}
+	pressKeys(app, "\x1b")
+
+	// Find in files tells the keys of where it is: they change in the list.
+	pressKeys(app, " ", "/")
+	if app.Overlay != OverlayFindInFiles || !strings.Contains(wholeScreen(app), "FIND · F1 hides") {
+		t.Fatalf("no keys of Find: overlay %q", app.Overlay)
+	}
+	if place := app.keysPlace(); place != "dialog:find:fields" {
+		t.Fatalf("Find is at %q", place)
+	}
+	app.Find.field = findList
+	if place := app.keysPlace(); place != "dialog:find:list" {
+		t.Fatalf("the list of Find is at %q", place)
+	}
+}

@@ -548,7 +548,7 @@ func (a *App) renderDocScanProgressOverlay() string {
 		rows = append(rows, ui.HorizontalRule(innerW, ""))
 
 		// IntelliJ-style clickable "In Background" button via ui.Badge
-		bgBtn := ui.Badge(" In Background (b / Enter) ", ui.VariantPrimary)
+		bgBtn := ui.Badge(" In Background ", ui.VariantPrimary)
 		btnRow := y + 1 + len(rows)
 		btnStartCol := x + 2
 		btnW := ui.VisibleWidth(bgBtn)

@@ -313,7 +313,7 @@ func (a *App) renderRecentLocationsOverlay() string {
 	x := (a.Cols - w) / 2
 	y := maxInt(2, (a.Rows-h)/2)
 	var out strings.Builder
-	a.renderModal(&out, x, y, w, h, fmt.Sprintf(" RECENT LOCATIONS (%d) · Enter jump · j/k move · Esc close ", len(a.RecentLocations)), func(innerW, innerH int) []string {
+	a.renderModal(&out, x, y, w, h, fmt.Sprintf(" RECENT LOCATIONS (%d) ", len(a.RecentLocations)), func(innerW, innerH int) []string {
 		var rows []string
 		itemsPerScreen := maxInt(1, (innerH-1)/4)
 		startIdx := 0
@@ -336,7 +336,6 @@ func (a *App) renderRecentLocationsOverlay() string {
 		for len(rows) < innerH-1 {
 			rows = append(rows, "")
 		}
-		rows = append(rows, " \x1b[38;5;245mj/k Move · Enter Jump to code snippet · Esc Close\x1b[0m")
 		return rows
 	})
 	return out.String()
@@ -630,8 +629,6 @@ func (a *App) renderCallHierarchyOverlay() string {
 		for len(rows) < innerH-2 {
 			rows = append(rows, "")
 		}
-		rows = append(rows, ui.HorizontalRule(innerW, ""))
-		rows = append(rows, " \x1b[38;5;245mj/k Move · Tab Callers/Callees · l/→ Drill into Function · Enter Jump · Esc Close\x1b[0m")
 		return rows
 	})
 	return out.String()
@@ -748,8 +745,6 @@ func (a *App) renderImplementationsOverlay() string {
 		for len(rows) < innerH-2 {
 			rows = append(rows, "")
 		}
-		rows = append(rows, ui.HorizontalRule(innerW, ""))
-		rows = append(rows, " \x1b[38;5;245mj/k Move · Enter Jump to implementation · Esc Close\x1b[0m")
 		return rows
 	})
 	return out.String()
@@ -968,8 +963,6 @@ func (a *App) renderLocalHistoryOverlay() string {
 		for len(rows) < innerH-2 {
 			rows = append(rows, "")
 		}
-		rows = append(rows, ui.HorizontalRule(innerW, ""))
-		rows = append(rows, " \x1b[38;5;245mj/k Select Snapshot · d/u Scroll Diff · Enter / r Restore Snapshot · Esc Close\x1b[0m")
 		return rows
 	})
 	return out.String()
@@ -1175,7 +1168,6 @@ func (a *App) renderDebugEvalOverlay() string {
 				ui.PromptInput("\x1b[38;5;214mCondition:\x1b[0m", a.DebugEvalQuery, "\x1b[48;5;214m"),
 				ui.HorizontalRule(innerW, ""),
 				" \x1b[38;5;245mExamples: i == 5 · err != nil (empty clears)\x1b[0m",
-				" \x1b[38;5;245mEnter Save · Esc Cancel\x1b[0m",
 			}
 		})
 		return out.String()
@@ -1216,8 +1208,6 @@ func (a *App) renderDebugEvalOverlay() string {
 			fmt.Sprintf(" \x1b[38;5;114mResult:\x1b[0m \x1b[1;38;5;226m%s\x1b[0m%s", a.DebugEvalResult, typeTag),
 			"",
 			scopeLine,
-			ui.HorizontalRule(innerW, ""),
-			" \x1b[38;5;245mEnter Eval/SetVar (x = 42) · Ctrl+W Watch · Ctrl+B Watchpoint · Esc Close\x1b[0m",
 		}
 	})
 	return out.String()
@@ -1562,7 +1552,7 @@ func (a *App) renderTodosBookmarksOverlay() string {
 		maxList := maxInt(1, innerH-4)
 		if a.TodosShowBookmarks {
 			if len(a.Bookmarks) == 0 {
-				rows = append(rows, " \x1b[38;5;244mNo bookmarks yet — press `mm` or run `:bookmark [note]` on any line.\x1b[0m")
+				rows = append(rows, " \x1b[38;5;244mNo bookmarks yet\x1b[0m")
 			} else {
 				start := 0
 				if a.OverlayIdx >= maxList {
@@ -1606,8 +1596,6 @@ func (a *App) renderTodosBookmarksOverlay() string {
 		for len(rows) < innerH-2 {
 			rows = append(rows, "")
 		}
-		rows = append(rows, ui.HorizontalRule(innerW, ""))
-		rows = append(rows, " \x1b[38;5;245mj/k Move · Tab Switch · d Delete · Enter Jump · Esc Close\x1b[0m")
 		return rows
 	})
 	return out.String()

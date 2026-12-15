@@ -79,10 +79,7 @@ func (a *App) renderAboutOverlay() string {
 		for _, r := range rows {
 			lines = append(lines, ui.FitANSI(fmt.Sprintf(" \x1b[38;5;81m%-10s\x1b[0m \x1b[38;5;252m%s\x1b[0m", r[0], r[1]), innerW))
 		}
-		for len(lines) < innerH-1 {
-			lines = append(lines, "")
-		}
-		return append(lines, " \x1b[38;5;245mc copy the version · k your shortcuts · Esc close\x1b[0m")
+		return lines
 	})
 	return out.String()
 }
