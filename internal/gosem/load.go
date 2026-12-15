@@ -190,6 +190,7 @@ type dirList struct {
 	files     []*parsedFile // by name; includes files excluded by build constraints
 	diskGen   uint64
 	ovStamp   string
+	ovNames   string // the files of ovStamp, without what is in them
 	withTests bool
 	external  bool
 }
@@ -208,6 +209,25 @@ func (s *Snapshot) listDir(dir string, wantTests bool) *dirList {
 	e.mu.Unlock()
 	if l != nil && (l.withTests || !wantTests) && (external || (l.diskGen == gen && l.ovStamp == ovStamp)) {
 		return l
+	}
+	// A key typed in an unsaved buffer changes only that buffer: the directory is as it was
+	// (nothing on disk is known to have changed), and its other files too. They are not
+	// listed and looked at on disk again for each key, only the buffers are parsed anew.
+	ovNames := s.dirOverlayNames(dir)
+	if l != nil && (l.withTests || !wantTests) && !external && l.diskGen == gen && l.ovNames == ovNames {
+		nl := &dirList{dir: dir, diskGen: gen, ovStamp: ovStamp, ovNames: ovNames, withTests: l.withTests, external: false}
+		for _, pf := range l.files {
+			if _, ok := s.ov[pf.path]; ok {
+				pf = s.parse(pf.path, false, true)
+			}
+			if pf != nil {
+				nl.files = append(nl.files, pf)
+			}
+		}
+		e.mu.Lock()
+		e.lists[dir] = nl
+		e.mu.Unlock()
+		return nl
 	}
 
 	seen := map[string]bool{}
@@ -254,7 +274,7 @@ func (s *Snapshot) listDir(dir string, wantTests bool) *dirList {
 			parsed[i] = s.parse(p, external, true)
 		}
 	}
-	nl := &dirList{dir: dir, diskGen: gen, ovStamp: ovStamp, withTests: wantTests, external: external}
+	nl := &dirList{dir: dir, diskGen: gen, ovStamp: ovStamp, ovNames: ovNames, withTests: wantTests, external: external}
 	for _, pf := range parsed {
 		if pf != nil {
 			nl.files = append(nl.files, pf)

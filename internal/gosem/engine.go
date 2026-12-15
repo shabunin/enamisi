@@ -158,6 +158,16 @@ func (s *Snapshot) dirOverlayStamp(dir string) string {
 	return b.String()
 }
 
+// dirOverlayNames names the unsaved buffers of dir, as dirOverlayStamp does without their content.
+func (s *Snapshot) dirOverlayNames(dir string) string {
+	var b strings.Builder
+	for _, p := range s.byDir[dir] {
+		b.WriteString(filepath.Base(p))
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
 // read returns the content of path in this snapshot.
 func (s *Snapshot) read(path string) ([]byte, error) {
 	if ov, ok := s.ov[path]; ok {

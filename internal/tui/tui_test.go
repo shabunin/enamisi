@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -2140,9 +2141,30 @@ func TestQuickActionsWordWrapMultiline(t *testing.T) {
 	}
 }
 
+// waitForQuiet waits until what a new editor does by itself in the background is done: the
+// docs of the standard library are read and the files type-checked, some millions of
+// allocations. The allocations of a benchmark are counted in the whole program, so those of the
+// warm-up were counted to the keys when it overlapped them, and a key was told to make 1130 or
+// 1970 of them from one run to the next, when it makes some 900.
+func waitForQuiet(b *testing.B) {
+	b.Helper()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	last := m.Mallocs
+	for end := time.Now().Add(15 * time.Second); time.Now().Before(end); {
+		time.Sleep(200 * time.Millisecond)
+		runtime.ReadMemStats(&m)
+		if m.Mallocs-last < 2000 {
+			return
+		}
+		last = m.Mallocs
+	}
+}
+
 func BenchmarkRenderFrame(b *testing.B) {
 	osfs, root := newTestWorkspace(b)
 	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
+	waitForQuiet(b)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = app.RenderFrame()
@@ -2156,6 +2178,7 @@ func BenchmarkRenderSteadyState(b *testing.B) {
 		Write: func(s string) { bytesOut += int64(len(s)) },
 	}, root)
 	app.Render()
+	waitForQuiet(b)
 	bytesOut = 0
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -2174,6 +2197,7 @@ func BenchmarkTypingKeystroke(b *testing.B) {
 	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{Write: func(string) {}}, root)
 	app.HandleKey("i")
 	app.Render()
+	waitForQuiet(b)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		if i%2 == 0 {
