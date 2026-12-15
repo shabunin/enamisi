@@ -87,7 +87,17 @@ var (
 	noDebugKeys = hintList{{Key: "Space d", Label: "Start Debugging"}, {Key: ":debug", Label: "The Same"}}
 )
 
-var terminalKeys = hintList{{Key: `C-\`, Label: "Back to the Editor"}, {Key: "Space w", Label: "Window Mode, after C-\\"}}
+var terminalKeys = hintList{
+	{Key: `C-\`, Label: "Back to the Editor"}, {Key: "Esc", Label: "The Same, Unless the Program Takes It"},
+	{Key: "PgUp/PgDn", Label: "Scroll Back / Forward"}, {Key: "Space w", Label: "Window Mode, after C-\\"},
+}
+
+// The editor tells its keys only when F1 is pressed: it is given the focus too often.
+var editorKeys = hintList{
+	{Key: "Enter", Label: "Quick Actions"}, {Key: "f", Label: "Jump Hints"}, {Key: "Space", Label: "The Menu of Keys"},
+	{Key: "g", Label: "Go To…"}, {Key: "gd", Label: "Definition"}, {Key: "gr", Label: "References"},
+	{Key: "K", Label: "Docs"}, {Key: "Space w", Label: "Window Mode"}, {Key: ":", Label: "Commands"},
+}
 
 // keysPlace is where the user is, for the keys that are told: "" where none are.
 func (a *App) keysPlace() string {
@@ -113,6 +123,8 @@ func (a *App) keysPlace() string {
 		return ""
 	case a.isDebugMode():
 		return "debug"
+	case a.Focus == "editor":
+		return "editor"
 	}
 	return ""
 }
@@ -139,6 +151,8 @@ func (a *App) placeKeys(place string) (string, []keyHint) {
 		title, mode, keys = "NOTHING OPEN", a.keyModeOf(false), emptyWorkspaceKeys
 	case "tasks":
 		title, mode, keys = "TASKS", "panel", tasksKeys
+	case "editor":
+		title, mode, keys = "EDITOR", "normal", editorKeys
 	case "terminal":
 		title, mode, keys = "TERMINAL", "terminal", terminalKeys
 	default:
@@ -249,6 +263,8 @@ func (a *App) keysAfterKey(before string, tips int) {
 		a.tipKeys = nil
 	}
 	switch after := a.keysPlace(); {
+	case after == "editor": // told on F1 only
+		a.placeKeysFor = ""
 	case after != before && !lastingKeys(after):
 		a.placeKeysFor = after
 	case after == before:

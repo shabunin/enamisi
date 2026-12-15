@@ -863,11 +863,11 @@ func (a *App) renderWindowPane(win *EditorWindow, winIdx, totalWins int) []strin
 		lines[i+1] = ui.BoxRow(rowContent, r.W, border)
 	}
 
-	footer := " \x1b[38;5;244mEnter Actions · f Jump · Space w Window · : Cmd\x1b[0m "
+	footer := "" // the keys are in popups (keyhelp.go): F1 tells those of the editor
 	if isActiveWin && isDebugMode {
-		footer = " \x1b[1;38;5;214mDEBUG:\x1b[38;5;252m n Next · s Step · o Out · c Cont · r Back · b Brk · p Print · x Stop\x1b[0m "
+		footer = " \x1b[1;38;5;214mDEBUG\x1b[0m "
 	} else if totalWins > 1 {
-		footer = fmt.Sprintf(" \x1b[38;5;244mWin %d/%d · Ln %d, Col %d · Space w Window\x1b[0m ", winIdx, totalWins, winCursor.Line+1, winCursor.Col+1)
+		footer = fmt.Sprintf(" \x1b[38;5;244mWin %d/%d · Ln %d, Col %d\x1b[0m ", winIdx, totalWins, winCursor.Line+1, winCursor.Col+1)
 	}
 	lines[r.H-1] = ui.BoxBottom(footer, r.W, border)
 	return lines

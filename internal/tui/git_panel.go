@@ -196,8 +196,7 @@ func (a *App) OpenGitPanel(initialTab int) {
 	if !a.Git.Status.GitInstalled {
 		a.StatusMsg = "git binary not found in PATH — install git (e.g. apk add git)"
 	} else if !a.Git.Status.InRepo {
-		a.StatusMsg = "Not a Git repo — click [git init] to make one"
-		a.tip("GIT", "I", "Make One, in the Git Panel")
+		a.StatusMsg = "Not a Git repo — click [git init] to make one" // I does too: the keys of the panel tell it
 	} else {
 		a.StatusMsg = fmt.Sprintf("Git Panel (%s · +%d staged · ~%d unstaged) ",
 			a.Git.Status.Branch, a.Git.Status.StagedCount(), a.Git.Status.UnstagedCount())
@@ -1457,7 +1456,7 @@ func (a *App) renderGitSidebar(r Rect) []string {
 		lines[row] = ui.BoxRow("", r.W, border)
 		row++
 	}
-	lines[r.H-1] = ui.BoxBottom(" \x1b[38;5;244mClick · Wheel · m Max\x1b[0m ", r.W, border)
+	lines[r.H-1] = ui.BoxBottom("", r.W, border)
 	return lines
 }
 

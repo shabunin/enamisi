@@ -410,7 +410,7 @@ func (a *App) renderProjectPane(r Rect) []string {
 	}
 	footer := fmt.Sprintf(" \x1b[38;5;245m%d files · %d syms\x1b[0m ", len(a.Files), symCount)
 	if a.Focus == "explorer" && len(rows) > 0 {
-		footer = fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[38;5;245m · j/k · h/l fold\x1b[0m ", a.ExplorerIdx+1, len(rows))
+		footer = fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[0m ", a.ExplorerIdx+1, len(rows))
 	}
 	lines[r.H-1] = ui.BoxBottom(footer, r.W, border)
 	return lines
@@ -769,12 +769,8 @@ func (a *App) renderToolPane(kind string, r Rect) []string {
 			body = allOut[off:end]
 		}
 		if len(allOut) > innerH {
-			bottomFooter = fmt.Sprintf(" \x1b[38;5;245mOutput %d-%d/%d · j/k scroll · m max\x1b[0m ", off+1, minInt(len(allOut), off+innerH), len(allOut))
+			bottomFooter = fmt.Sprintf(" \x1b[38;5;245mOutput %d-%d/%d\x1b[0m ", off+1, minInt(len(allOut), off+innerH), len(allOut))
 		}
-	}
-
-	if bottomFooter == "" && focused && a.paneOfTool(kind) == nil {
-		bottomFooter = " \x1b[38;5;245mj/k scroll · [/] tabs · m max · Esc editor\x1b[0m "
 	}
 
 	for i := 0; i < innerH; i++ {
@@ -822,9 +818,9 @@ func (a *App) renderProblemsBody(startRow, startCol, width, height int) ([]strin
 		a.addHitbox(startRow+(i-a.ProblemsScroll), startCol, startCol+width-1, "problem", idxPayload, 0)
 		out = append(out, rowText)
 	}
-	footer := fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[38;5;245m · Enter jump · Esc editor\x1b[0m ", a.ProblemsIdx+1, len(diags))
+	footer := fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[0m ", a.ProblemsIdx+1, len(diags))
 	if hints := len(diags) - a.problemCount(); hints > 0 {
-		footer = fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[38;5;245m · %d suggestions · Enter jump · Esc editor\x1b[0m ", a.ProblemsIdx+1, len(diags), hints)
+		footer = fmt.Sprintf(" \x1b[38;5;141m%d/%d\x1b[38;5;245m · %d suggestions\x1b[0m ", a.ProblemsIdx+1, len(diags), hints)
 	}
 	return out, footer
 }

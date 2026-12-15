@@ -346,3 +346,28 @@ func TestMessagesTellTheirKeysInAPopup(t *testing.T) {
 		t.Fatal("no tip was counted")
 	}
 }
+
+// The borders of the panes name no keys: the popups tell them, and the editor's on F1 only.
+func TestBordersNameNoKeys(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "abc\n"}, "a.txt")
+	for _, focus := range []string{"explorer", "problems", "output", "git", "editor"} {
+		app.FocusPanel(focus)
+		s := wholeScreen(app)
+		for _, keys := range []string{"Enter Actions", "f Jump", "j/k scroll", "Esc editor", "h/l fold", "Click · Wheel", "Enter jump"} {
+			if strings.Contains(s, keys) {
+				t.Fatalf("with %s focused, a border tells %q:\n%s", focus, keys, s)
+			}
+		}
+	}
+	if strings.Contains(wholeScreen(app), "EDITOR · F1 hides") {
+		t.Fatal("the keys of the editor are told when it is given the focus")
+	}
+	pressKeys(app, "\x1bOP")
+	if s := wholeScreen(app); !strings.Contains(s, "EDITOR · F1 hides") || !strings.Contains(s, "Quick Actions") {
+		t.Fatalf("F1 does not tell the keys of the editor:\n%s", s)
+	}
+	pressKeys(app, "l")
+	if strings.Contains(wholeScreen(app), "EDITOR · F1 hides") {
+		t.Fatal("the keys of the editor stay after a key")
+	}
+}

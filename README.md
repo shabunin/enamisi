@@ -270,6 +270,9 @@ A message that has a key to go on with tells it the same way: "Recording @a" wit
 popup lasts until the next key, and `F1` hides it at once. Only the jump hints of `f` are told in
 the status bar, where they cover none of their labels.
 
+The borders of the panes name no keys either. The editor, which is given the focus all the time,
+tells its own only when `F1` is pressed: `Enter` for actions, `f` for hints, `g`, `gd`, `gr`, `K`.
+
 A panel with nothing in it yet tells its keys the same way: the Terminal before its shell starts
 (`Enter`), the Debugger before debugging (`Space d`), Git outside a repository (`I`). A workspace
 where nothing is open tells the keys that open something for as long as it is empty.

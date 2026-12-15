@@ -965,8 +965,7 @@ func (a *App) renderTasksPane(r Rect) []string {
 		lines = append(lines, ui.BoxRow(ln, r.W, border))
 	}
 
-	footer := " \x1b[38;5;244mj/k · x stop · Space w window · q close\x1b[0m "
-	lines = append(lines, ui.BoxBottom(footer, r.W, border))
+	lines = append(lines, ui.BoxBottom("", r.W, border))
 	return lines
 }
 

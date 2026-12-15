@@ -461,14 +461,9 @@ func (a *App) renderPane(p *termPane, row, col, width, height int) (body []strin
 	style := func(s string) string { return " \x1b[38;5;245m" + s + "\x1b[0m " }
 	switch {
 	case !p.live() && !p.run:
-		footer = style(filepath.Base(a.terminalShell()) + " ended (" + p.sess.ExitText() + ") · Enter new shell · Esc editor")
+		footer = style(filepath.Base(a.terminalShell()) + " ended (" + p.sess.ExitText() + ")")
 	case p.off > 0:
-		footer = style(fmt.Sprintf("%d lines back · PgDn", p.off))
-	case !focused:
-	case p.escGoesToProgram():
-		footer = style(`Ctrl+\ editor`)
-	default:
-		footer = style(`Esc editor · PgUp scroll`)
+		footer = style(fmt.Sprintf("%d lines back", p.off))
 	}
 	return body, footer
 }
