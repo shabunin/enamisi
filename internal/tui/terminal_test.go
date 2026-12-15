@@ -198,7 +198,9 @@ func TestTerminalRunsFullScreenPrograms(t *testing.T) {
 	typeKeys(app, ":w")
 	press(app, "\r")
 	until(t, app, "saved file", func() bool { b, _ := os.ReadFile(filepath.Join(root, "note.txt")); return string(b) == "hello\n" })
-	if app.Focus != "bottom" || !strings.Contains(frame(app), "hello") {
+	// Vim may draw the text only after it has saved it.
+	until(t, app, "text on the screen", func() bool { return strings.Contains(frame(app), "hello") })
+	if app.Focus != "bottom" {
 		t.Fatalf("focus %q", app.Focus)
 	}
 	press(app, keyLeaveTerminal)
