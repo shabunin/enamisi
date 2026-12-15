@@ -10,7 +10,7 @@ import (
 func TestSessionIsARealTerminal(t *testing.T) {
 	s := start(t, Options{Argv: []string{"sh"}, Dir: t.TempDir(), Env: []string{"PS1=ready> ", "ENV="}})
 	waitFor(t, s, "prompt", shows(s, "ready>"))
-	s.Send("tty; stty size; [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && echo is-a-tty\r")
+	s.Send("stty size; [ -t 0 ] && [ -t 1 ] && [ -t 2 ] && echo is-a-tty\r")
 	waitFor(t, s, "terminal", shows(s, "\nis-a-tty"))
 	waitFor(t, s, "size", shows(s, "\n10 60"))
 	s.Resize(77, 20)

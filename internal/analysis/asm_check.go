@@ -92,6 +92,9 @@ func asmDiagKey(filePath, src string, syn AsmSyntax, header string) string {
 	return contentHashKey("asmdiag", filePath, string(syn.Dialect)+"|"+syn.Arch+"|"+syn.GOOS+"\x00"+extra+"\x00"+src)
 }
 
+// checkTimeout is how long a compiler or an assembler may look at a file that is being edited.
+var checkTimeout = 4 * time.Second // the tests give more
+
 // asmTool is an assembler that checks a file.
 type asmTool struct {
 	bin string
@@ -272,7 +275,7 @@ func (t *asmTool) run(filePath, src, header, obj string) (string, bool) {
 			args[i] = obj
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	var stdin *strings.Reader
 	names := t.names

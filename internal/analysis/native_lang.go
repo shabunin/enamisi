@@ -378,7 +378,7 @@ func AnalyzeCNative(filePath, src string) []Diagnostic {
 	}
 	args = append(args, "-x", "c", "-")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	cmd := platform.Background(ctx, gccBin, args...)
 	cmd.Stdin = strings.NewReader(src)

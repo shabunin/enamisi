@@ -6,9 +6,12 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shabunin/enamisi/internal/platform"
 )
+
+func init() { checkTimeout = time.Minute } // all packages are tested at once, and start many programs
 
 func TestAsmSyntaxOf(t *testing.T) {
 	cases := []struct {

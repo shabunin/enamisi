@@ -30,7 +30,8 @@ func script(t *testing.T, body string) string {
 	return bin
 }
 
-const greeting = `printf 'Content-Length: 38\r\n\r\n{"id":1,"jsonrpc":"2.0","result":{  }}'`
+// greeting has a server answer the first request, once it has come: an answer to nothing is dropped.
+const greeting = `read -r line; printf 'Content-Length: 38\r\n\r\n{"id":1,"jsonrpc":"2.0","result":{  }}'`
 
 func TestClangdThatIsStuck(t *testing.T) {
 	c, err := Start(Clangd(script(t, greeting+"\nexec sleep 60")), t.TempDir(), nil)
