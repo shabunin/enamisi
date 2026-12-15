@@ -305,6 +305,9 @@ func TestMessagesTellTheirKeysInAPopup(t *testing.T) {
 	if s := wholeScreen(app); !strings.Contains(s, "MACRO") || !strings.Contains(s, "Stop Recording") {
 		t.Fatalf("the tip is not drawn:\n%s", s)
 	}
+	if s := wholeScreen(app); !regexp.MustCompile(`Stop Recording *│╰`).MatchString(s) {
+		t.Fatalf("a popup of one key has an empty row:\n%s", s)
+	}
 	pressKeys(app, "l") // the next key: it is not told any more
 	if tipKey(app) != "" || strings.Contains(wholeScreen(app), "Stop Recording") {
 		t.Fatal("the tip stays after the next key")

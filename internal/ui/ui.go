@@ -850,8 +850,8 @@ func RenderInteractiveModal(out *strings.Builder, spec ModalSpec, sink HitboxSin
 	if w < 6 {
 		w = 6
 	}
-	if h < 4 {
-		h = 4
+	if h < 3 { // a frame and a row in it; dialogs are made four high by fitDialog, popups of a key three
+		h = 3
 	}
 	innerW := w - 2
 	innerH := h - 2

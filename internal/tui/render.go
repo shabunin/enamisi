@@ -2083,7 +2083,12 @@ func (a *App) renderKeyHintsIn(title string, hints []keyHint, rows int) string {
 	x := maxInt(2, a.Cols-w-3)
 	y := maxInt(2, a.Rows-h-3)
 	var out strings.Builder
-	a.renderModal(&out, x, y, w, h, " "+title+" ", func(innerW, innerH int) []string {
+	// Dialogs are four rows high at least; a popup of one key is three, with no empty row.
+	r := a.fitDialog(ui.Rect{X: x, Y: y, W: w, H: h})
+	if h == 3 && r.H == 4 {
+		r.Y, r.H = r.Y+1, 3
+	}
+	ui.RenderModal(&out, r.X, r.Y, r.W, r.H, " "+title+" ", func(innerW, innerH int) []string {
 		var rows []string
 		for r := 0; r < perCol && r < innerH; r++ {
 			var row strings.Builder
