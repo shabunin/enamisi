@@ -50,7 +50,7 @@ func (a *App) foldKey(buf *editor.Buffer, raw string) bool {
 		}
 		return true
 	}
-	if a.HelixLeader != "" || a.macroPending != 0 || v.PendingOp != 0 || v.PendingChar != 0 || v.PendingReg || v.PendingTextObj != 0 {
+	if a.PendingLeader != "" || a.macroPending != 0 || v.PendingOp != 0 || v.PendingChar != 0 || v.PendingReg || v.PendingTextObj != 0 {
 		return false
 	}
 	switch raw {

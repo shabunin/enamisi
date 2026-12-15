@@ -28,7 +28,7 @@ type DocScanStageState struct {
 // for workspace + library + stdlib scanning.
 type DocScanState struct {
 	Active       bool
-	Background   bool // true when user clicked "In Background" (IntelliJ-style status bar progress)
+	Background   bool // true when user clicked "In Background" (status bar progress)
 	ScanID       uint64
 	StartedAt    time.Time
 	LastRenderAt time.Time
@@ -54,7 +54,7 @@ func (a *App) IndexDocsAtFirstStart() bool {
 }
 
 // SendDocScanToBackground moves an active scan modal into the status bar so the user
-// can keep coding, navigating, and using Git without interruption (just like IntelliJ IDEs).
+// can keep coding, navigating, and using Git without interruption.
 func (a *App) SendDocScanToBackground() {
 	if !a.DocScan.Active {
 		a.Overlay = OverlayNone
@@ -290,7 +290,7 @@ func (a *App) applyDocScanComplete(res docScanResult) {
 	a.OutputLines = outLines
 
 	// Only open Output drawer if the user kept the modal in foreground; if running in background,
-	// stay 100% non-intrusive like IntelliJ and just update the status message!
+	// stay non-intrusive and just update the status message!
 	if !wasBackground {
 		a.BottomVisible = true
 		a.BottomTab = "output"
@@ -547,7 +547,7 @@ func (a *App) renderDocScanProgressOverlay() string {
 		}
 		rows = append(rows, ui.HorizontalRule(innerW, ""))
 
-		// IntelliJ-style clickable "In Background" button via ui.Badge
+		// Clickable "In Background" button via ui.Badge
 		bgBtn := ui.Badge(" In Background ", ui.VariantPrimary)
 		btnRow := y + 1 + len(rows)
 		btnStartCol := x + 2

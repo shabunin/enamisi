@@ -1084,7 +1084,7 @@ func TestFHintsAndClickPanelFocusAndMaximize(t *testing.T) {
 	}
 }
 
-func TestHelixSplitWindowsAndBuffers(t *testing.T) {
+func TestSplitWindowsAndBuffers(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
 	app := tui.NewApp(osfs, 160, 44, tui.OutputCallbacks{}, root)
 	_ = app.RenderFrame()
@@ -1181,7 +1181,7 @@ func TestHelixSplitWindowsAndBuffers(t *testing.T) {
 	}
 	send("\x1b")
 
-	// 5. Helix Buffer Picker (`Space b`) lists open buffers without confusing windows and buffers
+	// 5. Buffer Picker (`Space b`) lists open buffers without confusing windows and buffers
 	send(" ", "b")
 	if app.Overlay != tui.OverlayBuffers || len(app.PaletteItems) < 2 {
 		t.Fatalf("expected Space b to open OverlayBuffers with >=2 buffers, got overlay=%q items=%d", app.Overlay, len(app.PaletteItems))
@@ -1191,7 +1191,7 @@ func TestHelixSplitWindowsAndBuffers(t *testing.T) {
 		t.Fatalf("expected Enter in Buffer Picker to select buffer and close modal")
 	}
 
-	// 6. Helix `gn` / `gp` cycles buffers inside active window without changing WindowCount
+	// 6. `gn` / `gp` cycles buffers inside active window without changing WindowCount
 	beforeFile := app.ActiveFile
 	send("g", "n")
 	if app.WindowCount() != 3 {

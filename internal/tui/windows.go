@@ -11,7 +11,7 @@ import (
 	"github.com/shabunin/enamisi/internal/ui"
 )
 
-// SplitDir represents vertical (left/right) or horizontal (top/bottom) Helix-style window splits.
+// SplitDir represents vertical (left/right) or horizontal (top/bottom) window splits.
 type SplitDir int
 
 const (
@@ -225,7 +225,7 @@ func (a *App) SplitWindow(dir SplitDir, targetArg string) {
 		return
 	}
 
-	// Determine buffer for new pane (same buffer by default like Helix, or specified file)
+	// Determine buffer for new pane (same buffer by default, or specified file)
 	newFile := curWin.FilePath
 	newCursor := curWin.Cursor
 	newScroll := curWin.ScrollTop
@@ -262,9 +262,9 @@ func (a *App) SplitWindow(dir SplitDir, targetArg string) {
 	}
 	a.EditorWins[newWin.ID] = newWin
 
-	wmDir := ui.WMLayoutSplitH // Vim/Helix vertical split = side-by-side columns = splith
+	wmDir := ui.WMLayoutSplitH // Vim vertical split = side-by-side columns = splith
 	if dir == SplitHorizontal {
-		wmDir = ui.WMLayoutSplitV // Vim/Helix horizontal split = top/bottom rows = splitv
+		wmDir = ui.WMLayoutSplitV // Vim horizontal split = top/bottom rows = splitv
 	}
 	// The split is of the group of tabs, and the new window is a group of its own beside it.
 	var curNode *ui.WMNode
@@ -296,7 +296,7 @@ func (a *App) SplitWindow(dir SplitDir, targetArg string) {
 	a.StatusMsg = fmt.Sprintf("%s split -> Window [%d] %s (%d panes)", dirName, a.windowDisplayIndex(newWin.ID), path.Base(newWin.FilePath), a.WindowCount())
 }
 
-// CloseActiveWindow closes the currently focused split window (keeping its buffer open in memory like Helix).
+// CloseActiveWindow closes the currently focused split window.
 // Returns true if a split window was closed, or false if only 1 window remained.
 func (a *App) CloseActiveWindow() bool {
 	return a.CloseWindowByID(a.ActiveWinID)
@@ -409,7 +409,7 @@ func (a *App) EnterWindowMode() {
 	a.ensureWM()
 	a.ZenMode = false
 	a.Overlay = OverlayNone
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.PanelPendingG = false
 	if a.Vim == nil {
 		a.Vim = editor.NewVimState()
@@ -533,7 +533,7 @@ func (a *App) handleWindowModeKey(raw string) {
 	}
 }
 
-// OpenBufferPicker opens the Helix-style Buffer Picker (`Space b` / `:buffers` / `:b` / `:ls`).
+// OpenBufferPicker opens the Buffer Picker (`Space b` / `:buffers` / `:b` / `:ls`).
 func (a *App) OpenBufferPicker() {
 	var items []PaletteItem
 	for i, fp := range a.OpenTabs {

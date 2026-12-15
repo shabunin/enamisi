@@ -393,7 +393,7 @@ func isHexHash(s string) bool {
 	return true
 }
 
-// --- Persistent Local History Store (JetBrains Local History) ---
+// --- Persistent Local History Store ---
 
 // HistorySnapshot describes one real point-in-time file snapshot stored on disk.
 type HistorySnapshot struct {

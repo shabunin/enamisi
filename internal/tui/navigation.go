@@ -130,7 +130,7 @@ func (a *App) OpenStdlibBrowser(pkgArg string) {
 
 // RescanStdlibDocs launches an asynchronous scan of the workspace, CMake/Make library headers,
 // installed GOROOT/src Go stdlib, Python 3 inspect, and system C headers while showing a live
-// progress modal with an IntelliJ-style "In Background" button.
+// progress modal with an "In Background" button.
 func (a *App) RescanStdlibDocs() {
 	a.StartAsyncDocScan(false)
 }

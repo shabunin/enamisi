@@ -13,7 +13,7 @@ import (
 
 // OpenAbout shows what the editor is, and the build of it that runs: :about.
 func (a *App) OpenAbout() {
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.Overlay = OverlayAbout
 }
 

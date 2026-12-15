@@ -1396,7 +1396,7 @@ type SectionHeaderSpec struct {
 	Actions   []ButtonSpec // inline action buttons rendered on the right when expanded
 }
 
-// RenderSectionHeader renders an IntelliJ / VS Code style stacked collapsible section divider row
+// RenderSectionHeader renders a stacked collapsible section divider row
 // (`├─ ▾ CHANGES (3) ── +A -A ✓Cmt ↻ ─┤` or `├─ ▸ BRANCHES (2) ────── main ─┤`)
 // and registers hitboxes for both the section toggle header and any inline action buttons.
 func RenderSectionHeader(r Rect, rowOffset int, borderColor string, spec SectionHeaderSpec, sink HitboxSink) string {

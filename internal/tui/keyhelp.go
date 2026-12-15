@@ -11,7 +11,7 @@ import (
 // a panel when it is given the focus, until the next key. F1 shows them, or hides them. The
 // user's own shortcuts of the mode are in them, as in the menus.
 
-type hintList = []editor.HelixHint
+type hintList = []editor.LeaderHint
 
 var windowKeys = hintList{
 	{Key: "h/j/k/l", Label: "Focus"}, {Key: "H/J/K/L", Label: "Move"}, {Key: "w/W", Label: "Next / Previous"},
@@ -186,7 +186,7 @@ func (a *App) dialogKeysOf(place string) (string, hintList) {
 // keysPlace is where the user is, for the keys that are told: "" where none are.
 func (a *App) keysPlace() string {
 	switch {
-	case a.HelixLeader != "" || len(a.keyPending) > 0:
+	case a.PendingLeader != "" || len(a.keyPending) > 0:
 		return ""
 	case a.Overlay != OverlayNone:
 		return a.dialogPlace()
@@ -274,14 +274,14 @@ func (a *App) placeKeys(place string) (string, []keyHint) {
 func (a *App) tip(title string, keys ...string) {
 	a.tipTitle, a.tipKeys = title, nil
 	for i := 0; i+1 < len(keys); i += 2 {
-		a.tipKeys = append(a.tipKeys, editor.HelixHint{Key: keys[i], Label: keys[i+1]})
+		a.tipKeys = append(a.tipKeys, editor.LeaderHint{Key: keys[i], Label: keys[i+1]})
 	}
 	a.tipSeq++
 }
 
 // tipShown is the tip, if one is shown.
 func (a *App) tipShown() (string, []keyHint) {
-	if len(a.tipKeys) == 0 || a.HelixLeader != "" || len(a.keyPending) > 0 {
+	if len(a.tipKeys) == 0 || a.PendingLeader != "" || len(a.keyPending) > 0 {
 		return "", nil
 	}
 	hints := make([]keyHint, len(a.tipKeys))

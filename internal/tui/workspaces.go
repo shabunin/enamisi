@@ -60,7 +60,7 @@ func (a *App) takeWorkspace(i int) {
 	a.WM, a.WMInitialized, a.EditorWins = ws.wm, ws.wmInit, ws.wins
 	a.ActiveWinID, a.Focus = ws.activeWin, ws.focus
 	a.SidebarVisible, a.BottomVisible, a.TasksOpen, a.MaximizedPanel = ws.sidebar, ws.bottom, ws.tasks, ws.maximized
-	a.Overlay, a.PanelPendingG, a.HelixLeader = OverlayNone, false, ""
+	a.Overlay, a.PanelPendingG, a.PendingLeader = OverlayNone, false, ""
 	// A buffer has one cursor, that of the window that was worked in: the window that is
 	// worked in now gives it its own.
 	if win := a.EditorWins[a.ActiveWinID]; win != nil && win.FilePath != "" {
@@ -117,7 +117,7 @@ func (a *App) NewWorkspace(name string) bool {
 	a.WM, a.WMInitialized = a.newWMTree(), true
 	a.SidebarVisible, a.BottomVisible = false, false
 	a.TasksOpen, a.MaximizedPanel, a.Focus = false, "", "empty"
-	a.Overlay, a.PanelPendingG, a.HelixLeader = OverlayNone, false, ""
+	a.Overlay, a.PanelPendingG, a.PendingLeader = OverlayNone, false, ""
 	if a.isWindowMode() {
 		a.ExitWindowMode()
 	}

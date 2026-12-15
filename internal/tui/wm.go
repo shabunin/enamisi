@@ -202,7 +202,7 @@ func (a *App) focusWMNode(n *ui.WMNode) {
 	a.WM.Focus(n)
 	a.Overlay = OverlayNone
 	a.PanelPendingG = false
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	if fs := a.WM.Fullscreen(); fs == nil {
 		a.MaximizedPanel = ""
 	}

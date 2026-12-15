@@ -14,7 +14,7 @@ import (
 	"github.com/shabunin/enamisi/internal/fs"
 )
 
-func newJetBrainsTestApp(t *testing.T) (*App, string, func() string) {
+func newToolsTestApp(t *testing.T) (*App, string, func() string) {
 	t.Helper()
 	root := t.TempDir()
 	ownSettings(t, filepath.Join(root, ".enamisi-config.json"))
@@ -59,7 +59,7 @@ func (w *Worker) Run() error {
 }
 
 func TestSearchEverywhereAndRecentLocations(t *testing.T) {
-	app, mainPath, render := newJetBrainsTestApp(t)
+	app, mainPath, render := newToolsTestApp(t)
 
 	// Open Search Everywhere via :se
 	app.executeExCommand("se")
@@ -103,7 +103,7 @@ func TestSearchEverywhereAndRecentLocations(t *testing.T) {
 }
 
 func TestExtendShrinkASTSelectionAndPostfixCompletion(t *testing.T) {
-	app, _, _ := newJetBrainsTestApp(t)
+	app, _, _ := newToolsTestApp(t)
 	buf := app.ActiveBuffer()
 	if buf == nil {
 		t.Fatal("expected active buffer")
@@ -152,7 +152,7 @@ func TestExtendShrinkASTSelectionAndPostfixCompletion(t *testing.T) {
 }
 
 func TestCallHierarchyAndImplementationsTUI(t *testing.T) {
-	app, _, render := newJetBrainsTestApp(t)
+	app, _, render := newToolsTestApp(t)
 	buf := app.ActiveBuffer()
 
 	// Put cursor on 'helper' (line 7, 0-indexed) and open Call Hierarchy
@@ -188,7 +188,7 @@ func TestCallHierarchyAndImplementationsTUI(t *testing.T) {
 }
 
 func TestLocalHistoryTUI(t *testing.T) {
-	app, _, render := newJetBrainsTestApp(t)
+	app, _, render := newToolsTestApp(t)
 	buf := app.ActiveBuffer()
 	origLine := buf.Lines[0]
 
@@ -214,7 +214,7 @@ func TestLocalHistoryTUI(t *testing.T) {
 }
 
 func TestConditionalBreakpointsAndDebugEvalModal(t *testing.T) {
-	app, _, render := newJetBrainsTestApp(t)
+	app, _, render := newToolsTestApp(t)
 
 	// Set conditional breakpoint on line 8 via :bcond
 	buf := app.ActiveBuffer()
@@ -244,7 +244,7 @@ func TestScratchFileHTTPClientBookmarksAndTodos(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	app, _, _ := newJetBrainsTestApp(t)
+	app, _, _ := newToolsTestApp(t)
 
 	// 1. Toggle Bookmark with ToggleBookmark and open Bookmarks overlay
 	app.ToggleBookmark("entry")
@@ -290,7 +290,7 @@ func TestScratchFileHTTPClientBookmarksAndTodos(t *testing.T) {
 }
 
 func TestZenModeLineNumbers(t *testing.T) {
-	app, _, _ := newJetBrainsTestApp(t)
+	app, _, _ := newToolsTestApp(t)
 	buf := app.ActiveBuffer()
 	buf.Cursor = editor.Pos{Line: 5, Col: 0} // 1-based line 6
 	app.ToggleZenMode()
@@ -386,7 +386,7 @@ func TestFirstStartDocScanAndLiveProgressBar(t *testing.T) {
 	app.Render()
 	bgFrame := frames[len(frames)-1]
 	if !strings.Contains(bgFrame, "%") || (!strings.Contains(bgFrame, "░") && !strings.Contains(bgFrame, "█")) {
-		t.Fatalf("expected status bar to show IntelliJ-style background scan progress bar and percentage")
+		t.Fatalf("expected status bar to show the background scan progress bar and percentage")
 	}
 	// Verify progress bar stays visible even on a narrow 68-col terminal with a long status message!
 	app.Resize(68, 24)

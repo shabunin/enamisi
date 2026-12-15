@@ -230,7 +230,7 @@ func (a *App) activePanelGroup() string {
 // FocusPanel focuses a named panel or bottom sub-tab, making it visible and restoring maximized state if needed.
 func (a *App) FocusPanel(target string) {
 	a.PanelPendingG = false
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.Overlay = OverlayNone
 
 	switch strings.ToLower(strings.TrimSpace(target)) {
@@ -699,8 +699,8 @@ func (a *App) openSelectedDiagnostic(keepFocus bool) {
 
 func (a *App) handleSidebarKey(raw string) {
 	// Support Space Leader from inside sidebar too
-	if a.HelixLeader == "space" {
-		a.HelixLeader = ""
+	if a.PendingLeader == "space" {
+		a.PendingLeader = ""
 		a.dispatchSpaceLeader(raw)
 		return
 	}
@@ -725,7 +725,7 @@ func (a *App) handleSidebarKey(raw string) {
 
 	switch raw {
 	case " ":
-		a.HelixLeader = "space"
+		a.PendingLeader = "space"
 	case ":":
 		a.OpenCommandMenu()
 	case "f", "F":
@@ -1148,8 +1148,8 @@ func (a *App) handleBottomPanelKey(raw string) {
 			return
 		}
 	}
-	if a.HelixLeader == "space" {
-		a.HelixLeader = ""
+	if a.PendingLeader == "space" {
+		a.PendingLeader = ""
 		a.dispatchSpaceLeader(raw)
 		return
 	}
@@ -1174,7 +1174,7 @@ func (a *App) handleBottomPanelKey(raw string) {
 	visH := maxInt(1, a.Layout.BottomRect.H-2)
 	switch raw {
 	case " ":
-		a.HelixLeader = "space"
+		a.PendingLeader = "space"
 	case ":":
 		a.OpenCommandMenu()
 	case "f", "F":
@@ -1407,7 +1407,7 @@ func (a *App) dispatchSpaceLeader(raw string) {
 	case "g":
 		a.ToggleGitBlame()
 	case "l":
-		a.HelixLeader = "panels"
+		a.PendingLeader = "panels"
 	case "G":
 		if a.SidebarVisible && a.SidebarTab == "git" && a.Focus == "git" {
 			a.FocusPanel("editor")

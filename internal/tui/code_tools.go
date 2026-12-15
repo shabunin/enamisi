@@ -27,8 +27,8 @@ type RecentLocation struct {
 	Snippet   []string
 }
 
-// initJetBrainsState initializes persistent Bookmarks, Git signs, and Local History state.
-func (a *App) initJetBrainsState() {
+// initToolState initializes persistent Bookmarks, Git signs, and Local History state.
+func (a *App) initToolState() {
 	if a.GitSigns == nil {
 		a.GitSigns = make(map[string]map[int]vcs.GutterSign)
 	}
@@ -52,7 +52,7 @@ func (a *App) liveBufferContentsMap() map[string]string {
 // 1. SEARCH EVERYWHERE (Space Space or :se) & RECENT LOCATIONS (:recent / Space E)
 // ============================================================================
 
-// OpenSearchEverywhere opens the unified JetBrains "Search Everywhere" modal across Files, AST Symbols,
+// OpenSearchEverywhere opens the unified "Search Everywhere" modal across Files, AST Symbols,
 // Ex Commands/Actions, Settings, Bookmarks, and Workspace TODOs.
 func (a *App) OpenSearchEverywhere() {
 	a.Overlay = OverlaySearchEverywhere
@@ -261,7 +261,7 @@ func (a *App) recordRecentLocation(filePath string, line1Based int, action strin
 	a.RecentLocations = next
 }
 
-// OpenRecentLocations opens the JetBrains Recent Locations popup (:recent / Space E) with live code snippets.
+// OpenRecentLocations opens the Recent Locations popup (:recent / Space E) with live code snippets.
 func (a *App) OpenRecentLocations() {
 	if buf := a.ActiveBuffer(); buf != nil {
 		a.recordRecentLocation(buf.FilePath, buf.Cursor.Line+1, "current")
@@ -1213,7 +1213,7 @@ func (a *App) renderDebugEvalOverlay() string {
 	return out.String()
 }
 
-// inlineDebugVarsSuffix returns JetBrains-style inline virtual variable annotations (`  // x = 42, y = 10`)
+// inlineDebugVarsSuffix returns inline virtual variable annotations (`  // x = 42, y = 10`)
 // for source lines in the active debugger frame.
 func (a *App) inlineDebugVarsSuffix(filePath string, lineNum int, lineText string) string {
 	if a.Debug == nil || !a.Debug.Active || a.Debug.Exited {

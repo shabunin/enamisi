@@ -120,7 +120,7 @@ def collect_scope_decls(stmts):
                 collect_target_names(t, ns)
                 for n in ns:
                     bound.setdefault(n.id, (n.lineno, n.col_offset + 1))
-                # Like pyflakes and PyCharm: what is unpacked may go unused, unless it is
+                # Like pyflakes: what is unpacked may go unused, unless it is
                 # a, b = 1, 2 which assigns each.
                 if isinstance(t, ast.Name):
                     locals_assign.append((t.id, t.lineno, t.col_offset + 1))

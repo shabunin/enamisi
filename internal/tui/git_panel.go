@@ -16,7 +16,7 @@ const (
 	gitTabStash    = 3
 )
 
-// GitPanelState holds all live state for the docked IntelliJ-style Git left panel
+// GitPanelState holds all live state for the docked Git left panel
 // as well as the cached repository summary rendered in the status bar.
 type GitPanelState struct {
 	Status             vcs.GitRepoStatus
@@ -165,7 +165,7 @@ func (a *App) refreshGitPreview() {
 	}
 }
 
-// OpenGitPanel docks and focuses the IntelliJ-style Git left side panel (`:git`, `:gs`, `Space G`,
+// OpenGitPanel docks and focuses the Git left side panel (`:git`, `:gs`, `Space G`,
 // or clicking the status bar branch badge / `⎇ GIT` sidebar tab).
 func (a *App) OpenGitPanel(initialTab int) {
 	if initialTab < gitTabChanges || initialTab > gitTabStash {
@@ -173,7 +173,7 @@ func (a *App) OpenGitPanel(initialTab int) {
 	}
 	a.ZenMode = false
 	a.Overlay = OverlayNone
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.PanelPendingG = false
 	if a.MaximizedPanel != "" && a.MaximizedPanel != "explorer" {
 		a.MaximizedPanel = ""
@@ -1183,7 +1183,7 @@ func (a *App) gitZenSummary() string {
 	return fmt.Sprintf("  \x1b[38;5;244m⎇ %s\x1b[0m", br)
 }
 
-// renderSidebarHeaderTabs builds the IntelliJ-style clickable [PROJECT] [⎇ GIT] tab header
+// renderSidebarHeaderTabs builds the clickable [PROJECT] [⎇ GIT] tab header
 // for the left sidebar top border via the unified ui.RenderTabBar component.
 func (a *App) gitSectionSpecs(compact bool) []ui.SectionHeaderSpec {
 	chgTitle, brTitle, logTitle, stTitle := "CHANGES", "BRANCHES", "COMMITS", "STASHES"
@@ -1289,7 +1289,7 @@ func (a *App) gitSectionSpecs(compact bool) []ui.SectionHeaderSpec {
 	return specs
 }
 
-// renderGitSidebar renders the docked IntelliJ-style Git left panel inside SidebarRect
+// renderGitSidebar renders the docked Git left panel inside SidebarRect
 // using collapsible stacked accordion sections (▾ CHANGES, ▸ BRANCHES, ▸ COMMITS, ▸ STASHES)
 // built from the unified internal/ui component library.
 func (a *App) renderGitSidebar(r Rect) []string {

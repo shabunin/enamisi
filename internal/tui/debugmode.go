@@ -28,7 +28,7 @@ func (a *App) EnterDebugMode(targetName string) {
 	a.Vim.ClearPending()
 	a.Vim.Mode = editor.VimDebug
 	a.VimMode = editor.VimDebug
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.Overlay = OverlayNone
 	a.BottomVisible = true
 	a.BottomTab = "debugger"
@@ -47,7 +47,7 @@ func (a *App) ExitDebugMode(stopSession bool) {
 	a.Vim.ClearPending()
 	a.Vim.Mode = editor.VimNormal
 	a.VimMode = editor.VimNormal
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	if stopSession {
 		a.closeDebugger()
 		a.StatusMsg = "Debugger stopped — returned to NORMAL mode"
@@ -127,9 +127,9 @@ func (a *App) DebugPrintExpr(expr string) {
 // Code is strictly READ-ONLY: navigation works freely, GDB single-char keys drive the debugger, and edit keys are blocked.
 func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 	// Leader dispatch inside DEBUG mode (Space and read-only g motions)
-	if a.HelixLeader != "" {
-		leader := a.HelixLeader
-		a.HelixLeader = ""
+	if a.PendingLeader != "" {
+		leader := a.PendingLeader
+		a.PendingLeader = ""
 		if raw == "\x1b" {
 			return
 		}
@@ -315,9 +315,9 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			buf.Clamp()
 		}
 	case "g":
-		a.HelixLeader = "g"
+		a.PendingLeader = "g"
 	case " ":
-		a.HelixLeader = "space"
+		a.PendingLeader = "space"
 	case ":":
 		a.OpenCommandMenu()
 	case "f", "F":

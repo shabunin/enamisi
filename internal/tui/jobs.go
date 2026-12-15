@@ -448,7 +448,7 @@ func (a *App) CancelBgJobs() int {
 func (a *App) OpenBgTasks() {
 	a.ZenMode = false
 	a.Overlay = OverlayNone
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.ensureWM()
 	if a.TasksOpen {
 		a.WMClosePane("tasks")
@@ -662,15 +662,15 @@ func (a *App) renderBgJobPanelBanner(job *BgJob) string {
 
 // handleTasksPanelKey handles keyboard input when the tiled/floating Background Tasks pane has focus.
 func (a *App) handleTasksPanelKey(raw string) {
-	if a.HelixLeader == "space" {
-		a.HelixLeader = ""
+	if a.PendingLeader == "space" {
+		a.PendingLeader = ""
 		a.dispatchSpaceLeader(raw)
 		return
 	}
 	tasks := a.collectActiveTasks()
 	switch raw {
 	case " ":
-		a.HelixLeader = "space"
+		a.PendingLeader = "space"
 	case ":":
 		a.OpenCommandMenu()
 	case "F":

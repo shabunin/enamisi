@@ -976,17 +976,17 @@ func (b *Buffer) FindAll(query string) []FindMatch {
 	return matches
 }
 
-// HelixHint describes a single entry in the Helix/Kakoune leader hint popup.
-type HelixHint struct {
+// LeaderHint describes a single entry in the leader hint popup.
+type LeaderHint struct {
 	Key   string
 	Label string
 }
 
-// HelixHintMenu returns the action table for Space or g leader menus.
-func HelixHintMenu(leader string) (string, []HelixHint) {
+// LeaderHintMenu returns the action table for Space or g leader menus.
+func LeaderHintMenu(leader string) (string, []LeaderHint) {
 	switch leader {
 	case "space":
-		return "SPACE LEADER", []HelixHint{
+		return "SPACE LEADER", []LeaderHint{
 			{":", "Command Menu"},
 			{"f", "Find File"},
 			{"/", "Find in Files"},
@@ -1024,7 +1024,7 @@ func HelixHintMenu(leader string) (string, []HelixHint) {
 			{"g", "Git Blame"},
 		}
 	case "g":
-		return "GOTO (g)", []HelixHint{
+		return "GOTO (g)", []LeaderHint{
 			{"n", "Next Buffer"},
 			{"p", "Prev Buffer"},
 			{"j", "Page Down"},
@@ -1047,7 +1047,7 @@ func HelixHintMenu(leader string) (string, []HelixHint) {
 			{"l", "Line End"},
 		}
 	default:
-		return fmt.Sprintf("REGISTER (%s)", leader), []HelixHint{
+		return fmt.Sprintf("REGISTER (%s)", leader), []LeaderHint{
 			{`"`, "Default Register"},
 			{"+", "Clipboard"},
 			{"a", "Register a"},

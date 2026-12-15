@@ -165,7 +165,7 @@ type App struct {
 	// Modal Editing State + Leader Hints + Registers
 	VimMode       editor.VimMode
 	Vim           *editor.VimState
-	HelixLeader   string
+	PendingLeader string
 	Registers     map[rune]string
 	Clipboard     string
 	SearchForward bool
@@ -236,7 +236,7 @@ type App struct {
 	SettingsFilter      string
 	SettingsFiltering   bool
 
-	// JetBrains Power Features state (AST Selection Ladder, Call Hierarchy, Implementations, Local History, Git Signs/Blame, Bookmarks/TODOs, Recent Locations, Conditional Breakpoints & Live Debug Eval)
+	// Code tools state (AST Selection Ladder, Call Hierarchy, Implementations, Local History, Git Signs/Blame, Bookmarks/TODOs, Recent Locations, Conditional Breakpoints & Live Debug Eval)
 	SelectionHistory      []analysis.SpanRange
 	spanSelected          analysis.SpanRange // the piece of syntax selectSpan selected last,
 	spanAnchor            editor.Pos         // and the selection it made of it
@@ -455,7 +455,7 @@ func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath 
 		StartedAt:           time.Now(),
 		EditorWins:          make(map[int]*EditorWindow),
 	}
-	app.initJetBrainsState()
+	app.initToolState()
 	app.loadAndApplyConfig(true)
 	return app
 }
@@ -507,7 +507,7 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	a.MaximizedPanel = ""
 	a.PanelPendingG = false
 	a.Overlay = OverlayNone
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	if a.Vim == nil {
 		a.Vim = editor.NewVimState()
 	}
@@ -1333,7 +1333,7 @@ func (a *App) handleKey(raw string) (pasted bool) {
 func (a *App) onlyMovesCursor(raw string) bool {
 	v := a.Vim
 	if a.Focus != "editor" || a.Overlay != OverlayNone || v == nil || v.Mode != editor.VimNormal ||
-		a.HelixLeader != "" || a.foldPending || a.macroPending != 0 || a.isWindowMode() ||
+		a.PendingLeader != "" || a.foldPending || a.macroPending != 0 || a.isWindowMode() ||
 		v.PendingOp != 0 || v.PendingTextObj != 0 || v.PendingChar != 0 || v.PendingReg {
 		return false
 	}

@@ -27,7 +27,7 @@ func (a *App) ToggleZenMode() {
 		a.BottomVisible = false
 		a.Focus = "editor"
 		a.Overlay = OverlayNone
-		a.HelixLeader = ""
+		a.PendingLeader = ""
 		a.StatusMsg = "Zen Mode"
 		a.tip("ZEN", "Space Z", "Leave Zen Mode", ":zen", "The Same")
 	} else {

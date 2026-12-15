@@ -92,8 +92,8 @@ func (a *App) handleIDEKey(raw string) {
 	}
 
 	// 2.5. Space l: the menu of the panels, the same wherever the focus is
-	if a.HelixLeader == "panels" {
-		a.HelixLeader = ""
+	if a.PendingLeader == "panels" {
+		a.PendingLeader = ""
 		a.dispatchPanelsLeader(raw)
 		return
 	}
@@ -166,14 +166,14 @@ func (a *App) handleIDEKey(raw string) {
 }
 
 func (a *App) handleEmptyWorkspaceKey(raw string) {
-	if a.HelixLeader == "space" {
-		a.HelixLeader = ""
+	if a.PendingLeader == "space" {
+		a.PendingLeader = ""
 		a.dispatchSpaceLeader(raw)
 		return
 	}
 	switch raw {
 	case " ":
-		a.HelixLeader = "space"
+		a.PendingLeader = "space"
 	case ":":
 		a.OpenCommandMenu()
 	case "f", "F":
@@ -517,9 +517,9 @@ func (a *App) handleVimNormalOrVisual(buf *editor.Buffer, raw string) {
 	}
 
 	// Leader hint dispatch (`Space` and `g`, including `gt`, `[N]gt`, `gT`, `[N]gT`, `[N]gg`, `dgg`, `ygg`, `cgg`, `gc`, `gf`, `gi`, `gb`)
-	if a.HelixLeader != "" {
-		leader := a.HelixLeader
-		a.HelixLeader = ""
+	if a.PendingLeader != "" {
+		leader := a.PendingLeader
+		a.PendingLeader = ""
 		if raw == "\x1b" {
 			a.Vim.ClearPending()
 			return
@@ -530,11 +530,11 @@ func (a *App) handleVimNormalOrVisual(buf *editor.Buffer, raw string) {
 		}
 		if leader == "g" {
 			switch raw {
-			case "n": // Helix Next Buffer in active window (`gn`)
+			case "n": // Next Buffer in active window (`gn`)
 				cnt := a.Vim.EffectiveCount()
 				a.Vim.ClearPending()
 				a.NextTab(cnt, false)
-			case "p": // Helix Previous Buffer in active window (`gp`)
+			case "p": // Previous Buffer in active window (`gp`)
 				cnt := a.Vim.EffectiveCount()
 				a.Vim.ClearPending()
 				a.PrevTab(cnt)
@@ -619,7 +619,7 @@ func (a *App) handleVimNormalOrVisual(buf *editor.Buffer, raw string) {
 		return
 	}
 
-	// JetBrains Structural AST Extend / Shrink Selection in Visual Mode (+ / = to extend, - to shrink)
+	// Structural AST Extend / Shrink Selection in Visual Mode (+ / = to extend, - to shrink)
 	if (a.Vim.Mode == editor.VimVisual || a.Vim.Mode == editor.VimVisualLine) && a.Vim.PendingOp == 0 && a.Vim.PendingTextObj == 0 && a.Vim.PendingChar == 0 {
 		if raw == "+" || raw == "=" {
 			a.ExtendSelection()
@@ -653,10 +653,10 @@ func (a *App) applyVimAction(buf *editor.Buffer, act editor.VimAction) {
 	}
 
 	switch act.Special {
-	case "helix-space":
-		a.HelixLeader = "space"
-	case "helix-g":
-		a.HelixLeader = "g"
+	case "leader-space":
+		a.PendingLeader = "space"
+	case "leader-g":
+		a.PendingLeader = "g"
 	case "vimperator":
 		a.ActivateVimperator()
 	case "prev-decl":

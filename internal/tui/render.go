@@ -159,8 +159,8 @@ func (a *App) RenderFrame() string {
 		out.WriteString(a.renderOverlay())
 	} else if a.gitPromptWindowed() {
 		out.WriteString(a.renderGitPromptWindow())
-	} else if a.HelixLeader != "" {
-		out.WriteString(a.renderHelixHintWindow())
+	} else if a.PendingLeader != "" {
+		out.WriteString(a.renderLeaderHintWindow())
 	} else if title, hints := a.pendingHints(); len(hints) > 0 {
 		out.WriteString(a.renderKeyHints(title, hints))
 	} else if title, hints := a.placeKeysShown(); len(hints) > 0 {
@@ -189,7 +189,7 @@ func (a *App) Render() {
 	a.keysOfOpenedDialog()
 	a.keepFolds()
 	a.keepBreakpoints()
-	hasOverlay := a.Overlay != OverlayNone || a.HelixLeader != "" || (a.Vim != nil && a.Vim.PendingReg) || a.gitPromptWindowed() ||
+	hasOverlay := a.Overlay != OverlayNone || a.PendingLeader != "" || (a.Vim != nil && a.Vim.PendingReg) || a.gitPromptWindowed() ||
 		(len(a.keyPending) > 0 && a.pendingHintsShown()) || a.placeKeysOn()
 	if !a.ZenMode && !hasOverlay {
 		a.Hitboxes = a.Hitboxes[:0]
@@ -2010,14 +2010,14 @@ func (a *App) renderOverlay() string {
 	return ""
 }
 
-func (a *App) renderHelixHintWindow() string {
+func (a *App) renderLeaderHintWindow() string {
 	var title string
 	var hints []keyHint
-	if prefix, ok := leaderKeys[a.HelixLeader]; ok {
+	if prefix, ok := leaderKeys[a.PendingLeader]; ok {
 		title, hints = a.menuHints(prefix, a.keyModeOf(true))
 	} else {
-		var menu []editor.HelixHint
-		title, menu = editor.HelixHintMenu(a.HelixLeader)
+		var menu []editor.LeaderHint
+		title, menu = editor.LeaderHintMenu(a.PendingLeader)
 		for _, h := range menu {
 			hints = append(hints, keyHint{Key: h.Key, Label: h.Label})
 		}

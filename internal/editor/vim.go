@@ -21,7 +21,7 @@ type VimAction struct {
 	Modified   bool
 	CopiedText string
 	Status     string
-	Special    string // "", "helix-space", "helix-g", "vimperator", "ex-cmdline", "search-fwd", "search-bwd", "search-word-fwd", "search-word-bwd", "find-next", "find-prev", "prev-decl", "next-decl", "show-regs"
+	Special    string // "", "leader-space", "leader-g", "vimperator", "ex-cmdline", "search-fwd", "search-bwd", "search-word-fwd", "search-word-bwd", "find-next", "find-prev", "prev-decl", "next-decl", "show-regs"
 }
 
 // VimState holds the complete modal Vim state machine: counts, operators, registers, marks, and dot-repeat.
@@ -201,8 +201,8 @@ func (v *VimState) ReadRegister(reg rune) (RegisterEntry, bool) {
 	return RegisterEntry{}, false
 }
 
-// FormatRegisterHints returns live register rows for the Helix-style `"` register popup and `:reg`.
-func (v *VimState) FormatRegisterHints() []HelixHint {
+// FormatRegisterHints returns live register rows for the `"` register popup and `:reg`.
+func (v *VimState) FormatRegisterHints() []LeaderHint {
 	preview := func(r rune) string {
 		e, ok := v.Registers[r]
 		if !ok || e.Text == "" {
@@ -220,7 +220,7 @@ func (v *VimState) FormatRegisterHints() []HelixHint {
 		return fmt.Sprintf("[%s] %q", kind, flat)
 	}
 
-	hints := []HelixHint{
+	hints := []LeaderHint{
 		{`"`, "Unnamed default  " + preview('"')},
 		{"0", "Last yank        " + preview('0')},
 		{"+", "System clipboard " + preview('+')},
@@ -229,7 +229,7 @@ func (v *VimState) FormatRegisterHints() []HelixHint {
 	// Show populated delete ring 1..3
 	for r := '1'; r <= '3'; r++ {
 		if e, ok := v.Registers[r]; ok && e.Text != "" {
-			hints = append(hints, HelixHint{string(r), "Delete history   " + preview(r)})
+			hints = append(hints, LeaderHint{string(r), "Delete history   " + preview(r)})
 		}
 	}
 	// Show any populated named registers a..z (or guide for a/b)
@@ -242,14 +242,14 @@ func (v *VimState) FormatRegisterHints() []HelixHint {
 	sort.Slice(named, func(i, j int) bool { return named[i] < named[j] })
 	if len(named) == 0 {
 		hints = append(hints,
-			HelixHint{"a-z", `Named reg (e.g. "ayy yank, "ap paste)`},
-			HelixHint{"A-Z", `Append reg (e.g. "Ayy append to "a)`},
+			LeaderHint{"a-z", `Named reg (e.g. "ayy yank, "ap paste)`},
+			LeaderHint{"A-Z", `Append reg (e.g. "Ayy append to "a)`},
 		)
 	} else {
 		for _, r := range named {
-			hints = append(hints, HelixHint{string(r), "Named register   " + preview(r)})
+			hints = append(hints, LeaderHint{string(r), "Named register   " + preview(r)})
 		}
-		hints = append(hints, HelixHint{"A-Z", `Uppercase appends to register a-z`})
+		hints = append(hints, LeaderHint{"A-Z", `Uppercase appends to register a-z`})
 	}
 	return hints
 }
@@ -530,8 +530,8 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 			return VimAction{Status: v.PendingSummary()}
 		}
 		if raw == "g" {
-			// Support dgg / ygg / cgg via helix-g or direct check
-			return VimAction{Special: "helix-g"}
+			// Support dgg / ygg / cgg via leader-g or direct check
+			return VimAction{Special: "leader-g"}
 		}
 	}
 
@@ -734,10 +734,10 @@ func processVimKey(buf *Buffer, v *VimState, raw string) VimAction {
 	switch raw {
 	case " ":
 		v.ClearPending()
-		return VimAction{Special: "helix-space"}
+		return VimAction{Special: "leader-space"}
 	case "g":
 		// Keep count alive for 10gg!
-		return VimAction{Special: "helix-g"}
+		return VimAction{Special: "leader-g"}
 	case "f", "F":
 		v.ClearPending()
 		return VimAction{Special: "vimperator"}

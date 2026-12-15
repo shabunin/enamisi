@@ -133,8 +133,8 @@ func TestDialogsFitALowTerminal(t *testing.T) {
 				switch {
 				case app.Overlay != OverlayNone:
 					drawn = app.renderOverlay()
-				case app.HelixLeader != "":
-					drawn = app.renderHelixHintWindow()
+				case app.PendingLeader != "":
+					drawn = app.renderLeaderHintWindow()
 				case app.Vim != nil && app.Vim.PendingReg:
 					drawn = app.renderVimRegisterHintWindow()
 				}

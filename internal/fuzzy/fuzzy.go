@@ -48,7 +48,7 @@ func asciiLower(b byte) byte {
 	return b
 }
 
-// Match performs an IntelliJ/fzf-style optimal fuzzy match of query against target.
+// Match performs an fzf-style optimal fuzzy match of query against target.
 // Multi-word queries (whitespace separated) require every token to match (AND semantics).
 // Higher scores represent stronger matches: exact > prefix > word/CamelCase boundary > contiguous > scattered.
 func Match(query, target string) Result {

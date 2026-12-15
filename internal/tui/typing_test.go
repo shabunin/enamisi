@@ -424,7 +424,7 @@ func TestCursorKeyDoesNotWaitForAnalysis(t *testing.T) {
 		}
 		app.HandleKey("\x1b")
 		app.HandleKey("\x1b")
-		app.Overlay, app.HelixLeader, app.foldPending, app.macroPending, app.macroRec = OverlayNone, "", false, 0, 0
+		app.Overlay, app.PendingLeader, app.foldPending, app.macroPending, app.macroRec = OverlayNone, "", false, 0, 0
 		app.Vim.ClearPending()
 		app.Vim.Mode, app.VimMode = editor.VimNormal, editor.VimNormal
 		app.Focus = "editor"
@@ -444,7 +444,7 @@ func TestCursorKeyDoesNotWaitForAnalysis(t *testing.T) {
 		}
 		app.HandleKey("\x1b")
 		app.HandleKey("\x1b")
-		app.Overlay, app.HelixLeader, app.foldPending, app.macroPending, app.macroRec = OverlayNone, "", false, 0, 0
+		app.Overlay, app.PendingLeader, app.foldPending, app.macroPending, app.macroRec = OverlayNone, "", false, 0, 0
 		app.Vim.ClearPending()
 		app.Vim.Mode, app.VimMode = editor.VimNormal, editor.VimNormal
 	}

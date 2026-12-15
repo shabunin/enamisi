@@ -63,7 +63,7 @@ func TestProjectPanelKeepsFileNamesInSight(t *testing.T) {
 // The leader menu is there to tell its keys: in a terminal too low for one column it has as
 // many columns as it takes, and leaves none out.
 func TestLeaderMenuShowsEveryKey(t *testing.T) {
-	_, hints := editor.HelixHintMenu("space")
+	_, hints := editor.LeaderHintMenu("space")
 	for _, size := range [][2]int{{200, 50}, {120, 36}, {80, 24}, {60, 20}} {
 		app := narrowApp(t, size[0], size[1])
 		app.HandleKey(" ")

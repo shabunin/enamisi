@@ -431,7 +431,7 @@ func detectEnclosingBlock(filePath string, lines []string, cursorLine int) (int,
 	return openLine, closeLine, "code block"
 }
 
-// --- 2. Real Postfix Completion Engine (JetBrains .if, .nn, .nil, .for, .fori, .print, .var, .ret, .len, .not) ---
+// --- 2. Real Postfix Completion Engine (.if, .nn, .nil, .for, .fori, .print, .var, .ret, .len, .not) ---
 
 // PostfixResult describes a completed postfix transformation on the active editor buffer.
 type PostfixResult struct {
@@ -444,7 +444,7 @@ type PostfixResult struct {
 
 var rePostfixToken = regexp.MustCompile(`^(\s*)(.+?)\.([A-Za-z!]+)\s*$`)
 
-// TryExpandPostfix inspects the text before the cursor on cursorLine for a JetBrains-style `<expr>.<key>`
+// TryExpandPostfix inspects the text before the cursor on cursorLine for a postfix `<expr>.<key>`
 // postfix template and expands it into idiomatic Go, C, or Python code.
 func TryExpandPostfix(filePath string, lines []string, cursorLine, cursorCol int, indentUnit string) PostfixResult {
 	if cursorLine < 0 || cursorLine >= len(lines) {

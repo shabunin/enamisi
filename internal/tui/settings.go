@@ -184,7 +184,7 @@ func (a *App) OpenSettings() {
 	a.SettingsFiltering = false
 	a.SettingsIdx = 0
 	a.SettingsScroll = 0
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.StatusMsg = "Settings"
 }
 

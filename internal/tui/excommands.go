@@ -429,7 +429,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 			a.OpenGotoFile()
 		}
 
-	// Helix Windows, Splits & Buffer Picker
+	// Windows, Splits & Buffer Picker
 	case "vsplit", "vs", "vnew":
 		a.SplitWindow(SplitVertical, arg)
 	case "hsplit", "hs", "sp", "split", "hnew":

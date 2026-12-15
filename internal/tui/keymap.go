@@ -85,7 +85,7 @@ func (a *App) keyModeOf(beneath bool) string {
 	if a.paneHasKeyboard() {
 		return "terminal"
 	}
-	if a.Overlay != OverlayNone || (a.HelixLeader != "" && !beneath) || a.foldPending || a.macroPending != 0 || a.wsMovePending || a.PanelPendingG {
+	if a.Overlay != OverlayNone || (a.PendingLeader != "" && !beneath) || a.foldPending || a.macroPending != 0 || a.wsMovePending || a.PanelPendingG {
 		return ""
 	}
 	if a.isWindowMode() {
@@ -153,7 +153,7 @@ func (a *App) applyKeymap(raw string) bool {
 	if a.keymapFeeding > 0 || (len(a.Keys) == 0 && len(a.keyPending) == 0) {
 		return false
 	}
-	if len(a.keyPending) == 0 && a.HelixLeader != "" {
+	if len(a.keyPending) == 0 && a.PendingLeader != "" {
 		return a.applyInMenu(raw)
 	}
 	if len(a.keyPending) == 0 {
@@ -186,7 +186,7 @@ func leaderOf(keys []string) string {
 // applyInMenu takes a key pressed in a menu of keys (Space, g, Space l) that, with the keys of
 // the menu before it, is a shortcut of the user's or starts one.
 func (a *App) applyInMenu(raw string) bool {
-	prefix, ok := leaderKeys[a.HelixLeader]
+	prefix, ok := leaderKeys[a.PendingLeader]
 	mode := a.keyModeOf(true)
 	if !ok || mode == "" {
 		return false
@@ -198,7 +198,7 @@ func (a *App) applyInMenu(raw string) bool {
 	if exact, longer := a.lookupKeys(mode, keys); exact == nil && !longer {
 		return false
 	}
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.keyPending = keys
 	a.resolveKeys(false)
 	return true
@@ -302,7 +302,7 @@ func (a *App) menuHints(prefix []string, mode string) (string, []keyHint) {
 
 // mergeHints are the editor's own keys that go on from prefix, with the user's shortcuts of a
 // mode that do so in them.
-func (a *App) mergeHints(title string, builtin []editor.HelixHint, prefix []string, mode string) (string, []keyHint) {
+func (a *App) mergeHints(title string, builtin []editor.LeaderHint, prefix []string, mode string) (string, []keyHint) {
 	var hints []keyHint
 	bs := a.bindingsOf(mode)
 	for _, h := range builtin {
@@ -325,7 +325,7 @@ func (a *App) mergeHints(title string, builtin []editor.HelixHint, prefix []stri
 			continue
 		}
 		rest := b.Keys[len(prefix):]
-		if len(rest) == 1 && slices.ContainsFunc(builtin, func(h editor.HelixHint) bool { return h.Key == rest[0] }) {
+		if len(rest) == 1 && slices.ContainsFunc(builtin, func(h editor.LeaderHint) bool { return h.Key == rest[0] }) {
 			continue // in the menu already, as the user's
 		}
 		key := config.FormatKeys(rest)
@@ -338,18 +338,18 @@ func (a *App) mergeHints(title string, builtin []editor.HelixHint, prefix []stri
 }
 
 // builtinMenu is the editor's own menu of keys of a leader.
-func builtinMenu(leader string) (title string, hints []editor.HelixHint) {
+func builtinMenu(leader string) (title string, hints []editor.LeaderHint) {
 	switch leader {
 	case "":
 		return "", nil
 	case "panels":
 		for _, k := range panelKeys {
-			hints = append(hints, editor.HelixHint{Key: k.key, Label: k.label})
+			hints = append(hints, editor.LeaderHint{Key: k.key, Label: k.label})
 		}
-		return "PANELS (Space l)", append(hints, editor.HelixHint{Key: "q", Label: "Close This Pane"},
-			editor.HelixHint{Key: "w", Label: "Window Mode"}, editor.HelixHint{Key: "r", Label: "Reset Layout"})
+		return "PANELS (Space l)", append(hints, editor.LeaderHint{Key: "q", Label: "Close This Pane"},
+			editor.LeaderHint{Key: "w", Label: "Window Mode"}, editor.LeaderHint{Key: "r", Label: "Reset Layout"})
 	}
-	return editor.HelixHintMenu(leader)
+	return editor.LeaderHintMenu(leader)
 }
 
 // bindingLabel says what a shortcut does: the name of what its keys do in a menu of the

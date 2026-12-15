@@ -100,8 +100,8 @@ func TestShortcutsOfSeveralKeysWait(t *testing.T) {
 	pressKeys(app, "\x1b")
 	// The keys of the leader can be a shortcut too, which comes before its menu.
 	pressKeys(app, " ", "z")
-	if len(app.WM.Minimized) != 1 || app.HelixLeader != "" {
-		t.Fatalf("Space z: %d minimized, leader %q", len(app.WM.Minimized), app.HelixLeader)
+	if len(app.WM.Minimized) != 1 || app.PendingLeader != "" {
+		t.Fatalf("Space z: %d minimized, leader %q", len(app.WM.Minimized), app.PendingLeader)
 	}
 	// Space and another key are the leader's as before.
 	app.WMRestore(0)
@@ -159,8 +159,8 @@ func TestHintsShowTheUsersShortcuts(t *testing.T) {
 	}
 	// The wait over, the editor's own menu is open, and the user's keys are still taken in it.
 	app.flushKeys()
-	if app.HelixLeader != "space" || !strings.Contains(screen(), "z   :wm minimize") {
-		t.Fatalf("after the wait: leader %q", app.HelixLeader)
+	if app.PendingLeader != "space" || !strings.Contains(screen(), "z   :wm minimize") {
+		t.Fatalf("after the wait: leader %q", app.PendingLeader)
 	}
 	pressKeys(app, "z")
 	if len(app.WM.Minimized) != 1 {

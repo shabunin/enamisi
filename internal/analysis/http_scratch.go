@@ -18,7 +18,7 @@ import (
 	"github.com/shabunin/enamisi/internal/fs"
 )
 
-// --- 1. Built-in JetBrains-style Native HTTP Client (.http / .rest files) ---
+// --- 1. Built-in HTTP Client (.http / .rest files) ---
 
 // HTTPRequestSpec represents one parsed HTTP request block from a `.http` / `.rest` file.
 type HTTPRequestSpec struct {
@@ -237,7 +237,7 @@ func ExecuteHTTPRequest(reqSpec HTTPRequestSpec) ([]string, string) {
 	return out, summary
 }
 
-// --- 2. Persistent JetBrains-style Scratch Files (:scratch) ---
+// --- 2. Persistent Scratch Files (:scratch) ---
 
 func scratchesRootDir() string {
 	if cfgEnv := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); cfgEnv != "" {

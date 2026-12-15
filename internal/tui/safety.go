@@ -49,7 +49,7 @@ func (a *App) handlePanic(what string, r any, stack []byte) {
 	logPath := writeCrashLog(what, r, stack)
 	a.WriteRecovery()
 	a.Overlay = OverlayNone
-	a.HelixLeader = ""
+	a.PendingLeader = ""
 	a.VimpPrefix = ""
 	if a.Vim != nil {
 		a.Vim.ClearPending()
