@@ -277,13 +277,13 @@ func probeCompilerIncludes(ccBin string) []string {
 func InstallHint() string {
 	switch runtime.GOOS {
 	case "darwin":
-		return "Run `xcode-select --install && brew install go python delve` (run `charm-ide doctor` for details)"
+		return "Run `xcode-select --install && brew install go python delve` (run `enamisi doctor` for details)"
 	case "freebsd":
-		return "Run `pkg install go gcc binutils python3 gdb` (run `charm-ide doctor` for details)"
+		return "Run `pkg install go gcc binutils python3 gdb` (run `enamisi doctor` for details)"
 	case "windows":
-		return "Install Go, Python 3, and MSYS2/MinGW-w64 (run `charm-ide doctor` for details)"
+		return "Install Go, Python 3, and MSYS2/MinGW-w64 (run `enamisi doctor` for details)"
 	default:
-		return "Install missing tools with your distro package manager (run `charm-ide doctor` for exact commands)"
+		return "Install missing tools with your distro package manager (run `enamisi doctor` for exact commands)"
 	}
 }
 

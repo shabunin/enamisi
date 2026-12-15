@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/jedi"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/jedi"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // Python is understood by Jedi, if it is installed. Otherwise, and until it is ready, what is below

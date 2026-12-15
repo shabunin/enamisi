@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 func TestWhatAFindingIsAbout(t *testing.T) {

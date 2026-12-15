@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // The tests look at what a key did as soon as it is handled, on machines of any speed and under

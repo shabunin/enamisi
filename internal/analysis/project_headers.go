@@ -1,11 +1,11 @@
 package analysis
 
 import (
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/platform"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/platform"
 	"io/fs"
 	"os"
 	"os/exec"

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // slowGoCheck is how long a per-keystroke type check may take before its package moves to the

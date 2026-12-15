@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // LintJob is a file that a compiler or an interpreter has to look at.

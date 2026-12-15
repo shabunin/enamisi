@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
 )
 
 // After :mv, other files may still name what was moved by the place it had: an #include, an

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func TestAnalyzeGoCodeActionsForIfStructFuncAndExtract(t *testing.T) {

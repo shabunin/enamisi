@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // withJedi writes a Python project and waits until Jedi has started.

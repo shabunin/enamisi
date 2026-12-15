@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func TestComputeSelectionLadderAndExtend(t *testing.T) {
@@ -156,7 +156,7 @@ func TestNativeHTTPClientScratchAndTodos(t *testing.T) {
 	}
 
 	// Scratch file creation
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("ENAMISI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	scratchPath, err := analysis.CreateOrOpenScratchFile("go", `fmt.Println("scratch test")`)
 	if err != nil || !strings.HasSuffix(scratchPath, "scratch.go") {
 		t.Fatalf("expected scratch.go creation, got path=%q err=%v", scratchPath, err)

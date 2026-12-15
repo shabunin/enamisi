@@ -1,4 +1,4 @@
-"""Runs a Python program under bdb for CharmIDE.
+"""Runs a Python program under bdb for Enamisi.
 
 Its one argument says what to do, as JSON: the port to report to and the secret to show there, the
 program and what it is started with, the function to stop in first, the breakpoints, the directory
@@ -17,7 +17,7 @@ import threading
 import traceback
 import types
 
-SETUP = json.loads(os.environ.pop("CHARM_IDE_PY_DEBUG_SETUP"))
+SETUP = json.loads(os.environ.pop("ENAMISI_PY_DEBUG_SETUP"))
 TARGET = os.path.abspath(SETUP["target"])
 FUNCTION = SETUP.get("function") or ""
 ROOT = os.path.abspath(SETUP.get("root") or os.path.dirname(TARGET))

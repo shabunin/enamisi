@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 type dlvBackend struct {

@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func newJetBrainsTestApp(t *testing.T) (*App, string, func() string) {
 	t.Helper()
 	root := t.TempDir()
-	ownSettings(t, filepath.Join(root, ".charm-ide-config.json"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".local-history"))
+	ownSettings(t, filepath.Join(root, ".enamisi-config.json"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(root, ".local-history"))
 
 	osfs := fs.NewOSFS()
 	mainPath := filepath.Join(root, "main.go")
@@ -240,7 +240,7 @@ func TestConditionalBreakpointsAndDebugEvalModal(t *testing.T) {
 func TestScratchFileHTTPClientBookmarksAndTodos(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintln(w, `{"service":"charm-ide","ok":true}`)
+		fmt.Fprintln(w, `{"service":"enamisi","ok":true}`)
 	}))
 	defer srv.Close()
 
@@ -284,7 +284,7 @@ func TestScratchFileHTTPClientBookmarksAndTodos(t *testing.T) {
 		t.Fatal("timed out waiting for async HTTP request job")
 	}
 	joinedOut := strings.Join(app.OutputLines, "\n")
-	if !strings.Contains(joinedOut, "200") || !strings.Contains(joinedOut, `"charm-ide"`) {
+	if !strings.Contains(joinedOut, "200") || !strings.Contains(joinedOut, `"enamisi"`) {
 		t.Fatalf("expected real HTTP response in OutputLines, got:\n%s", joinedOut)
 	}
 }
@@ -330,7 +330,7 @@ func TestFirstStartDocScanAndLiveProgressBar(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", cacheDir)
 
 	root := t.TempDir()
-	ownSettings(t, filepath.Join(root, ".charm-ide-config.json"))
+	ownSettings(t, filepath.Join(root, ".enamisi-config.json"))
 	osfs := fs.NewOSFS()
 	mainPath := filepath.Join(root, "main.go")
 	_ = osfs.WriteFile(mainPath, "package main\nfunc main() {}\n")

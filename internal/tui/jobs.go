@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/platform"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // BgJob tracks an asynchronous external IDE operation (compile, run, test, flame, debug, shell, format, http)

@@ -4,7 +4,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // HintAction describes what happens when a Vimperator jump hint is selected.

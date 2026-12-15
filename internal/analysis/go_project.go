@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/deadcode"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/deadcode"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // Checks of a whole Go module. Each is made by a process of its own, at a low priority: it reads
@@ -108,7 +108,7 @@ type UnusedFunc = deadcode.Func
 var WorkerProgram string
 
 // FindUnusedFunctions finds the functions of the module at root that nothing reaches: the
-// editor is started anew for it, as "charm-ide unused". A test puts the search in its place.
+// editor is started anew for it, as "enamisi unused". A test puts the search in its place.
 var FindUnusedFunctions = func(root string) ([]UnusedFunc, error) {
 	if WorkerProgram == "" {
 		return nil, errors.New("there is no program to look for them")

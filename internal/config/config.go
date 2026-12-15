@@ -13,9 +13,9 @@ import (
 	"strings"
 )
 
-// Config holds all persistent CharmIDE user & workspace settings.
-// Stored as human-editable JSON at ~/.config/charm-ide/config.json (or %APPDATA%\charm-ide\config.json on Windows)
-// with optional per-project overrides in <projectRoot>/.charm-ide.json.
+// Config holds all persistent Enamisi user & workspace settings.
+// Stored as human-editable JSON at ~/.config/enamisi/config.json (or %APPDATA%\enamisi\config.json on Windows)
+// with optional per-project overrides in <projectRoot>/.enamisi.json.
 type Config struct {
 	// Appearance & Theme
 	Theme                string `json:"theme"`
@@ -96,7 +96,7 @@ var ValidUnderlines = []string{"auto", "wavy", "straight", "off"}
 // ValidTrueColor lists whether colours of 24 bits are used.
 var ValidTrueColor = []string{"auto", "on", "off"}
 
-// Default returns the canonical out-of-the-box CharmIDE configuration.
+// Default returns the canonical out-of-the-box Enamisi configuration.
 func Default() Config {
 	return Config{
 		Theme:                  "charm",
@@ -193,29 +193,72 @@ func (c *Config) Normalize() {
 
 // GlobalPath resolves the user's persistent config file path across Linux, macOS, FreeBSD, and Windows.
 func GlobalPath() string {
-	if env := strings.TrimSpace(os.Getenv("CHARM_IDE_CONFIG")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); env != "" {
 		return env
 	}
 	if runtime.GOOS != "windows" {
 		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-			return filepath.Join(xdg, "charm-ide", "config.json")
+			return filepath.Join(xdg, "enamisi", "config.json")
 		}
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return filepath.Join(home, ".config", "charm-ide", "config.json")
+			return filepath.Join(home, ".config", "enamisi", "config.json")
 		}
 	}
 	if dir, err := os.UserConfigDir(); err == nil && dir != "" {
-		return filepath.Join(dir, "charm-ide", "config.json")
+		return filepath.Join(dir, "enamisi", "config.json")
 	}
-	return filepath.Join(os.TempDir(), "charm-ide-config.json")
+	return filepath.Join(os.TempDir(), "enamisi-config.json")
 }
 
-// ProjectPath returns the optional workspace-local override path (<projectRoot>/.charm-ide.json).
+// ProjectPath returns the optional workspace-local override path (<projectRoot>/.enamisi.json).
+// A project that has only the file of the editor's old name, .charm-ide.json, keeps it.
 func ProjectPath(projectRoot string) string {
 	if strings.TrimSpace(projectRoot) == "" {
 		return ""
 	}
-	return filepath.Join(projectRoot, ".charm-ide.json")
+	p := filepath.Join(projectRoot, ".enamisi.json")
+	if _, err := os.Stat(p); err != nil {
+		if old := filepath.Join(projectRoot, OldProjectFile); fileExists(old) {
+			return old
+		}
+	}
+	return p
+}
+
+// OldProjectFile is the project's file of settings as it was named when the editor was charm-ide.
+const OldProjectFile = ".charm-ide.json"
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// MoveOldFolders gives the folders of the editor, from when it was named charm-ide, its name:
+// the settings and shortcuts, and the local history and caches. A folder of the new name is
+// never written over, and nothing is moved when ENAMISI_CONFIG names another place.
+func MoveOldFolders() {
+	if strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")) != "" || runtime.GOOS == "windows" {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	base := func(env, dflt string) string {
+		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+			return v
+		}
+		if home == "" {
+			return ""
+		}
+		return filepath.Join(home, dflt)
+	}
+	for _, b := range []string{base("XDG_CONFIG_HOME", ".config"), base("XDG_CACHE_HOME", ".cache")} {
+		if b == "" {
+			continue
+		}
+		old, now := filepath.Join(b, "charm-ide"), filepath.Join(b, "enamisi")
+		if fileExists(old) && !fileExists(now) {
+			_ = os.Rename(old, now)
+		}
+	}
 }
 
 // LoadResult tracks loaded Config plus which files were read.
@@ -234,7 +277,7 @@ type LoadResult struct {
 }
 
 // Load reads defaults, overlays the global user config file if it exists,
-// and then overlays <projectRoot>/.charm-ide.json if present.
+// and then overlays <projectRoot>/.enamisi.json if present.
 func Load(projectRoot string) LoadResult {
 	res := LoadResult{
 		Config:      Default(),
@@ -429,7 +472,7 @@ func Specs() []SettingSpec {
 		{Key: "unused_functions", Label: "Unused Functions", Category: "Toolchain", Type: "bool", Description: "Tell of the Go functions that no program of the project can reach (deadcode)"},
 		{Key: "vulnerabilities", Label: "Vulnerabilities", Category: "Toolchain", Type: "bool", Description: "Tell of known vulnerabilities that Go code reaches in its dependencies, if govulncheck is installed; asks vuln.go.dev"},
 		{Key: "auto_save_on_run", Label: "Auto-Save on Run", Category: "Toolchain", Type: "bool", Description: "Save buffer before Run, Debug, or Test"},
-		{Key: "sessions", Label: "Start as a Session", Category: "Toolchain", Type: "bool", Description: "Keep the editor running in the background: :detach leaves it, charm-ide attach comes back (as charm-ide -s does once)"},
+		{Key: "sessions", Label: "Start as a Session", Category: "Toolchain", Type: "bool", Description: "Keep the editor running in the background: :detach leaves it, enamisi attach comes back (as enamisi -s does once)"},
 		{Key: "gopls", Label: "gopls", Category: "Toolchain", Type: "enum", Options: ValidGoplsModes, Description: "More Go findings from gopls, if installed: save (runs for a check, keeps no memory); live (stays running, answers sooner); off"},
 		{Key: "prefer_debugger", Label: "Debugger", Category: "Toolchain", Type: "enum", Options: ValidDebuggers, Description: "auto, dlv, gdb, or lldb"},
 		{Key: "fuzz_seconds", Label: "Fuzzing Time", Category: "Toolchain", Type: "int", Min: 1, Max: maxFuzzSeconds, Step: 5, Description: "Seconds that :fuzz looks for failing inputs"},

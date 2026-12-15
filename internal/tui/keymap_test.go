@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // withKeys gives the editor the user's shortcuts, as keys.json would have them.
@@ -191,13 +191,13 @@ func TestAboutTellsTheBuild(t *testing.T) {
 	app.CB.CopyClip = func(s string) { copied = s }
 	app.executeExCommand("about")
 	s := wholeScreen(app)
-	for _, want := range []string{"About", "CharmIDE", "Version", "Commit", "keys.json"} {
+	for _, want := range []string{"About", "Enamisi", "Version", "Commit", "keys.json"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %q in\n%s", want, s)
 		}
 	}
 	pressKeys(app, "c")
-	if !strings.HasPrefix(copied, "charm-ide ") || app.Overlay != OverlayAbout {
+	if !strings.HasPrefix(copied, "enamisi ") || app.Overlay != OverlayAbout {
 		t.Errorf("c copied %q", copied)
 	}
 	pressKeys(app, "\x1b")

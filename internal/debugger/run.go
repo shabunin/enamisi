@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // Command is what it takes to run or build a file: one or more programs, each run after the one

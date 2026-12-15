@@ -1,12 +1,12 @@
 package tui
 
 import (
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fuzzy"
-	"charm-ide/internal/platform"
-	"charm-ide/internal/vimperator"
 	"fmt"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/vimperator"
 	"path"
 	"slices"
 	"sort"

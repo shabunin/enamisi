@@ -12,15 +12,16 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/config"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
-	"charm-ide/internal/tui"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/tui"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 func main() {
+	config.MoveOldFolders() // from when the editor was named charm-ide
 	// Handle standalone CLI subcommands before switching terminal to raw alternate screen
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -34,7 +35,7 @@ func main() {
 			runUnusedCLI(os.Args[2:])
 			return
 		case "version", "--version", "-v":
-			fmt.Printf("charm-ide %s\n", platform.BuildInfo())
+			fmt.Printf("enamisi %s\n", platform.BuildInfo())
 			return
 		case "help", "--help", "-h":
 			printCLIHelp()
@@ -74,7 +75,7 @@ parsed:
 	}
 	if asSession && !direct {
 		if os.Getenv(sessionEnv) != "" {
-			fmt.Fprintln(os.Stderr, "charm-ide: this is a terminal of a session already: started here, another would be shown inside it. Add --direct to start one that is not a session.")
+			fmt.Fprintln(os.Stderr, "enamisi: this is a terminal of a session already: started here, another would be shown inside it. Add --direct to start one that is not a session.")
 			os.Exit(1)
 		}
 		if code, started := openSession(root, file); started {
@@ -180,7 +181,7 @@ func resolveTarget(target string) (root, file string) {
 	}
 	if !osfs.Exists(resolved) {
 		if !osfs.IsDir(filepath.Dir(resolved)) {
-			fmt.Fprintf(os.Stderr, "charm-ide: %s: no such file or directory\n", target)
+			fmt.Fprintf(os.Stderr, "enamisi: %s: no such file or directory\n", target)
 			os.Exit(1)
 		}
 		return projectOf(filepath.Dir(resolved), home, os.TempDir()), resolved
@@ -331,7 +332,7 @@ func runConfigCLI(args []string) {
 		fmt.Printf("Reset defaults in %s\n", res.GlobalPath)
 	case "get":
 		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: charm-ide config get <key>")
+			fmt.Fprintln(os.Stderr, "Usage: enamisi config get <key>")
 			os.Exit(1)
 		}
 		if v, ok := res.Config.GetString(args[1]); ok {
@@ -342,7 +343,7 @@ func runConfigCLI(args []string) {
 		}
 	case "set":
 		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "Usage: charm-ide config set <key> [value]  (or <key>=<value>)")
+			fmt.Fprintln(os.Stderr, "Usage: enamisi config set <key> [value]  (or <key>=<value>)")
 			os.Exit(1)
 		}
 		rawKey := args[1]
@@ -370,28 +371,28 @@ func runConfigCLI(args []string) {
 			fmt.Printf("%s sets %s too, and wins in this project\n", res.ProjectPath, key)
 		}
 	default:
-		fmt.Fprintf(os.Stderr, "Usage: charm-ide config [show|path|init|reset|get <key>|set <key> <value>]\n")
+		fmt.Fprintf(os.Stderr, "Usage: enamisi config [show|path|init|reset|get <key>|set <key> <value>]\n")
 		os.Exit(1)
 	}
 }
 
 func printCLIHelp() {
-	fmt.Printf(`CharmIDE (%s) — Terminal IDE
+	fmt.Printf(`Enamisi (%s) — Terminal IDE
 
 Usage:
-  charm-ide [path]                Open directory or file
-  charm-ide -s [path]             The same as a session: :detach leaves it running
-  charm-ide attach [name]         Come back to a session (of this project, if not named)
-  charm-ide sessions              List the sessions that are running
-  charm-ide stdlib                Browse Go standard library (GOROOT/src)
-  charm-ide config [subcmd]       Manage settings (%s)
+  enamisi [path]                Open directory or file
+  enamisi -s [path]             The same as a session: :detach leaves it running
+  enamisi attach [name]         Come back to a session (of this project, if not named)
+  enamisi sessions              List the sessions that are running
+  enamisi stdlib                Browse Go standard library (GOROOT/src)
+  enamisi config [subcmd]       Manage settings (%s)
     show | path | init | reset    Inspect or reset config.json
     get <key> | set <key> <val>   Read or update a setting
-  charm-ide doctor [flags]        Check installed toolchains & debuggers
+  enamisi doctor [flags]        Check installed toolchains & debuggers
     --json | --plain | --strict   Output format & exit mode
-  charm-ide unused [dir]          List the Go functions that nothing can reach
+  enamisi unused [dir]          List the Go functions that nothing can reach
     --json                        As one JSON object
-  charm-ide version               Show platform & Go version
+  enamisi version               Show platform & Go version
 `, platform.HostSummary(), config.GlobalPath())
 }
 

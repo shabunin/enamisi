@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 func TestAsmSyntaxOf(t *testing.T) {

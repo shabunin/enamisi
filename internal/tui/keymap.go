@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/config"
-	"charm-ide/internal/editor"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/editor"
 )
 
 // The user's shortcuts, from keys.json (see config.LoadKeys): keys pressed in a mode are taken

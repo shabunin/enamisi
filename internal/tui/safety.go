@@ -11,8 +11,8 @@ import (
 	"runtime/debug"
 	"time"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // maxPanicBurst is how many internal errors within a few seconds end the session instead of looping.
@@ -65,7 +65,7 @@ func (a *App) handlePanic(what string, r any, stack []byte) {
 	a.prevCanvasValid = false
 	a.StatusMsg = fmt.Sprintf("Internal error in %s (recovered, log: %s)", what, logPath)
 	if a.panicBurst >= maxPanicBurst {
-		a.FatalMsg = fmt.Sprintf("charm-ide stopped after repeated internal errors: %v\nLog: %s\nUnsaved files were stored; reopen them and run :recover.", r, logPath)
+		a.FatalMsg = fmt.Sprintf("enamisi stopped after repeated internal errors: %v\nLog: %s\nUnsaved files were stored; reopen them and run :recover.", r, logPath)
 		a.InIDE = false
 	}
 }
@@ -75,7 +75,7 @@ func cacheDir(sub string) string {
 	if err != nil || base == "" {
 		base = os.TempDir()
 	}
-	return filepath.Join(base, "charm-ide", sub)
+	return filepath.Join(base, "enamisi", sub)
 }
 
 func writeCrashLog(what string, r any, stack []byte) string {

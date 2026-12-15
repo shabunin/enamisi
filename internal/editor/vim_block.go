@@ -6,7 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // Block is what Visual Block mode selects: a rectangle of the screen, from the corner where the

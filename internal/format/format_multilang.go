@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // FormatFile formats a file with its language's formatter, and says which one that was.

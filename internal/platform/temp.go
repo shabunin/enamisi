@@ -26,9 +26,9 @@ func TempFile(name string) string {
 		}
 	}
 	if tempDir == "" {
-		dir, err := os.MkdirTemp("", "charm-ide-")
+		dir, err := os.MkdirTemp("", "enamisi-")
 		if err != nil {
-			dir = filepath.Join(os.TempDir(), fmt.Sprintf("charm-ide-%d", os.Getpid()))
+			dir = filepath.Join(os.TempDir(), fmt.Sprintf("enamisi-%d", os.Getpid()))
 			_ = os.MkdirAll(dir, 0o700)
 		}
 		tempDir = dir

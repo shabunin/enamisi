@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // A notice tells that something that ran by itself is done: a build, a program, tests, a

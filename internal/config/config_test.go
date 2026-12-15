@@ -10,7 +10,7 @@ import (
 func TestSaveLoadAndProjectOverride(t *testing.T) {
 	tmp := t.TempDir()
 	globalFile := filepath.Join(tmp, "global", "config.json")
-	t.Setenv("CHARM_IDE_CONFIG", globalFile)
+	t.Setenv("ENAMISI_CONFIG", globalFile)
 
 	cfg := Default()
 	cfg.Theme = "tokyo-night"
@@ -26,7 +26,7 @@ func TestSaveLoadAndProjectOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Project override only changes tab_width and expand_tabs
-	if err := os.WriteFile(filepath.Join(projDir, ".charm-ide.json"), []byte(`{"tab_width": 8, "expand_tabs": true}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(projDir, ".enamisi.json"), []byte(`{"tab_width": 8, "expand_tabs": true}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,7 +99,7 @@ func TestChangedCopiesOnlyWhatTheSessionChanged(t *testing.T) {
 func TestLoadReportsUserSettingsAndProjectKeys(t *testing.T) {
 	tmp := t.TempDir()
 	globalFile := filepath.Join(tmp, "config.json")
-	t.Setenv("CHARM_IDE_CONFIG", globalFile)
+	t.Setenv("ENAMISI_CONFIG", globalFile)
 	if err := os.WriteFile(globalFile, []byte(`{"tab_width": 4, "theme": "nord", "terminal_shell": "/bin/sh"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestLoadReportsUserSettingsAndProjectKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The case of a key does not matter to the decoder, and a project's terminal_shell is ignored.
-	if err := os.WriteFile(filepath.Join(proj, ".charm-ide.json"), []byte(`{"Tab_Width": 8, "expand_tabs": true, "terminal_shell": "/bin/evil", "no_such_key": 1}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(proj, ".enamisi.json"), []byte(`{"Tab_Width": 8, "expand_tabs": true, "terminal_shell": "/bin/evil", "no_such_key": 1}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

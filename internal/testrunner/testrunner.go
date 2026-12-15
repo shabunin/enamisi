@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // TestMode selects what the Tests panel runs.

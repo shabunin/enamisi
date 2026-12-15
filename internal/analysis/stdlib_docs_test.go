@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func TestStdlibDocsScanCacheAndAutoRescanOnVersionUpdate(t *testing.T) {

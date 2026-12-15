@@ -10,22 +10,22 @@ import (
 	"sort"
 	"strings"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/config"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fuzzy"
-	"charm-ide/internal/testrunner"
-	"charm-ide/internal/ui"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/testrunner"
+	"github.com/shabunin/enamisi/internal/ui"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // settingsOrigin is what a save needs to write to the user's file only what the user changed,
-// and never what the project's .charm-ide.json sets.
+// and never what the project's .enamisi.json sets.
 type settingsOrigin struct {
 	global      config.Config // the defaults and the user's own file, without the project's
 	loaded      config.Config // Settings as they were when last read or saved
-	projectKeys []string      // the settings .charm-ide.json sets
+	projectKeys []string      // the settings .enamisi.json sets
 }
 
 // loadAndApplyConfig reads global + optional project-local config files and applies them to App.
@@ -60,7 +60,7 @@ func (a *App) applyConfig(applyLayout bool) {
 }
 
 // saveConfig writes to the persistent user config file the settings changed since they were
-// last read or saved. The project's .charm-ide.json is never written: it is often in the
+// last read or saved. The project's .enamisi.json is never written: it is often in the
 // repository, and what it sets must not become the user's setting for every project.
 func (a *App) saveConfig() error {
 	if a.ConfigPath == "" {
@@ -103,13 +103,13 @@ func (a *App) resetSettings() {
 	_ = a.saveConfig()
 }
 
-// projectSetsNote tells, for the status line, that the project's .charm-ide.json sets key, so
+// projectSetsNote tells, for the status line, that the project's .enamisi.json sets key, so
 // that what the user saved does not hold in this project once the settings are read again.
 func (a *App) projectSetsNote(key string) string {
 	if a.settingsOrigin == nil || !slices.Contains(a.settingsOrigin.projectKeys, key) {
 		return ""
 	}
-	return " · this project's .charm-ide.json sets it, and wins here on reload"
+	return " · this project's .enamisi.json sets it, and wins here on reload"
 }
 
 // reloadConfig reloads global + project config from disk and applies all changes live.
@@ -127,12 +127,12 @@ func (a *App) reloadConfig() {
 	}
 	src := shortenConfigPath(a.ConfigPath)
 	if a.ProjectConfigLoaded {
-		src += " + .charm-ide.json"
+		src += " + .enamisi.json"
 	}
 	a.StatusMsg = fmt.Sprintf("Reloaded settings (%s) · theme=%s", src, a.Settings.Theme)
 }
 
-// reloadConfigFromBuffer hot-reloads settings right after saving config.json or .charm-ide.json in the editor.
+// reloadConfigFromBuffer hot-reloads settings right after saving config.json or .enamisi.json in the editor.
 func (a *App) reloadConfigFromBuffer(filePath, content string) {
 	if a.FS != nil && !a.FS.IsOS() {
 		// In-memory filesystem test mode: parse directly from buffer content
@@ -162,7 +162,7 @@ func (a *App) reloadConfigFromBuffer(filePath, content string) {
 	a.StatusMsg = fmt.Sprintf("Saved & applied %s live · theme=%s ✓", path.Base(filePath), a.Settings.Theme)
 }
 
-// isConfigFilePath returns true if fp refers to the user config.json or a project .charm-ide.json.
+// isConfigFilePath returns true if fp refers to the user config.json or a project .enamisi.json.
 func (a *App) isConfigFilePath(fp string) bool {
 	if fp == "" {
 		return false
@@ -171,7 +171,7 @@ func (a *App) isConfigFilePath(fp string) bool {
 		return true
 	}
 	base := path.Base(strings.ReplaceAll(fp, "\\", "/"))
-	return base == ".charm-ide.json"
+	return base == ".enamisi.json" || base == config.OldProjectFile
 }
 
 // OpenSettings opens the interactive Settings TUI modal (:settings / Space ,).
@@ -754,7 +754,7 @@ func (a *App) renderSettingsOverlay() string {
 		cfgLabel := shortenConfigPath(a.ConfigPath)
 		projTag := ""
 		if a.ProjectConfigLoaded {
-			projTag = " \x1b[1;38;5;214m[+ .charm-ide.json]\x1b[0m"
+			projTag = " \x1b[1;38;5;214m[+ .enamisi.json]\x1b[0m"
 		}
 		rows = append(rows, fmt.Sprintf(" \x1b[38;5;245mConfig:\x1b[0m %s%s\x1b[0m%s", th.Accent, cfgLabel, projTag))
 
@@ -874,7 +874,7 @@ func formatSettingDisplayVal(sp config.SettingSpec, val string) string {
 
 func shortenConfigPath(p string) string {
 	if p == "" {
-		return "~/.config/charm-ide/config.json"
+		return "~/.config/enamisi/config.json"
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home) {
 		return "~" + strings.TrimPrefix(p, home)

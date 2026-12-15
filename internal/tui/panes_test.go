@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // kindsIn are the kinds of the panes of a container, in order.

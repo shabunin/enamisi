@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // TestMain keeps the tests away from the developer's own cache, settings, and history.
@@ -13,7 +13,7 @@ func TestMain(m *testing.M) {
 	for _, k := range []string{"MAKEFLAGS", "MFLAGS", "MAKELEVEL"} { // as main does
 		_ = os.Unsetenv(k)
 	}
-	dir, err := os.MkdirTemp("", "charm-ide-test-")
+	dir, err := os.MkdirTemp("", "enamisi-test-")
 	if err != nil {
 		panic(err)
 	}
@@ -28,12 +28,12 @@ func TestMain(m *testing.M) {
 	// Where the user keeps their own settings, history and index is named in the environment
 	// before all else, and the tests run in it when they are run from the editor: they would
 	// read those settings, and write their own over them.
-	for _, k := range []string{"CHARM_IDE_CONFIG", "CHARM_IDE_HISTORY_DIR", "CHARM_IDE_INDEX_CACHE_DIR"} {
+	for _, k := range []string{"ENAMISI_CONFIG", "ENAMISI_HISTORY_DIR", "ENAMISI_INDEX_CACHE_DIR"} {
 		_ = os.Unsetenv(k)
 	}
 	// What starts other programs by itself is off unless a test asks for it: gopls, and the
 	// checks of whole modules.
-	quiet := filepath.Join(dir, "config", "charm-ide", "config.json")
+	quiet := filepath.Join(dir, "config", "enamisi", "config.json")
 	if err := os.MkdirAll(filepath.Dir(quiet), 0o755); err != nil {
 		panic(err)
 	}

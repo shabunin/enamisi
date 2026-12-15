@@ -7,11 +7,11 @@ import (
 	"sort"
 	"strings"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/testrunner"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/testrunner"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 var bottomTabOrder = []string{"problems", "debugger", "profiler", "tests", "terminal", "output"}

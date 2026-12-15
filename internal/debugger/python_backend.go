@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 //go:embed python_driver.py
@@ -160,7 +160,7 @@ func startPythonSession(ctx context.Context, o Options) (DebugBackend, DebugStep
 	}
 	cmd := exec.Command(py, "-u", "-c", pythonDriver)
 	cmd.Dir = o.dir()
-	cmd.Env = append(programEnv(o), "CHARM_IDE_PY_DEBUG_SETUP="+string(setup))
+	cmd.Env = append(programEnv(o), "ENAMISI_PY_DEBUG_SETUP="+string(setup))
 	p := &pythonBackend{cmd: cmd, output: &lockedBuffer{}, exited: make(chan struct{})}
 	if o.TTY != "" {
 		tty, err := os.OpenFile(o.TTY, os.O_RDWR, 0)

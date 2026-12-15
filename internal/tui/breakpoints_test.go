@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func TestMovedLine(t *testing.T) {

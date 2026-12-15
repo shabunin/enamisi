@@ -16,7 +16,7 @@ func TestRunDoctorAndFormatting(t *testing.T) {
 	}
 
 	plain := FormatDoctorText(rep, false)
-	if !strings.Contains(plain, "CharmIDE Doctor") || !strings.Contains(plain, "Go Toolchain") || !strings.Contains(plain, "Python Toolchain") {
+	if !strings.Contains(plain, "Enamisi Doctor") || !strings.Contains(plain, "Go Toolchain") || !strings.Contains(plain, "Python Toolchain") {
 		t.Fatalf("unexpected plain doctor output:\n%s", plain)
 	}
 	if strings.Contains(plain, "\x1b[") {

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // Every panel is a pane of the tiling tree, as an editor window is: Project, Git, and the tools

@@ -3,11 +3,11 @@ package tui
 import "slices"
 
 // detach implements :detach. The editor that runs as a session lets its terminal go and runs
-// on, with its files, its shells and its debugger as they are: `charm-ide attach` comes back
+// on, with its files, its shells and its debugger as they are: `enamisi attach` comes back
 // to it. What is not saved is kept first, as it is when a terminal is lost.
 func (a *App) detach() {
 	if a.CB.Detach == nil {
-		a.StatusMsg = "Not a session: charm-ide -s starts one, which :detach leaves running"
+		a.StatusMsg = "Not a session: enamisi -s starts one, which :detach leaves running"
 		return
 	}
 	a.WriteRecoverySoon()
@@ -23,7 +23,7 @@ func (a *App) detach() {
 // that two sessions are gone between with the same two keys.
 func (a *App) openSessionsMenu() {
 	if a.CB.Sessions == nil || a.CB.SwitchSession == nil {
-		a.StatusMsg = "Not a session: charm-ide -s starts one, and charm-ide sessions lists them"
+		a.StatusMsg = "Not a session: enamisi -s starts one, and enamisi sessions lists them"
 		return
 	}
 	list := a.CB.Sessions()
@@ -71,7 +71,7 @@ func (a *App) openSessionsMenu() {
 // switchSession implements `:session <name or folder>`.
 func (a *App) switchSession(to string) {
 	if a.CB.SwitchSession == nil {
-		a.StatusMsg = "Not a session: charm-ide -s starts one, and charm-ide sessions lists them"
+		a.StatusMsg = "Not a session: enamisi -s starts one, and enamisi sessions lists them"
 		return
 	}
 	a.WriteRecoverySoon()

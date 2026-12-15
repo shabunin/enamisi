@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/format"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/testrunner"
-	"charm-ide/internal/tui"
-	"charm-ide/internal/ui"
-	"charm-ide/internal/vimperator"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/format"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/testrunner"
+	"github.com/shabunin/enamisi/internal/tui"
+	"github.com/shabunin/enamisi/internal/ui"
+	"github.com/shabunin/enamisi/internal/vimperator"
 )
 
 func newTestWorkspace(tb testing.TB) (fs.FileSystem, string) {
@@ -24,7 +24,7 @@ func newTestWorkspace(tb testing.TB) (fs.FileSystem, string) {
 	root := tb.TempDir()
 	osfs := fs.NewOSFS()
 	files := map[string]string{
-		"README.md": "# CharmIDE Workspace\nReal OS workspace.\n",
+		"README.md": "# Enamisi Workspace\nReal OS workspace.\n",
 		"go/main.go": `package main
 
 import "fmt"
@@ -694,7 +694,7 @@ func TestZenModeToggleLayoutAndRestoration(t *testing.T) {
 	if !strings.Contains(zenFrame, "ZEN · NORMAL") || !strings.Contains(zenFrame, "Exit Zen (:zen)") {
 		t.Fatalf("expected Zen header and status strip in ZenMode frame")
 	}
-	if strings.Contains(zenFrame, "PROJECT:") || strings.Contains(zenFrame, "CHARM-IDE Go") {
+	if strings.Contains(zenFrame, "PROJECT:") || strings.Contains(zenFrame, "ENAMISI Go") {
 		t.Fatalf("expected distracting IDE chrome hidden in ZenMode")
 	}
 
@@ -825,7 +825,7 @@ func TestSwappedHintKeysPageScrollAndQuitTabSemantics(t *testing.T) {
 		t.Fatalf("expected :q to close only 1 tab (%d -> %d), got %d", tabsBeforeQ, tabsBeforeQ-1, len(app.OpenTabs))
 	}
 
-	// :qa exits CharmIDE immediately even with multiple tabs still open
+	// :qa exits Enamisi immediately even with multiple tabs still open
 	if len(app.OpenTabs) < 2 {
 		t.Fatalf("expected >=2 tabs still open before :qa, got %d", len(app.OpenTabs))
 	}
@@ -834,7 +834,7 @@ func TestSwappedHintKeysPageScrollAndQuitTabSemantics(t *testing.T) {
 		t.Fatalf("expected :qa to close everything and exit IDE (InIDE=false)")
 	}
 
-	// :q on the last single tab exits CharmIDE
+	// :q on the last single tab exits Enamisi
 	app2 := tui.NewApp(osfs, 140, 40, tui.OutputCallbacks{}, root)
 	for _, ch := range ":tabonly\r" {
 		app2.HandleKey(string(ch))
@@ -1661,11 +1661,11 @@ func TestAsyncBgJobsStatusBarAndMinimalTopToolbar(t *testing.T) {
 	osfs, root := newTestWorkspace(t)
 	app := tui.NewApp(osfs, 130, 38, tui.OutputCallbacks{}, root)
 
-	// 1. Top toolbar shows small icon ◆ (no CHARM-IDE text) and only Run, Debug, Zen, Cfg, Cmd.
+	// 1. Top toolbar shows small icon ◆ (no ENAMISI text) and only Run, Debug, Zen, Cfg, Cmd.
 	plainFrame := []rune(tui.StripANSI(app.RenderFrame()))
 	topLine := string(plainFrame[:min(len(plainFrame), app.Cols)])
-	if strings.Contains(topLine, "CHARM-IDE") {
-		t.Fatalf("expected CHARM-IDE title label removed from top bar, got %q", topLine)
+	if strings.Contains(topLine, "ENAMISI") {
+		t.Fatalf("expected ENAMISI title label removed from top bar, got %q", topLine)
 	}
 	for _, want := range []string{"◆", "▶ Run", "◆ Debug", "Zen", "Cfg", ": Cmd"} {
 		if !strings.Contains(topLine, want) {

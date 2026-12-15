@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // lineMark is a stretch of a line, from one byte of it up to another, that is drawn with an

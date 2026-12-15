@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // pumpUntil runs what other goroutines have for the UI, until it is so.
@@ -35,7 +35,7 @@ func TestClangdInTheEditor(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	ownSettings(t, filepath.Join(root, ".config.json"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".history"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(root, ".history"))
 	file := filepath.Join(root, "box.c")
 	src := strings.Join([]string{
 		"struct box { int count; struct box *next; };",

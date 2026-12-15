@@ -9,11 +9,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // The files and the folders of the project are moved and deleted from the command line, with

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/config"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/tui"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/tui"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // project creates a throwaway project and opens it.
@@ -568,10 +568,10 @@ func TestRandomKeysNeverPanic(t *testing.T) {
 }
 
 // The tests keep their settings, their history and their index in a folder of their own, also
-// when the environment they are run in names the user's: from the editor, with CHARM_IDE_CONFIG
+// when the environment they are run in names the user's: from the editor, with ENAMISI_CONFIG
 // set, they read the user's settings and wrote a theme, a history and a scratch file over them.
 func TestTheTestsKeepToTheirOwnSettings(t *testing.T) {
-	for _, k := range []string{"CHARM_IDE_CONFIG", "CHARM_IDE_HISTORY_DIR", "CHARM_IDE_INDEX_CACHE_DIR"} {
+	for _, k := range []string{"ENAMISI_CONFIG", "ENAMISI_HISTORY_DIR", "ENAMISI_INDEX_CACHE_DIR"} {
 		if v := os.Getenv(k); v != "" {
 			t.Errorf("%s is %q in the tests", k, v)
 		}
@@ -579,7 +579,7 @@ func TestTheTestsKeepToTheirOwnSettings(t *testing.T) {
 	// The settings are found through XDG_CONFIG_HOME then, and the history and the index
 	// through XDG_CACHE_HOME: both are folders made for this run of the tests.
 	for what, dir := range map[string]string{"settings": config.GlobalPath(), "history and index": os.Getenv("XDG_CACHE_HOME")} {
-		if !strings.Contains(dir, "charm-ide-test-") {
+		if !strings.Contains(dir, "enamisi-test-") {
 			t.Errorf("the %s of the tests are in %q, not in a folder of their own", what, dir)
 		}
 	}

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // What is done to the layout beyond one pane: minimizing panes and groups, choosing a container

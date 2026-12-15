@@ -3,7 +3,7 @@ package tui
 import (
 	"fmt"
 
-	"charm-ide/internal/editor"
+	"github.com/shabunin/enamisi/internal/editor"
 )
 
 // Folding, with the keys of Vim: za closes the block that the cursor is on or in, or opens it if

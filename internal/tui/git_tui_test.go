@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/tui"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/tui"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 func findHitbox(app *tui.App, kind, payload string) (tui.Hitbox, bool) {
@@ -37,8 +37,8 @@ func TestGitPanelRealEndToEndTUI(t *testing.T) {
 		t.Skip("git not installed")
 	}
 
-	t.Setenv("CHARM_IDE_CONFIG_DIR", filepath.Join(t.TempDir(), "cfg"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
+	t.Setenv("ENAMISI_CONFIG_DIR", filepath.Join(t.TempDir(), "cfg"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
 	repo := t.TempDir()
 
 	mainFile := filepath.Join(repo, "main.go")
@@ -170,8 +170,8 @@ func TestGitDockedLeftPanelFullMouseSupport(t *testing.T) {
 		t.Skip("git not installed")
 	}
 
-	t.Setenv("CHARM_IDE_CONFIG_DIR", filepath.Join(t.TempDir(), "cfg"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
+	t.Setenv("ENAMISI_CONFIG_DIR", filepath.Join(t.TempDir(), "cfg"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
 	repo := t.TempDir()
 
 	mainFile := filepath.Join(repo, "main.go")

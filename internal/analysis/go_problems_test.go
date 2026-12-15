@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // goProblems returns what the editor shows for a lone Go file while it is typed: its syntax

@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/lsp"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/lsp"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // C is understood by clangd, if it is installed. Otherwise, and until it is ready, what is below

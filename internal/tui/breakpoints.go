@@ -13,11 +13,11 @@ import (
 	"strconv"
 	"strings"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // Breakpoints as a project keeps them: saved between runs of the IDE, moved with the lines that

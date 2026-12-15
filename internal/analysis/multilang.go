@@ -9,7 +9,7 @@ import (
 	"sync"
 )
 
-// Lang identifies a first-class supported language in CharmIDE (ASM, C, Go, Python).
+// Lang identifies a first-class supported language in Enamisi (ASM, C, Go, Python).
 type Lang string
 
 const (
@@ -44,7 +44,7 @@ func DetectLang(filePath string) Lang {
 	}
 }
 
-// IsSupportedSource reports whether filePath belongs to CharmIDE's ASM / C / Go / Python stack.
+// IsSupportedSource reports whether filePath belongs to Enamisi's ASM / C / Go / Python stack.
 func IsSupportedSource(filePath string) bool {
 	return DetectLang(filePath) != LangOther
 }

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"unicode"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // GoRootSrcDir locates the real Go standard library source directory on disk across Linux, macOS, FreeBSD, and Windows.
@@ -285,7 +285,7 @@ func findSymbolInList(syms []Symbol, name string) *Symbol {
 // ResolveDefinition resolves Go-to-Definition at (line, col) across both the active project AND
 // the Go standard library.
 func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col int, idx *ProjectIndex) *Symbol {
-	// 1. Check if cursor is on a Go import path string literal (e.g. "fmt", "net/http", "charm-ide/internal/tui")
+	// 1. Check if cursor is on a Go import path string literal (e.g. "fmt", "net/http", "github.com/shabunin/enamisi/internal/tui")
 	if DetectLang(curFilePath) == LangGo {
 		if impPath := ImportPathAt(curSrc, line, col); impPath != "" {
 			if fp, ok := PrimaryPackageFile(fsys, impPath); ok {
@@ -301,7 +301,7 @@ func ResolveDefinition(fsys fs.FileSystem, curFilePath, curSrc string, line, col
 					Stdlib:    true,
 				}
 			}
-			// Check internal project package import (e.g. "charm-ide/internal/tui")
+			// Check internal project package import (e.g. "github.com/shabunin/enamisi/internal/tui")
 			if idx != nil && idx.ProjectRoot != "" && fsys != nil {
 				parts := strings.SplitN(impPath, "/", 2)
 				if len(parts) == 2 {

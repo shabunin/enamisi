@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // Color is a terminal color: zero is the default, otherwise a palette index or an RGB value.

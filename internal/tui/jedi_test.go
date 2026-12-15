@@ -7,15 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func TestJediInTheEditor(t *testing.T) {
 	root := t.TempDir()
 	ownSettings(t, filepath.Join(root, ".config.json"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".history"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(root, ".history"))
 	files := map[string]string{
 		"shapes.py": "class Base:\n    def area(self):\n        return 0\n\n\nclass Square(Base):\n    def area(self):\n        return 4\n\n    def grow(self, by, twice=False):\n        return by\n",
 		"main.py":   "from shapes import Square\n\nsq = Square()\nsq.area()\n\n\ndef run(a):\n    return a + 1\n",

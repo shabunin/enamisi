@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/gosem"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/gosem"
+	"github.com/shabunin/enamisi/internal/platform"
 
 	"golang.org/x/mod/modfile"
 )
@@ -279,7 +279,7 @@ func (t *asmTool) run(filePath, src, header, obj string) (string, bool) {
 	if !containsArg(args, "%f") {
 		stdin = strings.NewReader(src)
 	} else {
-		tmp, err := os.MkdirTemp("", "charm-asm-*")
+		tmp, err := os.MkdirTemp("", "enamisi-asm-*")
 		if err != nil {
 			return "", false
 		}

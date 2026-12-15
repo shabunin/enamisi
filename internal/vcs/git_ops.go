@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // GitFileStatus represents one changed, staged, or untracked file from `git status --porcelain=v2`.

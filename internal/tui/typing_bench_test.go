@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // typingSource makes a file of about so many lines, of code as it is written.

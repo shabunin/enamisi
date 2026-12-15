@@ -4,8 +4,8 @@ import (
 	"path"
 	"sort"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/gosem"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/gosem"
 )
 
 // AnalyzeGoFiles type-checks every package that contains one of files and returns the errors by

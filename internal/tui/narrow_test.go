@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // The name of a file is what tells the rows of the project panel apart: a path that does not
@@ -36,7 +36,7 @@ func TestTailOfPath(t *testing.T) {
 // narrowApp opens a project whose files lie deep, in a terminal of the given size.
 func narrowApp(t *testing.T, cols, rows int) *App {
 	t.Helper()
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("ENAMISI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	root := t.TempDir()
 	for _, name := range []string{"internal/analysis/c_clangd.go", "internal/analysis/c_rename.go", "internal/analysis/go_types.go"} {
 		fp := filepath.Join(root, filepath.FromSlash(name))

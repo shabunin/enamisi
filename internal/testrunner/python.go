@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strconv"
 
-	"charm-ide/internal/debugger"
+	"github.com/shabunin/enamisi/internal/debugger"
 )
 
 //go:embed scripts/suite.py

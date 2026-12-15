@@ -32,7 +32,7 @@ func TestWriteFilePreservesModeAndLinks(t *testing.T) {
 	if string(b) != "new" || fi.Mode().Perm() != 0o755 {
 		t.Errorf("content %q mode %v", b, fi.Mode().Perm())
 	}
-	if left, _ := filepath.Glob(filepath.Join(dir, ".charm-ide-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(dir, ".enamisi-*")); len(left) != 0 {
 		t.Errorf("temporary files left behind: %v", left)
 	}
 }

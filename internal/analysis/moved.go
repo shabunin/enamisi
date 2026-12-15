@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/mod/modfile"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // A file or a folder that is given another place is named by its old one in other files: in

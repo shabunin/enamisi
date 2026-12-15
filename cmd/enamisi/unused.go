@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"charm-ide/internal/deadcode"
+	"github.com/shabunin/enamisi/internal/deadcode"
 )
 
 // runUnusedCLI prints the functions of the Go module in a directory that nothing can reach. The

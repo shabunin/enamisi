@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/deadcode"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/deadcode"
 )
 
 func TestChecksOfTheWholeModule(t *testing.T) {

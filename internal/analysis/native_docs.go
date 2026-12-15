@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // NativeDocEntry stores one real symbol extracted from Python stdlib (`inspect`) or C `/usr/include`.
@@ -52,11 +52,11 @@ var (
 func nativeCachePath(filename string) string {
 	dir := ""
 	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
-		dir = filepath.Join(xdg, "charm-ide")
+		dir = filepath.Join(xdg, "enamisi")
 	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dir = filepath.Join(home, ".cache", "charm-ide")
+		dir = filepath.Join(home, ".cache", "enamisi")
 	} else {
-		dir = filepath.Join(os.TempDir(), "charm-ide-cache")
+		dir = filepath.Join(os.TempDir(), "enamisi-cache")
 	}
 	return filepath.Join(dir, filename)
 }

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
 )
 
 func (a *App) isDebugMode() bool {

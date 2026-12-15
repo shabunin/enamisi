@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/gosem"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/gosem"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // AnalyzeGoPackage type-checks a Go file together with the declarations of the rest of its

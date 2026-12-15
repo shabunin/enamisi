@@ -18,10 +18,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/platform"
-	"charm-ide/internal/term"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/term"
 )
 
 type gdbBackend struct {

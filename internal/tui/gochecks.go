@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/analysis"
+	"github.com/shabunin/enamisi/internal/analysis"
 )
 
 // Checks of a whole Go module: the functions that nothing reaches, and the known vulnerabilities

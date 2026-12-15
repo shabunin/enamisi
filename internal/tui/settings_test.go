@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/config"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func newSettingsTestApp(t *testing.T) (*App, string, string) {
 	t.Helper()
-	cfgPath := filepath.Join(t.TempDir(), "charm-ide", "config.json")
-	t.Setenv("CHARM_IDE_CONFIG", cfgPath)
+	cfgPath := filepath.Join(t.TempDir(), "enamisi", "config.json")
+	t.Setenv("ENAMISI_CONFIG", cfgPath)
 
 	root := t.TempDir()
 	osfs := fs.NewOSFS()
@@ -72,11 +72,11 @@ func TestSettingsModalNavigationPersistenceAndReload(t *testing.T) {
 		t.Fatalf("expected persisted settings to reload, got theme=%q expand_tabs=%v", app2.Settings.Theme, app2.Settings.ExpandTabs)
 	}
 
-	// Verify workspace-local .charm-ide.json overrides global config.json cleanly
-	_ = os.WriteFile(filepath.Join(root, ".charm-ide.json"), []byte(`{"theme":"catppuccin","tab_width":2}`), 0o644)
+	// Verify workspace-local .enamisi.json overrides global config.json cleanly
+	_ = os.WriteFile(filepath.Join(root, ".enamisi.json"), []byte(`{"theme":"catppuccin","tab_width":2}`), 0o644)
 	app3 := NewApp(fs.NewOSFS(), 120, 36, OutputCallbacks{}, root)
 	if !app3.ProjectConfigLoaded || app3.Settings.Theme != "catppuccin" || app3.Settings.TabWidth != 2 || !app3.Settings.ExpandTabs {
-		t.Fatalf("expected .charm-ide.json override merged with global config, got loaded=%v theme=%q tw=%d et=%v",
+		t.Fatalf("expected .enamisi.json override merged with global config, got loaded=%v theme=%q tw=%d et=%v",
 			app3.ProjectConfigLoaded, app3.Settings.Theme, app3.Settings.TabWidth, app3.Settings.ExpandTabs)
 	}
 }
@@ -268,11 +268,11 @@ func TestSettingsModalFullMouseControl(t *testing.T) {
 	}
 }
 
-// A project's .charm-ide.json must not leak into the user's own config file when a setting is
+// A project's .enamisi.json must not leak into the user's own config file when a setting is
 // changed in the Settings screen, and must itself be left as it is.
 func TestSettingsSaveKeepsProjectOverridesOutOfUserConfig(t *testing.T) {
-	cfgPath := filepath.Join(t.TempDir(), "charm-ide", "config.json")
-	t.Setenv("CHARM_IDE_CONFIG", cfgPath)
+	cfgPath := filepath.Join(t.TempDir(), "enamisi", "config.json")
+	t.Setenv("ENAMISI_CONFIG", cfgPath)
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestSettingsSaveKeepsProjectOverridesOutOfUserConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	projFile := filepath.Join(root, ".charm-ide.json")
+	projFile := filepath.Join(root, ".enamisi.json")
 	projData := []byte("{\n  \"tab_width\": 8\n}\n")
 	if err := os.WriteFile(projFile, projData, 0o644); err != nil {
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func TestSettingsSaveKeepsProjectOverridesOutOfUserConfig(t *testing.T) {
 	if got := onDisk(); got.TabWidth != 4 || !got.ExpandTabs || got.Gopls != "off" {
 		t.Fatalf("expected tab_width 4, expand_tabs true, gopls off in the user's file; got %d %v %q", got.TabWidth, got.ExpandTabs, got.Gopls)
 	}
-	if strings.Contains(app.StatusMsg, ".charm-ide.json") {
+	if strings.Contains(app.StatusMsg, ".enamisi.json") {
 		t.Fatalf("expected no word of the project file for expand_tabs, got %q", app.StatusMsg)
 	}
 
@@ -341,7 +341,7 @@ func TestSettingsSaveKeepsProjectOverridesOutOfUserConfig(t *testing.T) {
 	if got := onDisk(); got.TabWidth != chosen || !got.ExpandTabs {
 		t.Fatalf("expected tab_width %d and expand_tabs in the user's file, got %d %v", chosen, got.TabWidth, got.ExpandTabs)
 	}
-	if !strings.Contains(app.StatusMsg, ".charm-ide.json") {
+	if !strings.Contains(app.StatusMsg, ".enamisi.json") {
 		t.Fatalf("expected the status to tell of the project file, got %q", app.StatusMsg)
 	}
 
@@ -367,8 +367,8 @@ func TestSettingsSaveKeepsProjectOverridesOutOfUserConfig(t *testing.T) {
 // Reset all makes the user's file the defaults, also for a setting that the project's file sets
 // to its default: that one did not change in the session, and must not be left as it was.
 func TestResetAllSettingsResetsTheUserConfigWhole(t *testing.T) {
-	cfgPath := filepath.Join(t.TempDir(), "charm-ide", "config.json")
-	t.Setenv("CHARM_IDE_CONFIG", cfgPath)
+	cfgPath := filepath.Join(t.TempDir(), "enamisi", "config.json")
+	t.Setenv("ENAMISI_CONFIG", cfgPath)
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestResetAllSettingsResetsTheUserConfigWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	projFile := filepath.Join(root, ".charm-ide.json")
+	projFile := filepath.Join(root, ".enamisi.json")
 	projData := []byte("{\n  \"tab_width\": 4\n}\n")
 	if err := os.WriteFile(projFile, projData, 0o644); err != nil {
 		t.Fatal(err)

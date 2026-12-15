@@ -1,4 +1,10 @@
-# CharmIDE
+# Enamisi
+
+> **Disclaimer:** a vibe-coded project for personal use, written with an AI coding assistant. It
+> does not pretend to be production-grade: it is the editor I study Go, C and assembly in, with
+> my own hands and without AI. See [DISCLAIMER.md](DISCLAIMER.md).
+
+![Enamisi: a Go file with its type hints, the project tree, the outline, and the tests that just passed](docs/images/screenshot.png)
 
 A modal terminal IDE for **Go**, **C**, **Python**, and **assembly** (GNU, Go's and NASM), written in pure
 Go. It builds to one static binary. Go code is understood by a type checker that runs inside the
@@ -10,22 +16,23 @@ editor, C by `clangd` and Python by Jedi if they are installed. The only modules
 Needs Go 1.26 or newer.
 
 ```sh
-make build                  # ./bin/charm-ide
-make install                # ~/.local/bin/charm-ide (change with PREFIX=/usr/local)
-go install ./cmd/charm-ide  # or where Go puts programs, ~/go/bin
+make build                  # ./bin/enamisi
+make install                # ~/.local/bin/enamisi (change with PREFIX=/usr/local)
+go install ./cmd/enamisi    # or where Go puts programs, ~/go/bin
+go install github.com/shabunin/enamisi/cmd/enamisi@latest
 ```
 
 ```sh
-charm-ide              # open the current directory
-charm-ide path/to/dir  # open a project
-charm-ide main.go      # open a file of the project around it, or start a new one
-charm-ide doctor       # which compilers and debuggers were found
+enamisi              # open the current directory
+enamisi path/to/dir  # open a project
+enamisi main.go      # open a file of the project around it, or start a new one
+enamisi doctor       # which compilers and debuggers were found
 ```
 
 Linux is the main platform. The code also compiles for macOS and Windows, but is not tested there:
 [docs/platforms.md](docs/platforms.md) lists what to check.
 
-CharmIDE runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
+Enamisi runs the real tools, those on your `PATH`, and says so when one is missing: `go`,
 `gcc`/`clang`, `clangd`, `make`, `cmake`, `as`/`ld`, `python3` and its Jedi, `git`; `dlv`, `gdb`, or `lldb`
 for debugging; `goimports`, `clang-format`, `ruff` or `black` for formatting; `nasm` or `yasm` and
 `llvm-objdump` for assembly, if you write it for NASM or for another processor; `gopls` for more
@@ -58,7 +65,7 @@ it is). Rename and Delete type `:mv old new` or `:rm file` for you to read and r
 removed.
 
 **The sidebar is a tree**: a folder is a row, with the number of files it holds while it is
-closed, and one that holds nothing but one folder shares its row with it (`cmd/charm-ide/`).
+closed, and one that holds nothing but one folder shares its row with it (`cmd/enamisi/`).
 A click or `Enter` opens and closes a folder, `l` opens it, `h` closes it or goes up to the
 folder of the row. Opening a file opens the folders it is in and puts the selection on it. The
 right button on a folder gives New file in it, Rename or move, Delete, Copy its path, and Open
@@ -174,7 +181,7 @@ another platform or in assembly. On 29 projects it finds 56 functions, in 13 of 
 that was looked at is dead. It reads everything the module depends on, which takes a second or
 two, five for the largest, and one to three gigabytes for that time, so it is done by a process
 of its own at a low priority: when a file of the module is first opened and after one is saved, at most once in
-fifteen seconds. `charm-ide unused [dir]` prints them without the editor.
+fifteen seconds. `enamisi unused [dir]` prints them without the editor.
 
 **Vulnerabilities that the code reaches** are told of as problems too (`vulnerabilities`, on at
 first; `:vulncheck` asks now), if `govulncheck` is installed: where the code calls towards a
@@ -291,7 +298,7 @@ are shown.
 
 ### Your own shortcuts
 
-Every key can be given another, or taken away, in `~/.config/charm-ide/keys.json` (beside
+Every key can be given another, or taken away, in `~/.config/enamisi/keys.json` (beside
 `config.json`; `:keys` makes it and opens it, and it is read again when it is saved). For each
 mode, the keys pressed and what they do instead: other keys of the editor as it has them by
 itself, or a command when it starts with `:`, or `<Nop>` for nothing.
@@ -323,9 +330,9 @@ yours to say.
 `:about` (or a click on the `◆` at the left of the header) tells the build that runs: its
 version, the commit it was built from and when it was made, whether it had changes not
 committed, the Go it was built with, and where the program, `config.json` and `keys.json` are.
-`c` copies the version, `k` opens your shortcuts. `charm-ide version` prints the same on one
+`c` copies the version, `k` opens your shortcuts. `enamisi version` prints the same on one
 line. `go build` stamps the commit by itself; a version of your own is given with
-`-ldflags "-X charm-ide/internal/platform.Version=1.2"`.
+`-ldflags "-X github.com/shabunin/enamisi/internal/platform.Version=1.2"`.
 
 ## Workspaces
 
@@ -372,7 +379,7 @@ one, the header shows them as numbers to click.
 | `:ws move 2`, `Space w M 2` | send the window there; this workspace stays shown, as in i3 |
 | `:ws name code`, then `:ws code` | name it, and jump by the name |
 | `:ws close` | close it: its files stay open |
-| `:ws save` | write the layout into the project, as `.charm-ide-layout.json`: the project opens with it |
+| `:ws save` | write the layout into the project, as `.enamisi-layout.json`: the project opens with it |
 | `:ws load`, `:ws forget` | take the saved layout up again; remove it |
 
 The saved layout holds the workspaces, how the panes of each are tiled (splits with their
@@ -387,17 +394,17 @@ The editor can run as a session, with no terminal of its own, so that no tmux is
 leave it running:
 
 ```
-charm-ide -s [path]      start the session of a project, or come back to it
-charm-ide attach [name]  come back to a session: of this folder's project, or the one named
-charm-ide sessions       list them: name, attached or not, pid, since when, project
+enamisi -s [path]      start the session of a project, or come back to it
+enamisi attach [name]  come back to a session: of this folder's project, or the one named
+enamisi sessions       list them: name, attached or not, pid, since when, project
 ```
 
 In the editor `:detach` gives the terminal back and leaves everything running: the files with
 what is not saved, the shells with what runs in them, the debugger. Closing the terminal, or
 losing an ssh connection, does the same. `:q` on the last file ends the session, as it ends
 the editor. There is one session to a project and one terminal to a session: a second one
-that attaches takes it over, and `charm-ide -s file` in a project whose session runs opens
-the file there. `charm-ide config set sessions true` makes every start a session;
+that attaches takes it over, and `enamisi -s file` in a project whose session runs opens
+the file there. `enamisi config set sessions true` makes every start a session;
 `--direct` starts once without one.
 
 From inside a session, `:sessions` (or `Space w S`) lists the sessions that run, with the
@@ -409,8 +416,8 @@ terminal came from. The terminal is not left in between.
 The editor draws its own screen, so a session keeps no copy of a screen: a terminal that
 attaches is drawn anew, at its own size. A key costs the same through a session (0.31 to
 0.33 ms either way, measured). A session that is detached still runs its language servers:
-`charm-ide sessions` shows what is left running. The socket is in a folder of yours alone
-(`$XDG_RUNTIME_DIR/charm-ide`), as who can write to it types into your shells. Not on Windows
+`enamisi sessions` shows what is left running. The socket is in a folder of yours alone
+(`$XDG_RUNTIME_DIR/enamisi`), as who can write to it types into your shells. Not on Windows
 yet.
 
 ## Your files are safe
@@ -438,7 +445,7 @@ make race    # tests with the race detector
 
 | Package | What is in it |
 |---|---|
-| `cmd/charm-ide` | Terminal setup, input decoding, main loop |
+| `cmd/enamisi` | Terminal setup, input decoding, main loop |
 | `internal/tui` | The application: windows, panels, commands, rendering |
 | `internal/editor` | Text buffer and the modal (Vim) engine |
 | `internal/analysis` | Indexing, diagnostics, completion, rename, refactorings; `Sem` is the one door to all of it |
@@ -455,3 +462,7 @@ All UI state belongs to the main loop. Other goroutines change it only through `
 The project index (symbols, run targets, the words of each file) is kept per file and stored in the
 user cache directory, so a save re-reads one file and a restart re-reads none. `go list` is not run:
 imports are resolved from `go.mod`, `go.work`, `vendor/` and the module cache.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Use it as it is: see [DISCLAIMER.md](DISCLAIMER.md).

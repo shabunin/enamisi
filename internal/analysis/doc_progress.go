@@ -3,7 +3,7 @@ package analysis
 import (
 	"os"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // DocScanProgress reports real-time progress while indexing Go stdlib, Python stdlib, or C headers.

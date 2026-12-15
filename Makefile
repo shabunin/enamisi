@@ -1,14 +1,14 @@
 GO ?= go
-BIN := bin/charm-ide
+BIN := bin/enamisi
 PREFIX ?= $(HOME)/.local
 
 .PHONY: build install test race fuzz lint cross check clean
 
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/charm-ide
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/enamisi
 
 install: build
-	install -Dm755 $(BIN) $(PREFIX)/bin/charm-ide
+	install -Dm755 $(BIN) $(PREFIX)/bin/enamisi
 
 test:
 	$(GO) test ./...
@@ -19,7 +19,7 @@ race:
 # Each fuzz target for FUZZTIME. What one finds is written to the testdata of its package, and
 # every go test runs it again from then on.
 FUZZTIME ?= 30s
-FUZZ := ./cmd/charm-ide:FuzzInputDecoder ./internal/term:FuzzScreen ./internal/editor:FuzzVimKeys \
+FUZZ := ./cmd/enamisi:FuzzInputDecoder ./internal/term:FuzzScreen ./internal/editor:FuzzVimKeys \
 	./internal/debugger:FuzzDebuggerOutput ./internal/search:FuzzLines
 
 fuzz:

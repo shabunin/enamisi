@@ -67,7 +67,7 @@ func writeFileSafeHop(p string, data []byte, newMode os.FileMode, hops int) erro
 }
 
 func writeAtomicOrFallback(p string, data []byte, mode os.FileMode, info os.FileInfo, createTemp func(dir, pattern string) (*os.File, error)) error {
-	tmp, err := createTemp(filepath.Dir(p), ".charm-ide-*.tmp")
+	tmp, err := createTemp(filepath.Dir(p), ".enamisi-*.tmp")
 	if err != nil {
 		if info != nil && canFallbackInPlace(err) {
 			return writeInPlace(p, data, mode, info.Mode().IsRegular())

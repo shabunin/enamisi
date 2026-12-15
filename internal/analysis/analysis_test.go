@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func TestAnalyzeGoPackageTypesAndCompilerParser(t *testing.T) {

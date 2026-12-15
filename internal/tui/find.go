@@ -11,10 +11,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/search"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/search"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // Searching, and replacing, text in the files of the project.

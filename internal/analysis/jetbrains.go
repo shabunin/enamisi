@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // SpanRange represents a 0-indexed [StartLine, StartCol] to [EndLine, EndCol] source selection with a semantic label.

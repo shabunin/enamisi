@@ -1,4 +1,4 @@
-module charm-ide
+module github.com/shabunin/enamisi
 
 go 1.26.0
 

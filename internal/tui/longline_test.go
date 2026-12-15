@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // rowOf draws colored text on one row and returns the row: what the screen would show.

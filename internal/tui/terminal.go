@@ -8,8 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"charm-ide/internal/platform"
-	"charm-ide/internal/term"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/term"
 )
 
 // termPane is a program on a pseudo-terminal in the bottom panel: the user's shell in the Terminal

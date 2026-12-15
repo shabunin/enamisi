@@ -13,11 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/format"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/format"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // OpenCodeActions analyzes the currently highlighted token OR selected code fragment

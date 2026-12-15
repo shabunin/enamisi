@@ -1,14 +1,14 @@
 package tui
 
 import (
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/format"
-	"charm-ide/internal/testrunner"
 	"context"
 	"fmt"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/format"
+	"github.com/shabunin/enamisi/internal/testrunner"
 	"maps"
 	"os"
 	"path"

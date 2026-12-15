@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/term"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/term"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // terminalApp is an IDE with a plain POSIX shell in its Terminal tab.
@@ -54,7 +54,7 @@ func ownSettings(t *testing.T, path string) {
 	if err := os.WriteFile(path, []byte(`{"gopls": "off", "unused_functions": false, "vulnerabilities": false, "true_color": "off", "problem_underline": "straight"}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CHARM_IDE_CONFIG", path)
+	t.Setenv("ENAMISI_CONFIG", path)
 }
 
 func press(app *App, keys ...string) {

@@ -3,7 +3,7 @@ package fuzzy_test
 import (
 	"testing"
 
-	"charm-ide/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/fuzzy"
 )
 
 func TestZenOutranksResizeAndNoImportsNoise(t *testing.T) {
@@ -90,7 +90,7 @@ func TestMultiWordAndCommandHeadRanking(t *testing.T) {
 
 func BenchmarkFuzzyMatchPath500(b *testing.B) {
 	paths := make([]string, 500)
-	dirs := []string{"internal/tui/", "internal/ui/", "internal/analysis/", "internal/editor/", "cmd/charm-ide/"}
+	dirs := []string{"internal/tui/", "internal/ui/", "internal/analysis/", "internal/editor/", "cmd/enamisi/"}
 	names := []string{"calculator.go", "calculator_test.go", "windows.go", "canvas.go", "code_actions.go", "settings.go", "main.go", "vim.go", "git_panel.go", "doc_scan.go"}
 	for i := range paths {
 		paths[i] = dirs[i%len(dirs)] + names[i%len(names)]

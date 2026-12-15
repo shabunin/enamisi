@@ -4,4 +4,4 @@
 *.out
 *.prof
 *.wasm
-.charm-ide.json.bak
+.enamisi.json.bak

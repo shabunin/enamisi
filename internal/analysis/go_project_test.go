@@ -106,11 +106,11 @@ GO-2024-2687 stdlib@v1.21.0→v1.21.9 Server.ListenAndServe serve.go:7`
 	}
 }
 
-// With CHARM_IDE_ONLINE set, govulncheck itself is asked: it fetches the list from vuln.go.dev,
+// With ENAMISI_ONLINE set, govulncheck itself is asked: it fetches the list from vuln.go.dev,
 // and what the sample requires from the module proxy.
 func TestGovulncheckItself(t *testing.T) {
-	if os.Getenv("CHARM_IDE_ONLINE") == "" || !HasGovulncheck() {
-		t.Skip("needs CHARM_IDE_ONLINE=1 and govulncheck")
+	if os.Getenv("ENAMISI_ONLINE") == "" || !HasGovulncheck() {
+		t.Skip("needs ENAMISI_ONLINE=1 and govulncheck")
 	}
 	root := t.TempDir()
 	for name, src := range map[string]string{

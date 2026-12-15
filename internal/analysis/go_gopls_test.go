@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/lsp"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/lsp"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // goplsProject writes a small module for gopls to look at, and returns its root and main file.

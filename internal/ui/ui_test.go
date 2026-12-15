@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 func TestUIComponentLibraryPrimitives(t *testing.T) {

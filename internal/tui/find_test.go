@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // findApp opens a project in which to search.
@@ -15,7 +15,7 @@ func findApp(t *testing.T, files map[string]string) (app *App, root string, pres
 	t.Helper()
 	root = t.TempDir()
 	ownSettings(t, filepath.Join(t.TempDir(), "config.json"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", t.TempDir())
+	t.Setenv("ENAMISI_HISTORY_DIR", t.TempDir())
 	for name, content := range files {
 		fp := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(fp), 0o755); err != nil {

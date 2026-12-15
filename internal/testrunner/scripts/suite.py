@@ -1,4 +1,4 @@
-"""Runs the tests, benchmarks or coverage of a Python project for CharmIDE.
+"""Runs the tests, benchmarks or coverage of a Python project for Enamisi.
 
 Arguments: result file, mode (unit, bench, cover), project directory, active file, name filter.
 """

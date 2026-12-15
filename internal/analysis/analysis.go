@@ -20,8 +20,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/fuzzy"
 )
 
 // SymbolKind classifies an indexed Go symbol.

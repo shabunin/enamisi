@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func TestScrolledLeft(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 var (

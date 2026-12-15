@@ -7,8 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/cbuild"
 )
 
 var cSyntaxKeywords = map[string]bool{

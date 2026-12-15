@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/tui"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/tui"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // The Git panel is some 20 cells wide where it is docked. Its prompt was drawn in its last row:
@@ -19,8 +19,8 @@ func TestGitPromptIsReadInANarrowPanel(t *testing.T) {
 	if !vcs.GitAvailable() {
 		t.Skip("git not installed")
 	}
-	t.Setenv("CHARM_IDE_CONFIG_DIR", filepath.Join(t.TempDir(), "cfg"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
+	t.Setenv("ENAMISI_CONFIG_DIR", filepath.Join(t.TempDir(), "cfg"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
 	repo := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()

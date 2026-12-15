@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // RenameC renames the C name at line/col (0-based, byte column) of filePath wherever it refers to
@@ -367,7 +367,7 @@ func newCChecker(ctx context.Context, r *cRenamer, sources map[string]string) *c
 	if cc == "" {
 		return c
 	}
-	dir, err := os.MkdirTemp("", "charm-rename-")
+	dir, err := os.MkdirTemp("", "enamisi-rename-")
 	if err != nil {
 		return c
 	}

@@ -1,13 +1,13 @@
 package tui
 
 import (
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/config"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fuzzy"
-	"charm-ide/internal/testrunner"
 	"fmt"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/testrunner"
 	"path"
 	"slices"
 	"sort"

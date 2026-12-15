@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 func TestAddGoImport(t *testing.T) {

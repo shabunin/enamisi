@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 func TestMain(m *testing.M) {

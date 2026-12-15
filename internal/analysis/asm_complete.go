@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // completeAsm completes in assembly as its dialect and processor read it: instructions and

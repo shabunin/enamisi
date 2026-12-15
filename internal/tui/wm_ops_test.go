@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // treeShape writes a layout as layout[children], with panes by their IDs.

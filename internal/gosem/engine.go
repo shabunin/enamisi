@@ -1,4 +1,4 @@
-// Package gosem is CharmIDE's in-process Go semantic engine: it parses and type-checks Go
+// Package gosem is Enamisi's in-process Go semantic engine: it parses and type-checks Go
 // packages from source and answers what a name refers to, what type an expression has, and where
 // something is used. It runs no external service; the go command is only asked for its
 // environment, and for a package directory when go.mod does not say where it is.

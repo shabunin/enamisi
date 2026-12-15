@@ -7,9 +7,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/testrunner"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/testrunner"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 func (a *App) addHitbox(row, colStart, colEnd int, kind, payload string, line int) {

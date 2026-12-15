@@ -3,7 +3,7 @@ package tui
 import (
 	"strings"
 
-	"charm-ide/internal/editor"
+	"github.com/shabunin/enamisi/internal/editor"
 )
 
 // The keys of where the user is are told in a popup, as the menus of keys (Space, g) are, and

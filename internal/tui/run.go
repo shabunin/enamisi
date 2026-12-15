@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/platform"
-	"charm-ide/internal/term"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/term"
 )
 
 // runInOutput runs a command in the Output tab. It gets a terminal of its own there, so it can draw,

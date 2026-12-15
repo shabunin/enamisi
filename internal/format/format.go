@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // Result holds formatted code and metadata about what changed.

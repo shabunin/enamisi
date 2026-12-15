@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 func TestLocalHistorySnapshotsAndLineDiff(t *testing.T) {
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
 	fp := "/workspace/demo.go"
 
 	v1 := "package main\n\nfunc main() {\n\tprintln(1)\n}\n"
@@ -52,7 +52,7 @@ func TestLocalHistorySnapshotsAndLineDiff(t *testing.T) {
 
 // The history of a file is of use while the file is there, and for a while after it is gone.
 func TestLocalHistoryOfGoneFilesIsPruned(t *testing.T) {
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
 	work := t.TempDir() // stands for a project: not below the directory for temporary files
 	t.Setenv("TMPDIR", filepath.Join(work, "tmp"))
 	here := filepath.Join(work, "here.go")
@@ -93,7 +93,7 @@ func TestLocalHistoryOfAFileOnAnotherBranchIsKept(t *testing.T) {
 	if !vcs.GitAvailable() {
 		t.Skip("git not installed")
 	}
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
 	repo := t.TempDir()
 	t.Setenv("TMPDIR", filepath.Join(repo, "tmp")) // the repository is not a temporary directory
 	runGit := func(args ...string) {
@@ -313,7 +313,7 @@ func TestRealGitWorkflowAndHunkStaging(t *testing.T) {
 }
 
 func TestRapidSameActionSnapshotsKeepDistinctIDs(t *testing.T) {
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "history"))
 	tmp := t.TempDir()
 	fp := filepath.Join(tmp, "rapid.go")
 	seen := make(map[string]string)

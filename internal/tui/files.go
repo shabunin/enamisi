@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/format"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/format"
 )
 
 // maxEditableBytes caps what is loaded into an editor buffer: every key makes the whole of it anew
@@ -202,7 +202,7 @@ func (a *App) saveActive(force bool) bool {
 	a.refreshGitSigns(buf.FilePath)
 	a.refreshGitBlame(buf.FilePath)
 
-	// Hot-reload settings live if the user just saved config.json or .charm-ide.json
+	// Hot-reload settings live if the user just saved config.json or .enamisi.json
 	if a.isConfigFilePath(buf.FilePath) {
 		a.reloadConfigFromBuffer(buf.FilePath, buf.Content())
 		return true

@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // The layout of a project can be written down in the project: its workspaces, how the panes
@@ -23,7 +23,7 @@ import (
 // with, not the last state of the editor. A session keeps that, while it runs.
 
 // layoutFile is the name of the file, in the folder of the project.
-const layoutFile = ".charm-ide-layout.json"
+const layoutFile = ".enamisi-layout.json"
 
 type savedLayout struct {
 	Version    int              `json:"version"`

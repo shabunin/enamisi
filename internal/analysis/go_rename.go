@@ -4,8 +4,8 @@ import (
 	"errors"
 	"strings"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/gosem"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/gosem"
 )
 
 // RenameResult is a proposed rename: new contents by file, and how many identifiers changed.

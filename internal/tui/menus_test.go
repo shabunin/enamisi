@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // The right button of the mouse on a file of the sidebar or on a tab opens what is done with a

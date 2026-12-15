@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // Options says what to run and where. Callbacks are called from other goroutines.
@@ -130,7 +130,7 @@ func Environ() []string {
 			env = append(env, kv)
 		}
 	}
-	return append(env, "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=charm-ide")
+	return append(env, "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=enamisi")
 }
 
 // run reads the program's output until it ends.

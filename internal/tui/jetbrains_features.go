@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/config"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fuzzy"
-	"charm-ide/internal/ui"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/ui"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // RecentLocation records a recently visited or edited code spot with a 3-line code snippet.
@@ -1304,7 +1304,7 @@ func (a *App) inlineGitBlameSuffix(filePath string, lineNum int) string {
 // 6. SCRATCH FILES (:scratch / Space N), NATIVE .HTTP CLIENT (:http) & TODO / BOOKMARKS
 // ============================================================================
 
-// OpenScratchFile creates or opens a persistent runnable scratch file in ~/.config/charm-ide/scratches/
+// OpenScratchFile creates or opens a persistent runnable scratch file in ~/.config/enamisi/scratches/
 // without polluting the project repository.
 func (a *App) OpenScratchFile(kind string) {
 	selected := ""

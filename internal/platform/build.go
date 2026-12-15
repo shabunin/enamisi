@@ -8,7 +8,7 @@ import (
 )
 
 // Version is the version of the build when one is given to it:
-// go build -ldflags "-X charm-ide/internal/platform.Version=1.2". Else it is the module's, which
+// go build -ldflags "-X github.com/shabunin/enamisi/internal/platform.Version=1.2". Else it is the module's, which
 // go install gives, or "dev".
 var Version = ""
 

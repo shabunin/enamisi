@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 //go:embed scripts/profile.c

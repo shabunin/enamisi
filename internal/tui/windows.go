@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // SplitDir represents vertical (left/right) or horizontal (top/bottom) Helix-style window splits.

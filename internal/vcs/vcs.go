@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // GutterSign classifies a line's real Git modification state relative to HEAD.
@@ -407,19 +407,19 @@ type HistorySnapshot struct {
 }
 
 func localHistoryRootDir() string {
-	if env := strings.TrimSpace(os.Getenv("CHARM_IDE_HISTORY_DIR")); env != "" {
+	if env := strings.TrimSpace(os.Getenv("ENAMISI_HISTORY_DIR")); env != "" {
 		return env
 	}
-	if cfgEnv := strings.TrimSpace(os.Getenv("CHARM_IDE_CONFIG")); cfgEnv != "" {
+	if cfgEnv := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); cfgEnv != "" {
 		return filepath.Join(filepath.Dir(cfgEnv), "local-history")
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); xdg != "" {
-		return filepath.Join(xdg, "charm-ide", "local-history")
+		return filepath.Join(xdg, "enamisi", "local-history")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".cache", "charm-ide", "local-history")
+		return filepath.Join(home, ".cache", "enamisi", "local-history")
 	}
-	return filepath.Join(os.TempDir(), "charm-ide-local-history")
+	return filepath.Join(os.TempDir(), "enamisi-local-history")
 }
 
 func fileHistoryDir(filePath string) string {

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // Workspaces are layouts of their own: each has its windows, with their files and cursors,
@@ -262,7 +262,7 @@ func TestLayoutIsSavedInTheProject(t *testing.T) {
 	was := shape(app)
 	app.executeExCommand("ws 1")
 	app.executeExCommand("ws save")
-	if !strings.Contains(app.StatusMsg, "Layout saved in .charm-ide-layout.json (2 workspaces)") || !app.FS.Exists(at(layoutFile)) {
+	if !strings.Contains(app.StatusMsg, "Layout saved in .enamisi-layout.json (2 workspaces)") || !app.FS.Exists(at(layoutFile)) {
 		t.Fatalf(":ws save: %s", app.StatusMsg)
 	}
 	if raw, _ := app.FS.ReadFile(at(layoutFile)); strings.Contains(raw, root) || !strings.Contains(raw, `"file": "sub/c.txt"`) {

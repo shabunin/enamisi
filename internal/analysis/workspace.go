@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // Workspace remembers what was derived from each file of a project: its symbols, its run
@@ -384,10 +384,10 @@ type indexCacheFile struct {
 	Facts   map[string]*fileFacts
 }
 
-// indexCacheDir is where index caches are kept. CHARM_IDE_INDEX_CACHE_DIR names another place,
+// indexCacheDir is where index caches are kept. ENAMISI_INDEX_CACHE_DIR names another place,
 // or "off" for none.
 var indexCacheDir = func() string {
-	if dir := os.Getenv("CHARM_IDE_INDEX_CACHE_DIR"); dir != "" {
+	if dir := os.Getenv("ENAMISI_INDEX_CACHE_DIR"); dir != "" {
 		if dir == "off" {
 			return ""
 		}
@@ -396,13 +396,13 @@ var indexCacheDir = func() string {
 	// As for the other caches: XDG_CACHE_HOME wins on every platform, which also keeps tests
 	// out of the user's own cache.
 	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "charm-ide", "index")
+		return filepath.Join(xdg, "enamisi", "index")
 	}
 	base, err := os.UserCacheDir()
 	if err != nil || base == "" {
 		return ""
 	}
-	return filepath.Join(base, "charm-ide", "index")
+	return filepath.Join(base, "enamisi", "index")
 }
 
 var (

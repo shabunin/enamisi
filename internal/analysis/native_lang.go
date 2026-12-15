@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // NativeASTSpan describes an enclosing language construct (function, class, if, for, while, try, struct, label).
@@ -417,7 +417,7 @@ func DisassembleNativeFile(filePath, src string) ([]string, string) {
 	} else if objdumpBin == "" {
 		return []string{"objdump/llvm-objdump not installed — " + platform.InstallHint()}, "objdump missing"
 	}
-	tmpDir, err := os.MkdirTemp("", "charm-disasm-*")
+	tmpDir, err := os.MkdirTemp("", "enamisi-disasm-*")
 	if err != nil {
 		return []string{"temp dir error: " + err.Error()}, "Disassembly failed"
 	}

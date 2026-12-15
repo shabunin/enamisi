@@ -14,7 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"charm-ide/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/fuzzy"
 
 	"golang.org/x/tools/go/ast/astutil"
 	"golang.org/x/tools/go/types/typeutil"

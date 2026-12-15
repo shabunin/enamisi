@@ -1,4 +1,4 @@
-/* Linked into C programs that CharmIDE profiles. The compiler calls the functions below around every
+/* Linked into C programs that Enamisi profiles. The compiler calls the functions below around every
    function (-finstrument-functions); each thread keeps a tree of the calls it made. At exit the tree
    is written to the file named by $CHARM_PROFILE.
 

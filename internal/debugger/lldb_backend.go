@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 const lldbMarkerPrefix = "__CHARM_LLDB_DONE_"

@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // StdlibDocIndex holds exported Go standard library symbols and package documentation
@@ -79,12 +79,12 @@ func StdlibCachePath() string {
 		return override
 	}
 	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "charm-ide", "stdlib-docs.gob")
+		return filepath.Join(xdg, "enamisi", "stdlib-docs.gob")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".cache", "charm-ide", "stdlib-docs.gob")
+		return filepath.Join(home, ".cache", "enamisi", "stdlib-docs.gob")
 	}
-	return filepath.Join(os.TempDir(), "charm-ide-stdlib-docs.gob")
+	return filepath.Join(os.TempDir(), "enamisi-stdlib-docs.gob")
 }
 
 // ReadGoVersion reads the installed Go toolchain version from <GOROOT>/VERSION.

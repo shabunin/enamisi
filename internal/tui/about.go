@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"charm-ide/internal/config"
-	"charm-ide/internal/platform"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // OpenAbout shows what the editor is, and the build of it that runs: :about.
@@ -72,7 +72,7 @@ func (a *App) renderAboutOverlay() string {
 			return strings.Repeat(" ", maxInt(0, (innerW-ui.VisibleWidth(s))/2)) + s
 		}
 		lines := []string{
-			center("\x1b[1;38;5;220mCharmIDE\x1b[0m"),
+			center("\x1b[1;38;5;220mEnamisi\x1b[0m"),
 			center("\x1b[38;5;248ma modal terminal IDE for Go, C, Python and assembly\x1b[0m"),
 			"",
 		}
@@ -87,7 +87,7 @@ func (a *App) renderAboutOverlay() string {
 func (a *App) handleAboutKey(raw string) {
 	switch raw {
 	case "c", "y":
-		v := "charm-ide " + platform.BuildInfo().String()
+		v := "enamisi " + platform.BuildInfo().String()
 		if a.CB.CopyClip != nil {
 			a.CB.CopyClip(v)
 		}

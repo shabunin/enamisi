@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // movedProject writes files, moves one or a folder as :mv does, and returns the lines that

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 const semMainSrc = `package main
@@ -42,8 +42,8 @@ func semApp(t *testing.T) (*App, string) {
 	if real, err := filepath.EvalSymlinks(root); err == nil {
 		root = real
 	}
-	ownSettings(t, filepath.Join(root, ".charm-ide-config.json"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".local-history"))
+	ownSettings(t, filepath.Join(root, ".enamisi-config.json"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(root, ".local-history"))
 	osfs := fs.NewOSFS()
 	mainPath := filepath.Join(root, "main.go")
 	_ = osfs.WriteFile(filepath.Join(root, "go.mod"), "module semdemo\n\ngo 1.24\n")

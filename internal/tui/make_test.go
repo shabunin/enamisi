@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/analysis"
+	"github.com/shabunin/enamisi/internal/analysis"
 )
 
 func needTools(t *testing.T, tools ...string) {

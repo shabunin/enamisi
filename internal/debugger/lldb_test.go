@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/platform"
-	"charm-ide/internal/term"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/term"
 )
 
 // lldb has the tests that follow debug with lldb, which is not the first choice where gdb is, and

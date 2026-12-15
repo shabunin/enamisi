@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // rename runs RenameGo on a throwaway module. The cursor is at the «|» marker in one of the files.

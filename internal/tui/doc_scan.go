@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // DocScanStageState tracks live progress for one indexing source

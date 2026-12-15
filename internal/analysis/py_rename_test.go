@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // pyRename renames what is marked with ^ in one of the files, and returns all files afterwards, with

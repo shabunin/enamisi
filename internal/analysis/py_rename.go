@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 //go:embed scripts/rename.py

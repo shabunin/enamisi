@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/editor"
+	"github.com/shabunin/enamisi/internal/editor"
 )
 
 // After :mv the lines that name the old place are shown, as they are and as they would be.

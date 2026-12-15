@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // --- 1. Built-in JetBrains-style Native HTTP Client (.http / .rest files) ---
@@ -187,7 +187,7 @@ func ExecuteHTTPRequest(reqSpec HTTPRequestSpec) ([]string, string) {
 	if err != nil {
 		return []string{"HTTP request error: " + err.Error()}, "Invalid HTTP request"
 	}
-	req.Header.Set("User-Agent", "CharmIDE-HTTPClient/1.0")
+	req.Header.Set("User-Agent", "Enamisi-HTTPClient/1.0")
 	for k, v := range reqSpec.Headers {
 		req.Header.Set(k, v)
 	}
@@ -240,16 +240,16 @@ func ExecuteHTTPRequest(reqSpec HTTPRequestSpec) ([]string, string) {
 // --- 2. Persistent JetBrains-style Scratch Files (:scratch) ---
 
 func scratchesRootDir() string {
-	if cfgEnv := strings.TrimSpace(os.Getenv("CHARM_IDE_CONFIG")); cfgEnv != "" {
+	if cfgEnv := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); cfgEnv != "" {
 		return filepath.Join(filepath.Dir(cfgEnv), "scratches")
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "charm-ide", "scratches")
+		return filepath.Join(xdg, "enamisi", "scratches")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".config", "charm-ide", "scratches")
+		return filepath.Join(home, ".config", "enamisi", "scratches")
 	}
-	return filepath.Join(os.TempDir(), "charm-ide-scratches")
+	return filepath.Join(os.TempDir(), "enamisi-scratches")
 }
 
 // CreateOrOpenScratchFile creates (or opens) a real runnable sandbox scratch file outside the project repository.
@@ -276,7 +276,7 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 			_ = os.WriteFile(goModPath, []byte("module scratch\n\ngo 1.22\n"), 0o644)
 		}
 		filePath = filepath.Join(goDir, "scratch.go")
-		body := "\tfmt.Println(\"Hello from CharmIDE Go Scratch!\")"
+		body := "\tfmt.Println(\"Hello from Enamisi Go Scratch!\")"
 		if strings.TrimSpace(initialSelection) != "" {
 			if strings.Contains(initialSelection, "package ") {
 				defaultContent = initialSelection
@@ -295,7 +295,7 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 			return "", err
 		}
 		filePath = filepath.Join(root, "scratch.c")
-		body := "    printf(\"Hello from CharmIDE C Scratch!\\n\");"
+		body := "    printf(\"Hello from Enamisi C Scratch!\\n\");"
 		if strings.TrimSpace(initialSelection) != "" {
 			if strings.Contains(initialSelection, "main(") {
 				defaultContent = initialSelection
@@ -315,7 +315,7 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 		if strings.TrimSpace(initialSelection) != "" {
 			defaultContent = initialSelection + "\n"
 		} else {
-			defaultContent = "def main():\n    print(\"Hello from CharmIDE Python Scratch!\")\n\nif __name__ == \"__main__\":\n    main()\n"
+			defaultContent = "def main():\n    print(\"Hello from Enamisi Python Scratch!\")\n\nif __name__ == \"__main__\":\n    main()\n"
 		}
 
 	case "asm", "s":
@@ -337,7 +337,7 @@ func CreateOrOpenScratchFile(kind, initialSelection string) (string, error) {
 		if strings.TrimSpace(initialSelection) != "" {
 			defaultContent = initialSelection + "\n"
 		} else {
-			defaultContent = "### CharmIDE Native HTTP Scratch (press ▶ Run or :http to execute)\nGET https://example.com/\nAccept: text/html\n"
+			defaultContent = "### Enamisi Native HTTP Scratch (press ▶ Run or :http to execute)\nGET https://example.com/\nAccept: text/html\n"
 		}
 
 	default:
@@ -459,16 +459,16 @@ type Bookmark struct {
 }
 
 func bookmarksFilePath() string {
-	if cfgEnv := strings.TrimSpace(os.Getenv("CHARM_IDE_CONFIG")); cfgEnv != "" {
+	if cfgEnv := strings.TrimSpace(os.Getenv("ENAMISI_CONFIG")); cfgEnv != "" {
 		return filepath.Join(filepath.Dir(cfgEnv), "bookmarks.json")
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return filepath.Join(xdg, "charm-ide", "bookmarks.json")
+		return filepath.Join(xdg, "enamisi", "bookmarks.json")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".config", "charm-ide", "bookmarks.json")
+		return filepath.Join(home, ".config", "enamisi", "bookmarks.json")
 	}
-	return filepath.Join(os.TempDir(), "charm-ide-bookmarks.json")
+	return filepath.Join(os.TempDir(), "enamisi-bookmarks.json")
 }
 
 // LoadBookmarks loads persisted bookmarks from disk.

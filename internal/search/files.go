@@ -10,8 +10,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 // Tree is the files of a project. They are listed when they are needed first.

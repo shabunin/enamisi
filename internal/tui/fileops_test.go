@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 func TestSplitArgs(t *testing.T) {
@@ -34,8 +34,8 @@ func TestSplitArgs(t *testing.T) {
 func fileProject(t *testing.T, files map[string]string, open string) (*App, string) {
 	t.Helper()
 	root := t.TempDir()
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
+	t.Setenv("ENAMISI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	for name, text := range files {
 		fp := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(fp), 0o755); err != nil {

@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // Comments and strings, or a symbol.

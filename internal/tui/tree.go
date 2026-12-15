@@ -8,7 +8,7 @@ import (
 
 // The sidebar shows the files of the project as a tree: a folder is a row that is opened and
 // closed, and a file is a row below its folder. A folder that holds nothing but one folder is
-// shown in one row with it, as cmd/charm-ide. Folders start closed, but for those that the
+// shown in one row with it, as cmd/enamisi. Folders start closed, but for those that the
 // file of the editor is in.
 //
 // The tree is made when the list of files changes, and its rows when a folder is opened or

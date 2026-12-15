@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // A workspace is a layout of windows of its own: which panes there are, how they are tiled,

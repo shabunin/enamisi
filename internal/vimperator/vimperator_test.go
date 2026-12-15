@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // Labels are typed one key after another, and the first that is whole is taken: none may begin

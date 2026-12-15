@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"charm-ide/internal/platform"
-	"charm-ide/internal/tui"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/tui"
 )
 
 const sessionsHere = true
@@ -82,7 +82,7 @@ func startSessionServer(sock, root, file string, cols, rows int) error {
 // runSessionServer is the session: the editor of a project, with clients for a terminal.
 func runSessionServer(args []string) int {
 	if len(args) != 5 {
-		fmt.Fprintln(os.Stderr, "charm-ide: a session is started with charm-ide -s")
+		fmt.Fprintln(os.Stderr, "enamisi: a session is started with enamisi -s")
 		return 2
 	}
 	sock, root, file := args[0], args[1], args[2]
@@ -92,7 +92,7 @@ func runSessionServer(args []string) int {
 	ln, err := net.Listen("unix", sock)
 	syscall.Umask(old)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "charm-ide:", err)
+		fmt.Fprintln(os.Stderr, "enamisi:", err)
 		return 1
 	}
 	defer os.Remove(sock)
@@ -123,7 +123,7 @@ func runSessionServer(args []string) int {
 			}
 		},
 		Detach: func() bool {
-			return s.release("[detached: charm-ide attach " + s.info.Name + " comes back to the session]")
+			return s.release("[detached: enamisi attach " + s.info.Name + " comes back to the session]")
 		},
 		Sessions: s.entries,
 		SwitchSession: func(to string, failed func(why string)) {

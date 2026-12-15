@@ -104,7 +104,7 @@ func TestWriteFilePreservesSpecialModeBitsAndDanglingSymlink(t *testing.T) {
 
 func TestReadProcUmask(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "status")
-	if err := os.WriteFile(p, []byte("Name:\tcharm-ide\nUmask:\t0027\nState:\tR (running)\n"), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte("Name:\tenamisi\nUmask:\t0027\nState:\tR (running)\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m, ok := readProcUmask(p)

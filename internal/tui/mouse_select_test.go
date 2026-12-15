@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // rowStart is the escape sequence that puts what follows it at the start of a row.

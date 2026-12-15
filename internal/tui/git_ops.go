@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 // gitSyncWait is how long a Git operation may hold the UI before it continues as a background job.

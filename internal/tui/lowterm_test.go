@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // A terminal of few rows is drawn for the rows it has: a frame made for more ends up on the
 // last row of the terminal, one row over the other, and a border shows through the status line.
 func TestLowTerminalIsDrawnForItsOwnSize(t *testing.T) {
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("ENAMISI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	root := t.TempDir()
 	fp := filepath.Join(root, "main.go")
 	src := "package main\n\nfunc main() {\n" + strings.Repeat("\tprintln(1)\n", 40) + "}\n"
@@ -94,7 +94,7 @@ func dialogRows(t *testing.T, drawn string) (first, last, right int) {
 // A dialog is drawn between the header and the status line, whatever rows it would like: what
 // is drawn below the last row of a terminal ends up on that row, over the status line.
 func TestDialogsFitALowTerminal(t *testing.T) {
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("ENAMISI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	root := t.TempDir()
 	fp := filepath.Join(root, "main.go")
 	src := "package main\n\nimport \"fmt\"\n\n// TODO: say more\nfunc main() {\n\tfmt.Println(1)\n" + strings.Repeat("\tprintln(1)\n", 40) + "}\n"

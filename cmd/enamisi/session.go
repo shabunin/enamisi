@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"charm-ide/internal/tui"
+	"github.com/shabunin/enamisi/internal/tui"
 )
 
 // A session is the editor running with no terminal of its own. It is started in the
@@ -32,9 +32,9 @@ import (
 // editor, and so into its shells.
 
 const (
-	sessionServerArg = "__session"         // how this program is started as a session
-	sessionEnv       = "CHARM_IDE_SESSION" // the name of the session, in what it runs
-	sessionDirEnv    = "CHARM_IDE_SESSION_DIR"
+	sessionServerArg = "__session"       // how this program is started as a session
+	sessionEnv       = "ENAMISI_SESSION" // the name of the session, in what it runs
+	sessionDirEnv    = "ENAMISI_SESSION_DIR"
 
 	// What a client sends, and what a session sends. Each is one letter, the length of what
 	// follows in four bytes, and that.
@@ -95,9 +95,9 @@ func sessionDir() (string, error) {
 	dir := os.Getenv(sessionDirEnv)
 	if dir == "" {
 		if run := os.Getenv("XDG_RUNTIME_DIR"); run != "" {
-			dir = filepath.Join(run, "charm-ide")
+			dir = filepath.Join(run, "enamisi")
 		} else {
-			dir = filepath.Join(os.TempDir(), fmt.Sprintf("charm-ide-%d", os.Getuid()))
+			dir = filepath.Join(os.TempDir(), fmt.Sprintf("enamisi-%d", os.Getuid()))
 		}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -200,16 +200,16 @@ func sessions() ([]sessionInfo, error) {
 
 func listSessionsCLI() int {
 	if !sessionsHere {
-		fmt.Fprintln(os.Stderr, "charm-ide: sessions are not available on this system")
+		fmt.Fprintln(os.Stderr, "enamisi: sessions are not available on this system")
 		return 1
 	}
 	list, err := sessions()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "charm-ide:", err)
+		fmt.Fprintln(os.Stderr, "enamisi:", err)
 		return 1
 	}
 	if len(list) == 0 {
-		fmt.Println("No session is running. charm-ide -s [path] starts one.")
+		fmt.Println("No session is running. enamisi -s [path] starts one.")
 		return 0
 	}
 	for _, s := range list {
@@ -248,11 +248,11 @@ func pickSession(list []sessionInfo, arg, cwd string) (sessionInfo, error) {
 	case len(found) == 1:
 		return found[0], nil
 	case len(list) == 0:
-		return sessionInfo{}, errors.New("no session is running: charm-ide -s [path] starts one")
+		return sessionInfo{}, errors.New("no session is running: enamisi -s [path] starts one")
 	case len(found) == 0 && arg != "":
-		return sessionInfo{}, fmt.Errorf("no session is named %s: charm-ide sessions lists them", arg)
+		return sessionInfo{}, fmt.Errorf("no session is named %s: enamisi sessions lists them", arg)
 	case len(found) == 0:
-		return sessionInfo{}, errors.New("no session is of this folder: name one of charm-ide sessions")
+		return sessionInfo{}, errors.New("no session is of this folder: name one of enamisi sessions")
 	}
 	return sessionInfo{}, fmt.Errorf("%d sessions are named %s: give a path in the project of one", len(found), arg)
 }
@@ -261,16 +261,16 @@ func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func attachCLI(args []string) int {
 	if !sessionsHere {
-		fmt.Fprintln(os.Stderr, "charm-ide: sessions are not available on this system")
+		fmt.Fprintln(os.Stderr, "enamisi: sessions are not available on this system")
 		return 1
 	}
 	if os.Getenv(sessionEnv) != "" {
-		fmt.Fprintln(os.Stderr, "charm-ide: this is a terminal of a session: attached here, it would be shown inside itself")
+		fmt.Fprintln(os.Stderr, "enamisi: this is a terminal of a session: attached here, it would be shown inside itself")
 		return 1
 	}
 	list, err := sessions()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "charm-ide:", err)
+		fmt.Fprintln(os.Stderr, "enamisi:", err)
 		return 1
 	}
 	arg := ""
@@ -280,7 +280,7 @@ func attachCLI(args []string) int {
 	cwd, _ := os.Getwd()
 	s, err := pickSession(list, arg, cwd)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "charm-ide:", err)
+		fmt.Fprintln(os.Stderr, "enamisi:", err)
 		return 1
 	}
 	return attachSession(s.Socket, "")
@@ -294,20 +294,20 @@ func openSession(root, file string) (code int, started bool) {
 	}
 	dir, err := sessionDir()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "charm-ide: no session:", err)
+		fmt.Fprintln(os.Stderr, "enamisi: no session:", err)
 		time.Sleep(time.Second) // to be read before the screen is taken
 		return 0, false
 	}
 	sock := sessionSocket(dir, root)
 	if _, err := askSession(sock); err != nil {
 		if fileExists(sock) && !refused(err) {
-			fmt.Fprintln(os.Stderr, "charm-ide: the session of this project does not answer:", err)
+			fmt.Fprintln(os.Stderr, "enamisi: the session of this project does not answer:", err)
 			return 1, true
 		}
 		_ = os.Remove(sock)
 		cols, rows := terminalSize()
 		if err := startSessionServer(sock, root, file, cols, rows); err != nil {
-			fmt.Fprintln(os.Stderr, "charm-ide: no session:", err)
+			fmt.Fprintln(os.Stderr, "enamisi: no session:", err)
 			time.Sleep(time.Second)
 			return 0, false
 		}
@@ -364,7 +364,7 @@ func attachSession(sock, open string) int {
 	}
 	if err := connect(sock, open, ""); err != nil {
 		leave()
-		fmt.Fprintln(os.Stderr, "charm-ide: the session does not answer:", err)
+		fmt.Fprintln(os.Stderr, "enamisi: the session does not answer:", err)
 		return 1
 	}
 	_, _ = os.Stdout.WriteString(enterScreen)
@@ -408,7 +408,7 @@ func attachSession(sock, open string) int {
 			if ended {
 				return 0
 			}
-			fmt.Fprintln(os.Stderr, "charm-ide: the session is gone")
+			fmt.Fprintln(os.Stderr, "enamisi: the session is gone")
 			return 1
 		}
 		switch kind {
@@ -424,7 +424,7 @@ func attachSession(sock, open string) int {
 			next, openFile, _ := strings.Cut(string(payload), "\x00")
 			if err := connect(next, openFile, sock); err != nil {
 				leave()
-				fmt.Fprintf(os.Stderr, "charm-ide: the other session does not answer (%v). The one that was left runs on: charm-ide attach comes back to it.\n", err)
+				fmt.Fprintf(os.Stderr, "enamisi: the other session does not answer (%v). The one that was left runs on: enamisi attach comes back to it.\n", err)
 				return 1
 			}
 			sock = next

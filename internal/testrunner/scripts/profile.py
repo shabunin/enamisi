@@ -1,4 +1,4 @@
-"""Runs a Python program for CharmIDE and measures the time of every call, or its memory.
+"""Runs a Python program for Enamisi and measures the time of every call, or its memory.
 
 Arguments: result file, what to measure (time, heap), program.
 """

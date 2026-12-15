@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/gosem"
-	"charm-ide/internal/lsp"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/gosem"
+	"github.com/shabunin/enamisi/internal/lsp"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // gopls, the language server of the Go team, runs analyzers that are not ours to import: those of

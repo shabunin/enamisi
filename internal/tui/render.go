@@ -1,12 +1,12 @@
 package tui
 
 import (
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fuzzy"
-	"charm-ide/internal/testrunner"
-	"charm-ide/internal/ui"
 	"fmt"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fuzzy"
+	"github.com/shabunin/enamisi/internal/testrunner"
+	"github.com/shabunin/enamisi/internal/ui"
 	"path"
 	"path/filepath"
 	"sort"
@@ -111,7 +111,7 @@ func (a *App) composeTiledCanvas() *ui.Canvas {
 	return canvas
 }
 
-// RenderFrame renders the full-viewport CharmIDE TUI into an ANSI frame string.
+// RenderFrame renders the full-viewport Enamisi TUI into an ANSI frame string.
 func (a *App) RenderFrame() string {
 	a.keepFolds()
 	a.keepBreakpoints()

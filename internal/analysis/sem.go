@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/gosem"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/gosem"
 )
 
 // Sem answers questions about what source code means: what a name refers to, what can be typed

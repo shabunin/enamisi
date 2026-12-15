@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/lsp"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/lsp"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // withClangd writes a C project and waits until clangd has started.

@@ -14,16 +14,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/tui"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/tui"
 )
 
 // testSession runs a session of a small project in this process, on a socket of its own.
 func testSession(t testing.TB) (s *session, sock string, root string) {
 	t.Helper()
 	root = t.TempDir()
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
-	t.Setenv("CHARM_IDE_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(t.TempDir(), "hist"))
+	t.Setenv("ENAMISI_CONFIG", filepath.Join(t.TempDir(), "config.json"))
 	dir := os.Getenv(sessionDirEnv) // that of a session made before, in this test
 	if dir == "" {
 		var err error

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/term"
+	"github.com/shabunin/enamisi/internal/term"
 )
 
 // launch debugs a file of a new project on a terminal of its own.

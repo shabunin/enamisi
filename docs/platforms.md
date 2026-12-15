@@ -1,6 +1,6 @@
 # macOS and Windows: what to check
 
-CharmIDE is developed and tested on Linux. For macOS and Windows it is only known to compile
+Enamisi is developed and tested on Linux. For macOS and Windows it is only known to compile
 (`make cross`); nothing below has been run there yet.
 
 ## Known not to work
@@ -21,7 +21,7 @@ that it works only on Linux.
 
 - [ ] `make test`
 - [ ] Raw mode, resizing, mouse, paste in Terminal.app and iTerm2
-- [ ] `charm-ide doctor` finds the tools of Xcode and Homebrew; they must be on `PATH`
+- [ ] `enamisi doctor` finds the tools of Xcode and Homebrew; they must be on `PATH`
 - [ ] LLDB: start, step, pause (SIGINT), watchpoints, variables; code signing prompts of `debugserver`
 - [ ] Which program a C file belongs to (`cbuild/exe.go`): the debug information of Mach-O is in `.o`
       files or a `.dSYM`, which are not read yet. A CMake project does not need it.

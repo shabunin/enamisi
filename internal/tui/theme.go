@@ -1,6 +1,6 @@
 package tui
 
-import "charm-ide/internal/ui"
+import "github.com/shabunin/enamisi/internal/ui"
 
 // ThemePalette aliases ui.ThemePalette from the unified TUI component library.
 type ThemePalette = ui.ThemePalette

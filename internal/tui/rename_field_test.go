@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // The field for the new name starts with the old one. Ctrl+U and Ctrl+W empty it, as they do

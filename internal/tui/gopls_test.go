@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/config"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 func TestGoplsInTheEditor(t *testing.T) {
@@ -18,7 +18,7 @@ func TestGoplsInTheEditor(t *testing.T) {
 	}
 	root := t.TempDir()
 	ownSettings(t, filepath.Join(root, ".config.json"))
-	t.Setenv("CHARM_IDE_HISTORY_DIR", filepath.Join(root, ".history"))
+	t.Setenv("ENAMISI_HISTORY_DIR", filepath.Join(root, ".history"))
 	file := filepath.Join(root, "main.go")
 	src := "package main\n\nfunc greet(name string, loud bool) string {\n\treturn \"hello, \" + name\n}\n\nfunc main() { println(greet(\"you\", true)) }\n"
 	for name, text := range map[string]string{"go.mod": "module demo\n\ngo 1.22\n", "main.go": src} {

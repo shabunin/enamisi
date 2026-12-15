@@ -12,16 +12,16 @@ import (
 	"sync"
 	"time"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/config"
-	"charm-ide/internal/debugger"
-	"charm-ide/internal/editor"
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
-	"charm-ide/internal/testrunner"
-	"charm-ide/internal/ui"
-	"charm-ide/internal/vcs"
-	"charm-ide/internal/vimperator"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/config"
+	"github.com/shabunin/enamisi/internal/debugger"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
+	"github.com/shabunin/enamisi/internal/testrunner"
+	"github.com/shabunin/enamisi/internal/ui"
+	"github.com/shabunin/enamisi/internal/vcs"
+	"github.com/shabunin/enamisi/internal/vimperator"
 )
 
 // OutputCallbacks connects the IDE to the terminal it runs in.
@@ -91,7 +91,7 @@ type PaletteItem struct {
 	Col      int
 }
 
-// App is the complete unified Pure Go Shell + CharmIDE TUI state machine.
+// App is the complete unified Pure Go Shell + Enamisi TUI state machine.
 type App struct {
 	FS fs.FileSystem
 	CB OutputCallbacks
@@ -450,7 +450,7 @@ func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath 
 		TestReports:         make(map[testrunner.TestMode]*testrunner.SuiteReport),
 		ProfileMode:         testrunner.ProfCPU,
 		FlameProfiles:       make(map[testrunner.ProfileMode]*testrunner.FlameProfile),
-		OutputLines:         []string{fmt.Sprintf("CharmIDE ready (%s)", platform.HostSummary())},
+		OutputLines:         []string{fmt.Sprintf("Enamisi ready (%s)", platform.HostSummary())},
 		Events:              make(chan func(), 256),
 		StartedAt:           time.Now(),
 		EditorWins:          make(map[int]*EditorWindow),
@@ -460,7 +460,7 @@ func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath 
 	return app
 }
 
-// EnterIDE opens a project directory or file in full-viewport CharmIDE TUI mode.
+// EnterIDE opens a project directory or file in full-viewport Enamisi TUI mode.
 func (a *App) EnterIDE(target string) {
 	projectRoot := a.ProjectRoot
 	initialFile := ""

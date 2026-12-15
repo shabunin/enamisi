@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/config"
+	"github.com/shabunin/enamisi/internal/config"
 )
 
 // CheckStatus represents the diagnostic result of one tool or environment check.
@@ -35,7 +35,7 @@ type DoctorCheck struct {
 	Detail   string      `json:"detail,omitempty"`
 }
 
-// DoctorReport is the full cross-OS diagnostic output returned by `charm-ide doctor`.
+// DoctorReport is the full cross-OS diagnostic output returned by `enamisi doctor`.
 type DoctorReport struct {
 	Host            string        `json:"host"`
 	OSPretty        string        `json:"os_pretty"`
@@ -341,16 +341,16 @@ func RunDoctor() *DoctorReport {
 	} else if cfgRes.GlobalLoaded {
 		detail := fmt.Sprintf("Loaded (theme=%s, line_numbers=%s, tab_width=%d)", cfgRes.Config.Theme, cfgRes.Config.LineNumbers, cfgRes.Config.TabWidth)
 		if cfgRes.ProjectLoaded {
-			detail += " + .charm-ide.json override"
+			detail += " + .enamisi.json override"
 		}
 		add(DoctorCheck{
 			Category: "Configuration", Name: "config.json", Status: StatusOK, Required: false,
 			Path: cfgRes.GlobalPath, Detail: detail,
 		})
 	} else {
-		detail := fmt.Sprintf("Using defaults (theme=%s · run :settings or `charm-ide config init` to save)", cfgRes.Config.Theme)
+		detail := fmt.Sprintf("Using defaults (theme=%s · run :settings or `enamisi config init` to save)", cfgRes.Config.Theme)
 		if cfgRes.ProjectLoaded {
-			detail = fmt.Sprintf("Defaults + .charm-ide.json override (theme=%s)", cfgRes.Config.Theme)
+			detail = fmt.Sprintf("Defaults + .enamisi.json override (theme=%s)", cfgRes.Config.Theme)
 		}
 		add(DoctorCheck{
 			Category: "Configuration", Name: "config.json", Status: StatusOptional, Required: false,
@@ -366,12 +366,12 @@ func RunDoctor() *DoctorReport {
 
 func resolveCacheDir() string {
 	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "charm-ide")
+		return filepath.Join(xdg, "enamisi")
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return filepath.Join(home, ".cache", "charm-ide")
+		return filepath.Join(home, ".cache", "enamisi")
 	}
-	return filepath.Join(os.TempDir(), "charm-ide-cache")
+	return filepath.Join(os.TempDir(), "enamisi-cache")
 }
 
 func detectOSPretty() string {
@@ -495,7 +495,7 @@ func FormatDoctorText(rep *DoctorReport, color bool) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(c("1;36", "CharmIDE Doctor") + " — Native OS Toolchain Diagnostics\n")
+	b.WriteString(c("1;36", "Enamisi Doctor") + " — Native OS Toolchain Diagnostics\n")
 	b.WriteString(strings.Repeat("─", 64) + "\n")
 	fmt.Fprintf(&b, "  Platform : %s (%s)\n", rep.OSPretty, rep.Host)
 	fmt.Fprintf(&b, "  Runtime  : %s · %d CPU(s) · Shell: %s\n", rep.GoRuntime, rep.CPUs, rep.Shell)

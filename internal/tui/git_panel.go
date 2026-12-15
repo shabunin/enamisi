@@ -5,8 +5,8 @@ import (
 	"path"
 	"strings"
 
-	"charm-ide/internal/ui"
-	"charm-ide/internal/vcs"
+	"github.com/shabunin/enamisi/internal/ui"
+	"github.com/shabunin/enamisi/internal/vcs"
 )
 
 const (

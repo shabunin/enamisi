@@ -14,9 +14,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"charm-ide/internal/analysis"
-	"charm-ide/internal/cbuild"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/analysis"
+	"github.com/shabunin/enamisi/internal/cbuild"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // DebugVariable represents a live scoped argument, local, register, or nested struct/map/slice child in a stack frame.

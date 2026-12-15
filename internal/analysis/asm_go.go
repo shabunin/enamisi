@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"charm-ide/internal/gosem"
+	"github.com/shabunin/enamisi/internal/gosem"
 )
 
 // The assembly of a Go package names the package's declarations: ·name for its functions and

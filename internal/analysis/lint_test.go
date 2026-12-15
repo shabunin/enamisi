@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // A C file is compiled again when a header it includes has changed, and not otherwise.
@@ -16,7 +16,7 @@ func TestLintNoticesHeaders(t *testing.T) {
 	if cc, _ := platform.ResolveCCompiler(); cc == "" {
 		t.Skip("no C compiler")
 	}
-	t.Setenv("CHARM_IDE_INDEX_CACHE_DIR", "off")
+	t.Setenv("ENAMISI_INDEX_CACHE_DIR", "off")
 	root := t.TempDir()
 	write := func(name, content string) string {
 		p := filepath.Join(root, name)

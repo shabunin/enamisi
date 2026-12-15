@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode"
 
-	"charm-ide/internal/fs"
+	"github.com/shabunin/enamisi/internal/fs"
 )
 
 // CodeActionKind classifies what a Quick Action executes when selected.

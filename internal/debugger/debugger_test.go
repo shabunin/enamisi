@@ -349,8 +349,8 @@ func TestStructTreeInspectorAndHackerConsole(t *testing.T) {
 		t.Fatalf("expected tree and disassembly output in ConsoleLog, got:\n%s", logJoined)
 	}
 
-	hexLines := formatHexDump(0x401000, []byte("CharmIDE!"))
-	if len(hexLines) != 1 || !strings.Contains(hexLines[0], "43 68 61 72") || !strings.Contains(hexLines[0], "|CharmIDE!|") {
+	hexLines := formatHexDump(0x401000, []byte("Enamisi!"))
+	if len(hexLines) != 1 || !strings.Contains(hexLines[0], "45 6e 61 6d") || !strings.Contains(hexLines[0], "|Enamisi!|") {
 		t.Fatalf("unexpected hex dump output: %v", hexLines)
 	}
 }

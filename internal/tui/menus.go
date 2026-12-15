@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"charm-ide/internal/analysis"
+	"github.com/shabunin/enamisi/internal/analysis"
 )
 
 // The right button of the mouse opens a menu for what it is pressed on: on the text the

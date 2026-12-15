@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"charm-ide/internal/fs"
-	"charm-ide/internal/ui"
-	"charm-ide/internal/vimperator"
+	"github.com/shabunin/enamisi/internal/fs"
+	"github.com/shabunin/enamisi/internal/ui"
+	"github.com/shabunin/enamisi/internal/vimperator"
 )
 
 // A jump hint is drawn over the name it jumps to: in the cell the editor draws that name in,

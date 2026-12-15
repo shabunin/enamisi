@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"charm-ide/internal/platform"
+	"github.com/shabunin/enamisi/internal/platform"
 )
 
 // System is what builds a project.

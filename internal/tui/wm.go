@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"charm-ide/internal/editor"
-	"charm-ide/internal/ui"
+	"github.com/shabunin/enamisi/internal/editor"
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
 func editorPaneID(winID int) string {
@@ -193,7 +193,7 @@ func (a *App) activeWMNode() *ui.WMNode {
 	return a.WM.Root
 }
 
-// focusWMNode focuses a WMTree leaf node and synchronizes CharmIDE's Focus & active EditorWindow.
+// focusWMNode focuses a WMTree leaf node and synchronizes Enamisi's Focus & active EditorWindow.
 func (a *App) focusWMNode(n *ui.WMNode) {
 	if n == nil || !n.Leaf() {
 		return
