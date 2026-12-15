@@ -158,7 +158,8 @@ func (a *App) executeCodeAction(act analysis.CodeAction) {
 		}
 		buf.EnsureVisible(a.editorViewportHeight())
 		a.syncActiveWindowFromBuffer()
-		a.StatusMsg = fmt.Sprintf("Selected Ln %d–%d · Press Enter for block actions (Esc to clear)", sPos.Line+1, ePos.Line+1)
+		a.StatusMsg = fmt.Sprintf("Selected Ln %d–%d", sPos.Line+1, ePos.Line+1)
+		a.tip("SELECTION", "Enter", "Block Actions", "Esc", "Clear")
 
 	case analysis.ActionKindReplaceRange:
 		if act.Edit == nil {

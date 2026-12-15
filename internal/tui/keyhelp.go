@@ -131,12 +131,58 @@ func (a *App) placeKeys(place string) (string, []keyHint) {
 	return a.mergeHints(title+" · F1 hides", keys, nil, mode)
 }
 
+// tip tells the keys that go on from what was just done, which messages in the status bar used
+// to tell: in a popup, till the next key. keys are pairs of a key and what it does.
+func (a *App) tip(title string, keys ...string) {
+	a.tipTitle, a.tipKeys = title, nil
+	for i := 0; i+1 < len(keys); i += 2 {
+		a.tipKeys = append(a.tipKeys, editor.HelixHint{Key: keys[i], Label: keys[i+1]})
+	}
+	a.tipSeq++
+}
+
+// tipShown is the tip, if one is shown.
+func (a *App) tipShown() (string, []keyHint) {
+	if len(a.tipKeys) == 0 || a.HelixLeader != "" || len(a.keyPending) > 0 {
+		return "", nil
+	}
+	hints := make([]keyHint, len(a.tipKeys))
+	for i, h := range a.tipKeys {
+		hints[i] = keyHint{Key: h.Key, Label: h.Label}
+	}
+	return a.tipTitle, hints
+}
+
+// windowKey is a key of window mode as it is pressed from where the user is.
+func (a *App) windowKey(k string) string {
+	if a.isWindowMode() {
+		return k
+	}
+	return "Space w " + k
+}
+
+// readOnlyInDebug tells that DEBUG mode does not change the code, and how to leave it.
+func (a *App) readOnlyInDebug() {
+	a.StatusMsg = "DEBUG mode is read-only"
+	a.tip("DEBUG", "Esc", "NORMAL, to edit (it goes on)", "x", "Stop Debugging")
+}
+
+// noDebugger tells that no debugger runs, for what to do needs one, and how to start one.
+func (a *App) noDebugger(toDo string) {
+	a.StatusMsg = "No debugger is running"
+	if toDo != "" {
+		a.StatusMsg += " to " + toDo
+	}
+	a.tip("DEBUG", "Space d", "Start Debugging", ":debug", "The Same")
+}
+
 // placeKeysShown tells whether the keys of where the user is are shown: those of window and
-// DEBUG mode unless F1 hid them, and those of a panel just given the focus.
+// DEBUG mode unless F1 hid them, and those of a panel just given the focus. A tip is shown
+// instead of them while it lasts.
 func (a *App) placeKeysShown() (string, []keyHint) {
 	place := a.keysPlace()
 	switch {
-	case place == "":
+	case place == "" || len(a.tipKeys) > 0:
 		return "", nil
 	case place == "window" || place == "debug":
 		if a.placeKeysHidden {
@@ -150,10 +196,15 @@ func (a *App) placeKeysShown() (string, []keyHint) {
 
 // toggleKeys is F1: the keys of where the user is, shown or hidden.
 func (a *App) toggleKeys() {
+	if len(a.tipKeys) > 0 {
+		a.tipKeys = nil
+		return
+	}
 	place := a.keysPlace()
 	switch place {
 	case "":
-		a.StatusMsg = "No keys of their own here: Space shows the menu of keys"
+		a.StatusMsg = "No keys of their own here"
+		a.tip("KEYS", "Space", "The Menu of Keys")
 	case "window", "debug":
 		a.placeKeysHidden = !a.placeKeysHidden
 	default:
@@ -166,8 +217,12 @@ func (a *App) toggleKeys() {
 }
 
 // keysAfterKey shows the keys of a panel that a key gave the focus to, and hides those of one
-// that the focus was in before: they are told until the next key.
-func (a *App) keysAfterKey(before string) {
+// that the focus was in before: they are told until the next key. So is a tip: tips is how
+// many were given before the key.
+func (a *App) keysAfterKey(before string, tips int) {
+	if a.tipSeq == tips {
+		a.tipKeys = nil
+	}
 	switch after := a.keysPlace(); {
 	case after != before && after != "window" && after != "debug":
 		a.placeKeysFor = after
@@ -178,7 +233,7 @@ func (a *App) keysAfterKey(before string) {
 
 // placeKeysOn tells, at little cost, whether placeKeysShown may show anything.
 func (a *App) placeKeysOn() bool {
-	if a.placeKeysFor != "" {
+	if a.placeKeysFor != "" || len(a.tipKeys) > 0 {
 		return true
 	}
 	return !a.placeKeysHidden && (a.isWindowMode() || a.isDebugMode())

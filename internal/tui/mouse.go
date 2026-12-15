@@ -35,7 +35,7 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		kind = "click"
 	}
 	if kind == "click" { // a click that gives a panel the focus tells its keys
-		defer a.keysAfterKey(a.keysPlace())
+		defer a.keysAfterKey(a.keysPlace(), a.tipSeq)
 	}
 	if kind == "release" {
 		if a.mouseDrag.Active && a.mouseDrag.Mode == "move-pane" && a.WM != nil {

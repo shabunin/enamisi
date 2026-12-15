@@ -207,7 +207,8 @@ func (a *App) chooseTarget(name string) {
 			default:
 				a.PaletteItems, a.OverlayQuery, a.OverlayIdx = items, "", 0
 				a.Overlay = OverlayTargets
-				a.StatusMsg = "Enter builds a target; a program is then also what runs and is debugged"
+				a.StatusMsg = "A program built here is then also what runs and is debugged"
+				a.tip("TARGETS", "Enter", "Build It")
 			}
 		}
 	})

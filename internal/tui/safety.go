@@ -311,7 +311,8 @@ func (a *App) noteRecovery(b *editor.Buffer) {
 // announceRecovery tells the user about unsaved work found for the active file.
 func (a *App) announceRecovery() {
 	if rec, ok := a.pendingRecovery[a.ActiveFile]; ok {
-		a.StatusMsg = fmt.Sprintf("Unsaved changes to %s from %s were found — :recover restores them", path.Base(a.ActiveFile), rec.Time.Format("Jan 2 15:04"))
+		a.StatusMsg = fmt.Sprintf("Unsaved changes to %s from %s were found", path.Base(a.ActiveFile), rec.Time.Format("Jan 2 15:04"))
+		a.tip("RECOVER", ":recover", "Restore Them")
 	}
 }
 
@@ -326,5 +327,6 @@ func (a *App) recoverActive() {
 	delete(a.pendingRecovery, a.ActiveFile)
 	buf.ReplaceAll(rec.Content)
 	a.reanalyzeActive()
-	a.StatusMsg = "Recovered unsaved changes (u to undo, :w to keep)"
+	a.StatusMsg = "Recovered unsaved changes"
+	a.tip("RECOVERED", "u", "Undo", ":w", "Keep Them")
 }

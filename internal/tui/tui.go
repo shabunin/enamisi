@@ -216,6 +216,9 @@ type App struct {
 	keymapFeeding   int           // keys being done for a shortcut, which no shortcut takes again
 	placeKeysFor    string        // the panel whose keys are shown, till the next key (keyhelp.go)
 	placeKeysHidden bool          // F1 hid the keys of window and DEBUG mode
+	tipTitle        string        // what the keys of a tip go on from (keyhelp.go)
+	tipKeys         hintList      // the keys a message tells, in a popup till the next key
+	tipSeq          int           // how many tips were given: a key hides those given before it
 	AutoStartShell  bool          // start the shell as soon as the Terminal tab shows
 	OutputLines     []string
 
@@ -782,7 +785,8 @@ func (a *App) NewFile(fp string) {
 	a.Buffers[fp] = editor.NewBuffer(fp, initial)
 	a.OpenTabs = append(a.OpenTabs, fp)
 	a.OpenFile(fp)
-	a.StatusMsg = fmt.Sprintf("New tab %d/%d · %s (use :w to save)", len(a.OpenTabs), len(a.OpenTabs), path.Base(fp))
+	a.StatusMsg = fmt.Sprintf("New tab %d/%d · %s", len(a.OpenTabs), len(a.OpenTabs), path.Base(fp))
+	a.tip("NEW FILE", ":w", "Save It")
 }
 
 var rePackageClause = regexp.MustCompile(`(?m)^package (\w+)`)
@@ -1288,7 +1292,7 @@ func (a *App) handleKey(raw string) (pasted bool) {
 	}
 	// The keys of a panel are told when a key gives it the focus, till the next key.
 	if a.keymapFeeding == 0 && raw != "\x1bOP" && raw != "\x1b[11~" {
-		defer a.keysAfterKey(a.keysPlace())
+		defer a.keysAfterKey(a.keysPlace(), a.tipSeq)
 	}
 	// A macro keeps the keys pressed, not those that shortcuts made of them.
 	recording := a.macroRec != 0 && a.macroDepth == 0 && a.keymapFeeding == 0

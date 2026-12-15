@@ -115,7 +115,8 @@ func (a *App) showNamesOfMoved(what string, found analysis.MovedNames, atOnce bo
 		a.openMovedPreview()
 		return
 	}
-	a.StatusMsg = linesIn(found) + " name the old place: :moved shows them" // short, to be read whole
+	a.StatusMsg = linesIn(found) + " name the old place"
+	a.tip("MOVED", ":moved", "Show Them")
 }
 
 // openMovedPreview shows the lines that name the old place of what was moved last, as they
@@ -139,12 +140,14 @@ func (a *App) openMovedPreview() {
 			"Line", a.relPath(ln.File) + ":" + strconv.Itoa(ln.Line), ln.Was + "  →  " + ln.Now,
 			func() {
 				a.executeHitbox(Hitbox{Kind: "goto", Payload: ln.File, Line: ln.Line})
-				a.StatusMsg = "Not rewritten yet — :moved shows the lines again"
+				a.StatusMsg = "Not rewritten yet"
+				a.tip("MOVED", ":moved", "Show the Lines Again")
 			},
 		})
 	}
 	a.openMenu("the move to "+m.what, items)
-	a.StatusMsg = linesIn(m.found) + " name the old place: Enter rewrites them"
+	a.StatusMsg = linesIn(m.found) + " name the old place"
+	a.tip("MOVED", "Enter", "Rewrite Them")
 }
 
 // rewriteMoved rewrites the lines that the preview has shown. A file that was changed since

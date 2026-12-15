@@ -438,8 +438,11 @@ func (a *App) handleWindowModeKey(raw string) {
 		a.wsMovePending = false
 		if len(raw) == 1 && raw[0] >= '1' && raw[0] <= '9' {
 			a.MoveWindowToWorkspace(int(raw[0] - '1'))
+		} else if raw == "\x1b" {
+			a.StatusMsg = "Not moved"
 		} else {
-			a.StatusMsg = "Not moved: M and a digit move the window to that workspace"
+			a.StatusMsg = "Not moved"
+			a.tip("MOVE TO", "M 1-9", "Move the Window to That Workspace")
 		}
 		return
 	}
@@ -506,7 +509,8 @@ func (a *App) handleWindowModeKey(raw string) {
 			a.StatusMsg = "No open windows to close"
 		} else if len(a.WM.Leaves()) == 0 {
 			a.ExitWindowMode()
-			a.StatusMsg = "All windows closed — click a button or press e/p/t/r to reopen"
+			a.StatusMsg = "All windows closed — click a button to open one"
+			a.tip("NO WINDOWS", "e", "Editor", "p", "Project", "t", "Terminal", "j", "Tasks", "r", "The Layout Again")
 		}
 	case "o":
 		a.CloseOtherWindows()
@@ -519,7 +523,8 @@ func (a *App) handleWindowModeKey(raw string) {
 		a.openSessionsMenu()
 	case "M":
 		a.wsMovePending = true
-		a.StatusMsg = "Move the window to workspace: 1-9"
+		a.StatusMsg = "Move the window to a workspace"
+		a.tip("MOVE TO", "1-9", "That Workspace", "Esc", "Do Not Move It")
 	case "]":
 		a.ExecuteWorkspaceCommand("next")
 	case "[":

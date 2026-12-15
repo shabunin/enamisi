@@ -285,7 +285,7 @@ func TestTerminalGoesFromSessionToSession(t *testing.T) {
 	typed(c, "session "+one.info.Name)
 	waitStatus(t, one, "Not switched: this is the session")
 	typed(c, "sessions")
-	waitStatus(t, one, "Sessions — Enter goes to one")
+	waitStatus(t, one, "Sessions: the one you leave runs on")
 	c.keys("\x1b")
 
 	// By the folder of its project: the client is told the socket, and goes there.

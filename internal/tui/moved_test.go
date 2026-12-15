@@ -44,7 +44,7 @@ func TestMoveShowsWhatNamesTheOldPlace(t *testing.T) {
 	}
 
 	app.executeExCommand("mv util.h lib/util.h")
-	if app.Overlay != OverlayCodeActions || app.StatusMsg != "1 line in 1 file name the old place: Enter rewrites them" || app.CodeActionCtx.Summary != "the move to lib/util.h" {
+	if app.Overlay != OverlayCodeActions || app.StatusMsg != "1 line in 1 file name the old place" || tipKey(app) != "Enter" || app.CodeActionCtx.Summary != "the move to lib/util.h" {
 		t.Fatalf("no preview: overlay %q, %s", app.Overlay, app.StatusMsg)
 	}
 	if got := titles(); !strings.HasPrefix(got, "Rewrite 1 line in 1 file | ") || !strings.HasSuffix(got, "\nmain.c:2 | #include \"util.h\"  →  #include \"lib/util.h\"") {
@@ -137,7 +137,7 @@ func TestWhatNamesTheOldPlaceIsNotPutOverTyping(t *testing.T) {
 	app.HandleKey("\x1b")
 	app.HandleKey("i")
 	app.showNamesOfMoved("u.h", found.found, false)
-	if app.Overlay != OverlayNone || app.Vim.Mode != editor.VimInsert || app.StatusMsg != "1 line in 1 file name the old place: :moved shows them" {
+	if app.Overlay != OverlayNone || app.Vim.Mode != editor.VimInsert || app.StatusMsg != "1 line in 1 file name the old place" || tipKey(app) != ":moved" {
 		t.Fatalf("while typing: overlay %q, %s", app.Overlay, app.StatusMsg)
 	}
 	app.HandleKey("\x1b")

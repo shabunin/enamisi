@@ -166,6 +166,10 @@ func (a *App) RenderFrame() string {
 	} else if a.Vim != nil && a.Vim.PendingReg {
 		out.WriteString(a.renderVimRegisterHintWindow())
 	}
+	// A tip is shown over a dialog too: one that has just opened may be what it tells of.
+	if title, hints := a.tipShown(); len(hints) > 0 {
+		out.WriteString(a.renderKeyHintsIn(title, hints, 8))
+	}
 
 	return out.String()
 }
@@ -2067,6 +2071,9 @@ func (a *App) renderKeyHintsIn(title string, hints []keyHint, rows int) string {
 			cols = maxInt(1, minInt(cols, room/cellW))
 		}
 		w = cols*cellW + 2
+	}
+	if cols == 1 && rows > 0 {
+		w = minInt(w, maxInt(widest, VisibleWidth(title)+5)+2) // a few keys: no wider than they are
 	}
 	perCol := minInt(maxRows, (len(hints)+cols-1)/cols)
 	if hidden := len(hints) - perCol*cols; hidden > 0 {

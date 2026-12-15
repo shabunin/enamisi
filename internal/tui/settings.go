@@ -208,7 +208,8 @@ func (a *App) OpenConfigFile() {
 	}
 	a.Overlay = OverlayNone
 	a.OpenFile(p)
-	a.StatusMsg = fmt.Sprintf("Editing %s (save with :w to hot-reload live)", shortenConfigPath(p))
+	a.StatusMsg = "Editing " + shortenConfigPath(p)
+	a.tip("SETTINGS", ":w", "Save, and They Take Effect")
 }
 
 // ensureBufVisible scrolls the active buffer honoring the user's configured scroll_off margin.

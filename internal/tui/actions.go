@@ -28,7 +28,8 @@ func (a *App) ToggleZenMode() {
 		a.Focus = "editor"
 		a.Overlay = OverlayNone
 		a.HelixLeader = ""
-		a.StatusMsg = "Zen Mode — distraction-free focus (:zen or Space Z to exit)"
+		a.StatusMsg = "Zen Mode"
+		a.tip("ZEN", "Space Z", "Leave Zen Mode", ":zen", "The Same")
 	} else {
 		a.ZenMode = false
 		a.SidebarVisible = a.ZenSavedSidebar
@@ -519,7 +520,8 @@ func (a *App) RunTestMode(mode testrunner.TestMode, filterName string) {
 			if mode == testrunner.ModeCover && len(rep.Lines) > 0 {
 				// The line numbers of what was measured say which lines ran, until the file changes.
 				a.Coverage, a.coverLines = rep.Lines, map[string][]string{}
-				a.StatusMsg += " — line numbers: green ran, red did not, yellow in part; :cover off clears them"
+				a.StatusMsg += " — line numbers: green ran, red did not, yellow in part"
+				a.tip("COVERAGE", ":cover off", "Clear the Colors")
 			}
 		}
 	})

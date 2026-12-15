@@ -467,7 +467,8 @@ func (a *App) ResizePanel(panel string, delta int) {
 		}
 		next := clampInt(cur+delta, 18, maxInt(18, a.Cols-24))
 		a.SidebarWidth = next
-		a.StatusMsg = "Sidebar width resized (Space [ / ] or :resize reset)"
+		a.StatusMsg = "Sidebar resized"
+		a.tip("RESIZE", "+/-", "Wider / Narrower, in It", ":resize reset", "Back to Auto")
 	case "bottom", "problems", "tests", "debugger", "profiler", "terminal", "output":
 		a.BottomVisible = true
 		a.syncWMLayout()
@@ -487,7 +488,8 @@ func (a *App) ResizePanel(panel string, delta int) {
 		}
 		next := clampInt(cur+delta, 6, maxInt(6, bodyH-5))
 		a.BottomHeight = next
-		a.StatusMsg = "Bottom panel resized (Space { / } or :resize reset)"
+		a.StatusMsg = "Bottom panel resized"
+		a.tip("RESIZE", "+/-", "Taller / Lower, in It", ":resize reset", "Back to Auto")
 	case "tasks", "jobs":
 		a.TasksOpen = true
 		a.syncWMLayout()
@@ -853,7 +855,7 @@ func (a *App) handleSidebarKey(raw string) {
 
 func (a *App) OpenDebugConsole() {
 	if a.Debug == nil {
-		a.StatusMsg = "Start debugger first (:debug or Space d)"
+		a.noDebugger("")
 		return
 	}
 	a.BottomVisible = true

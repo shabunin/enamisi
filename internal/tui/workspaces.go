@@ -87,7 +87,8 @@ func (a *App) workspaceLabel(i int) string {
 // SwitchWorkspace shows another workspace, by its place from 0.
 func (a *App) SwitchWorkspace(i int) {
 	if i < 0 || i >= a.workspaceCount() {
-		a.StatusMsg = fmt.Sprintf("No workspace %d: there are %d (:ws new makes one)", i+1, a.workspaceCount())
+		a.StatusMsg = fmt.Sprintf("No workspace %d: there are %d", i+1, a.workspaceCount())
+		a.tip("WORKSPACES", ":ws new", "Make One")
 		return
 	}
 	if i == a.wsIdx {
@@ -104,7 +105,8 @@ func (a *App) SwitchWorkspace(i int) {
 // holds is opened into it, with the keys that the empty workspace shows.
 func (a *App) NewWorkspace(name string) bool {
 	if a.workspaceCount() >= maxWorkspaces {
-		a.StatusMsg = fmt.Sprintf("There are %d workspaces already: :ws close closes one", maxWorkspaces)
+		a.StatusMsg = fmt.Sprintf("There are %d workspaces already", maxWorkspaces)
+		a.tip("WORKSPACES", ":ws close", "Close This One")
 		return false
 	}
 	a.stashWorkspace()
@@ -119,7 +121,8 @@ func (a *App) NewWorkspace(name string) bool {
 	if a.isWindowMode() {
 		a.ExitWindowMode()
 	}
-	a.StatusMsg = fmt.Sprintf("Workspace %s of %d (new, empty): Space l opens a panel, :e a file", a.workspaceLabel(a.wsIdx), len(a.workspaces))
+	a.StatusMsg = fmt.Sprintf("Workspace %s of %d (new, empty)", a.workspaceLabel(a.wsIdx), len(a.workspaces))
+	a.tip("WORKSPACE", "Space l", "Open a Panel", ":e <file>", "Open a File")
 	return true
 }
 
@@ -251,7 +254,8 @@ func (a *App) ExecuteWorkspaceCommand(arg string) {
 			}
 			list = append(list, label)
 		}
-		a.StatusMsg = "Workspaces: " + strings.Join(list, " ") + " — :ws N jumps, :ws new makes one"
+		a.StatusMsg = "Workspaces: " + strings.Join(list, " ")
+		a.tip("WORKSPACES", ":ws N", "Go to One", ":ws new", "Make One")
 		return
 	}
 	switch strings.ToLower(fields[0]) {

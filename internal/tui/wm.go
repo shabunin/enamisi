@@ -438,7 +438,8 @@ func (a *App) WMToggleFloating(paneID string) {
 	nowFloat := a.WM.ToggleFloating(target)
 	a.focusWMNode(target)
 	if nowFloat {
-		a.StatusMsg = fmt.Sprintf("Floated %s (f to tile back · H/J/K/L to move)", target.Pane.Title)
+		a.StatusMsg = "Floated " + target.Pane.Title
+		a.tip("FLOATING", a.windowKey("f"), "Tile It Back", a.windowKey("H/J/K/L"), "Move It")
 	} else {
 		a.StatusMsg = fmt.Sprintf("Tiled %s back into workspace", target.Pane.Title)
 	}
@@ -479,7 +480,8 @@ func (a *App) WMClosePane(paneID string) bool {
 		a.WM.Remove(target)
 		a.panelClosed(kind, group)
 		a.syncFocusFromWM()
-		a.StatusMsg = fmt.Sprintf("Closed %s (Space l opens it again)", a.panelTitle(kind))
+		a.StatusMsg = "Closed " + a.panelTitle(kind)
+		a.tip("CLOSED", "Space l", "Open a Panel")
 		return true
 	case "editor":
 		if id, ok := parseEditorPaneID(target.Pane.ID); ok {

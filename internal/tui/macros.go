@@ -25,7 +25,8 @@ func (a *App) macroKey(raw string) bool {
 				a.macroKeys = append(a.macroKeys, a.Macros[name]...)
 			}
 			v.ClearPending()
-			a.StatusMsg = fmt.Sprintf("Recording @%c — q ends it", name)
+			a.StatusMsg = fmt.Sprintf("Recording @%c", name)
+			a.tip("MACRO", "q", "Stop Recording")
 		case pending == '@' && (ok || raw == "@"):
 			if raw == "@" {
 				name = a.lastMacro
@@ -50,7 +51,8 @@ func (a *App) macroKey(raw string) bool {
 				a.Macros = map[rune][]string{}
 			}
 			a.Macros[a.macroRec] = a.macroKeys
-			a.StatusMsg = fmt.Sprintf("Recorded @%c: %d keys — @%c plays it", a.macroRec, len(a.macroKeys), a.macroRec)
+			a.StatusMsg = fmt.Sprintf("Recorded @%c: %d keys", a.macroRec, len(a.macroKeys))
+			a.tip("MACRO", "@"+string(a.macroRec), "Play It")
 			if a.lastMacro == 0 {
 				a.lastMacro = a.macroRec
 			}

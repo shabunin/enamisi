@@ -98,7 +98,8 @@ func (a *App) paste(text string) {
 		if a.Git.PromptMode != "" && !a.gitPromptIsConfirm() {
 			a.Git.PromptInput += oneLine(text)
 		} else {
-			a.StatusMsg = "Nothing to paste into here — press Esc to return to the editor"
+			a.StatusMsg = "Nothing to paste into here"
+			a.tip("PASTE", "Esc", "Back to the Editor")
 		}
 		return
 	case a.paneHasKeyboard():
@@ -114,10 +115,11 @@ func (a *App) paste(text string) {
 		a.DebugConsoleLine += oneLine(text)
 		return
 	case a.isDebugMode():
-		a.StatusMsg = "DEBUG mode is read-only (press x to stop debugging)"
+		a.readOnlyInDebug()
 		return
 	case a.Focus != "editor":
-		a.StatusMsg = "Nothing to paste into here — press Esc to return to the editor"
+		a.StatusMsg = "Nothing to paste into here"
+		a.tip("PASTE", "Esc", "Back to the Editor")
 		return
 	}
 

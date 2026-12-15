@@ -318,10 +318,12 @@ func (a *App) CheckModuleNow(kind string) {
 		a.StatusMsg = "Refused: " + analysis.ErrNoGovulncheck.Error()
 		return
 	case kind == checkUnused && !a.Settings.UnusedFunctions:
-		a.StatusMsg = "Refused: turned off — :set unused_functions"
+		a.StatusMsg = "Refused: it is turned off"
+		a.tip("TURNED OFF", ":set unused_functions", "Turn It On")
 		return
 	case kind == checkVulns && !a.Settings.Vulnerabilities:
-		a.StatusMsg = "Refused: turned off — :set vulnerabilities"
+		a.StatusMsg = "Refused: it is turned off"
+		a.tip("TURNED OFF", ":set vulnerabilities", "Turn It On")
 		return
 	}
 	a.runModuleCheck(kind, root, true)

@@ -286,3 +286,60 @@ func TestKeysOfWhereYouAreAreInAPopup(t *testing.T) {
 		t.Errorf("the status bar still tells keys: %q", sb)
 	}
 }
+
+// tipKey is the first key the tip shown tells, "" if none is shown.
+func tipKey(app *App) string {
+	if _, hints := app.tipShown(); len(hints) > 0 {
+		return hints[0].Key
+	}
+	return ""
+}
+
+// A message that told a key to press next tells it in a popup, till the next key.
+func TestMessagesTellTheirKeysInAPopup(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "abc\n"}, "a.txt")
+	pressKeys(app, "q", "a")
+	if app.StatusMsg != "Recording @a" || tipKey(app) != "q" {
+		t.Fatalf("recording: %q, tip %q", app.StatusMsg, tipKey(app))
+	}
+	if s := wholeScreen(app); !strings.Contains(s, "MACRO") || !strings.Contains(s, "Stop Recording") {
+		t.Fatalf("the tip is not drawn:\n%s", s)
+	}
+	pressKeys(app, "l") // the next key: it is not told any more
+	if tipKey(app) != "" || strings.Contains(wholeScreen(app), "Stop Recording") {
+		t.Fatal("the tip stays after the next key")
+	}
+	pressKeys(app, "q")
+	if app.StatusMsg != "Recorded @a: 1 keys" || tipKey(app) != "@a" {
+		t.Fatalf("recorded: %q, tip %q", app.StatusMsg, tipKey(app))
+	}
+	pressKeys(app, "\x1bOP") // F1 hides it
+	if tipKey(app) != "" {
+		t.Fatal("F1 does not hide the tip")
+	}
+
+	// In window mode, the tip is shown instead of the keys of the mode, which come back after it.
+	pressKeys(app, " ", "w", "M")
+	if s := wholeScreen(app); app.StatusMsg != "Move the window to a workspace" || !strings.Contains(s, "That Workspace") || strings.Contains(s, "WINDOW · F1 hides") {
+		t.Fatalf("M in window mode: %q\n%s", app.StatusMsg, s)
+	}
+	pressKeys(app, "\x1b")
+	if s := wholeScreen(app); strings.Contains(s, "That Workspace") || !strings.Contains(s, "WINDOW · F1 hides") {
+		t.Fatalf("after the digit was not given:\n%s", s)
+	}
+	pressKeys(app, "\x1b")
+
+	// A tip given by a click lasts till the next key, and over a dialog too.
+	app.executeExCommand("nosuchcommand")
+	if app.StatusMsg != "Unknown command :nosuchcommand" || tipKey(app) != ":" {
+		t.Fatalf("unknown command: %q, tip %q", app.StatusMsg, tipKey(app))
+	}
+	app.Overlay = OverlayBuffers
+	if !strings.Contains(wholeScreen(app), "The Menu of Commands") {
+		t.Fatal("the tip is not drawn over a dialog")
+	}
+	app.Overlay = OverlayNone
+	if app.tipSeq == 0 {
+		t.Fatal("no tip was counted")
+	}
+}

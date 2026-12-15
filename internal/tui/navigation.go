@@ -124,7 +124,8 @@ func (a *App) OpenStdlibBrowser(pkgArg string) {
 			})
 		}
 	}
-	a.StatusMsg = fmt.Sprintf("Go stdlib (%d packages in %s) — type to filter, Enter to open", len(a.PaletteItems), stdRoot)
+	a.StatusMsg = fmt.Sprintf("Go stdlib (%d packages in %s)", len(a.PaletteItems), stdRoot)
+	a.tip("STDLIB", "Enter", "Open", "Esc", "Close")
 }
 
 // RescanStdlibDocs launches an asynchronous scan of the workspace, CMake/Make library headers,
@@ -704,7 +705,8 @@ func (a *App) executeVimperatorTarget(t vimperator.HintTarget) {
 			buf.Clamp()
 			buf.EnsureVisible(a.editorViewportHeight())
 			a.syncActiveWindowFromBuffer()
-			a.StatusMsg = fmt.Sprintf("Jumped to line %d  [Enter: Quick Actions · V: Select Line]", t.Line+1)
+			a.StatusMsg = fmt.Sprintf("Jumped to line %d", t.Line+1)
+			a.tip("LINE", "Enter", "Quick Actions", "V", "Select the Line")
 		}
 		return
 	}
@@ -730,10 +732,11 @@ func (a *App) executeVimperatorTarget(t vimperator.HintTarget) {
 			a.Focus = "editor"
 
 			if doc := a.sem().Hover(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col); doc != nil {
-				a.StatusMsg = fmt.Sprintf("Selected `%s` · %s  [Enter / Space a: Actions · gd Def · K Docs]", t.Symbol, doc.Signature)
+				a.StatusMsg = fmt.Sprintf("Selected `%s` · %s", t.Symbol, doc.Signature)
 			} else {
-				a.StatusMsg = fmt.Sprintf("Selected `%s` (Ln %d, Col %d)  [Enter / Space a: Actions · gd Def · K Docs]", t.Symbol, t.Line+1, t.CodeCol+1)
+				a.StatusMsg = fmt.Sprintf("Selected `%s` (Ln %d, Col %d)", t.Symbol, t.Line+1, t.CodeCol+1)
 			}
+			a.tip("SYMBOL", "Enter", "Actions", "Space a", "The Same", "gd", "Definition", "K", "Docs")
 		}
 		return
 	}

@@ -290,7 +290,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 	// Substitute commands: :%s/old/new/g or :s/old/new/g
 	if strings.HasPrefix(cmd, "%s/") || strings.HasPrefix(cmd, "s/") {
 		if a.isDebugMode() {
-			a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode before replacing"
+			a.readOnlyInDebug()
 			return
 		}
 		if buf == nil {
@@ -500,22 +500,22 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 	case "noh", "nohlsearch":
 		a.FindQuery = ""
 		a.FindMatches = nil
-		a.StatusMsg = "Cleared search highlights (:noh)"
+		a.StatusMsg = "Cleared search highlights"
 	case "fmt", "gofmt":
 		if a.isDebugMode() {
-			a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
+			a.readOnlyInDebug()
 			return
 		}
 		a.RunGofmt()
 	case "imports", "goimports":
 		if a.isDebugMode() {
-			a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
+			a.readOnlyInDebug()
 			return
 		}
 		a.RunGoImports()
 	case "comment":
 		if a.isDebugMode() {
-			a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
+			a.readOnlyInDebug()
 			return
 		}
 		if buf != nil {
@@ -523,7 +523,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		}
 	case "dup":
 		if a.isDebugMode() {
-			a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
+			a.readOnlyInDebug()
 			return
 		}
 		if buf != nil {
@@ -533,7 +533,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		}
 	case "fix":
 		if a.isDebugMode() {
-			a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
+			a.readOnlyInDebug()
 			return
 		}
 		a.ApplyQuickFix()
@@ -609,7 +609,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.handleDebugAction("runtocursor")
 	case "setvar":
 		if a.Debug == nil {
-			a.StatusMsg = "Start debugger first (:debug or Space d) to mutate variables"
+			a.noDebugger("change variables")
 		} else {
 			lhs, rhs := "", ""
 			if eq := strings.Index(arg, "="); eq > 0 {
@@ -627,7 +627,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 			expr = analysis.WordAt(buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 		}
 		if a.Debug == nil {
-			a.StatusMsg = "Start debugger first (:debug or Space d) to arm a watchpoint"
+			a.noDebugger("watch a variable")
 		} else {
 			a.StatusMsg = a.Debug.AddWatchpoint(expr)
 		}
@@ -635,7 +635,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.handleDebugAction("pause")
 	case "goroutine", "thread":
 		if a.Debug == nil {
-			a.StatusMsg = "Start debugger first (:debug or Space d) to switch goroutine/thread"
+			a.noDebugger("switch goroutines")
 		} else if id, err := strconv.Atoi(strings.TrimSpace(arg)); err == nil && id > 0 {
 			a.StatusMsg = a.Debug.SwitchGoroutine(id)
 			a.syncEditorToActiveDebugFrame()
@@ -644,7 +644,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		}
 	case "dconsole", "dlv-console", "gdb", "lldb":
 		if a.Debug == nil {
-			a.StatusMsg = "Start debugger first (:debug or Space d) to use the debugger console"
+			a.noDebugger("use its console")
 		} else {
 			a.OpenDebugConsole()
 			if arg != "" {
@@ -744,7 +744,7 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		a.ShowHoverDocs()
 	case "complete":
 		if a.isDebugMode() {
-			a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
+			a.readOnlyInDebug()
 			return
 		}
 		a.TriggerAutocomplete()
@@ -909,12 +909,14 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 			return
 		}
 		if dirty := a.dirtyFiles(); len(dirty) > 0 && !bang {
-			a.StatusMsg = fmt.Sprintf("%d unsaved file(s) — :wa saves all, :%s! discards", len(dirty), head)
+			a.StatusMsg = fmt.Sprintf("%d unsaved file(s)", len(dirty))
+			a.tip("UNSAVED", ":wa", "Save All", ":"+head+"!", "Lose the Changes")
 			return
 		}
 		a.EnterIDE(dir)
 	default:
-		a.StatusMsg = fmt.Sprintf("Unknown command :%s (press : to browse menu)", cmd)
+		a.StatusMsg = "Unknown command :" + cmd
+		a.tip("COMMANDS", ":", "The Menu of Commands")
 		return false
 	}
 	return known

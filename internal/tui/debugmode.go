@@ -52,7 +52,8 @@ func (a *App) ExitDebugMode(stopSession bool) {
 		a.closeDebugger()
 		a.StatusMsg = "Debugger stopped — returned to NORMAL mode"
 	} else {
-		a.StatusMsg = "Exited DEBUG mode -> NORMAL (session paused; :dbg or Space d to re-enter)"
+		a.StatusMsg = "Left DEBUG mode: the program waits where it stopped"
+		a.tip("DEBUG", "Space d", "Back to DEBUG Mode", ":dbg", "The Same")
 	}
 }
 
@@ -85,7 +86,8 @@ func (a *App) DebugPrintExpr(expr string) {
 		expr = analysis.WordAt(buf.Content(), buf.Cursor.Line, buf.Cursor.Col)
 	}
 	if expr == "" {
-		a.StatusMsg = "DEBUG p: move cursor onto a variable or run :print <var>"
+		a.StatusMsg = "Put the cursor on a variable to print it"
+		a.tip("PRINT", ":print <name>", "Print One by Name")
 		return
 	}
 	if a.Debug != nil {
@@ -115,7 +117,7 @@ func (a *App) DebugPrintExpr(expr string) {
 		return
 	}
 	if a.Debug == nil {
-		a.StatusMsg = "No debugger is running (Space d starts one)"
+		a.noDebugger("")
 		return
 	}
 	a.StatusMsg = fmt.Sprintf("(%s) p %s = <not in current frame>", a.Debug.BackendName, expr)
@@ -173,7 +175,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 					buf.Clamp()
 				}
 			case "c", "f", "i":
-				a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc to return to NORMAL before editing"
+				a.readOnlyInDebug()
 			}
 		}
 		return
@@ -220,7 +222,8 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 			if w := analysis.WordAt(buf.Content(), buf.Cursor.Line, buf.Cursor.Col); w != "" {
 				a.StatusMsg = a.Debug.AddWatchpoint(w)
 			} else {
-				a.StatusMsg = "Place cursor on a variable or run :watchpoint <var>"
+				a.StatusMsg = "Put the cursor on a variable to watch it"
+				a.tip("WATCHPOINT", ":watchpoint <name>", "Watch One by Name")
 			}
 		}
 	case "u": // up call stack frame (caller)
@@ -334,7 +337,7 @@ func (a *App) handleDebugModeKey(buf *editor.Buffer, raw string) {
 
 	// --- Explicit Read-Only Guard on Editing Keys ---
 	case "i", "I", "a", "A", "O", "D", "X", "P", "R", "~", ".", "\x7f", "\b", "\x1b[3~":
-		a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode to edit code"
+		a.readOnlyInDebug()
 	}
 
 	if buf != nil {

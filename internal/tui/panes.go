@@ -438,7 +438,8 @@ func (a *App) closeEditorPane(id int, force bool) bool {
 	shownElsewhere := slices.ContainsFunc(a.windowsEverywhere(), func(w *EditorWindow) bool { return w.ID != id && w.FilePath == fp })
 	buf := a.Buffers[fp]
 	if !shownElsewhere && buf != nil && buf.Dirty && buf.LoadErr == "" && !force {
-		a.StatusMsg = fmt.Sprintf("%s has unsaved changes — :w saves, :q! closes it and loses them", path.Base(fp))
+		a.StatusMsg = path.Base(fp) + " has unsaved changes"
+		a.tip("UNSAVED", ":w", "Save", ":q!", "Close, Losing Them")
 		return false
 	}
 	if !a.CloseWindowByID(id) {

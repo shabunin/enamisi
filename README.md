@@ -265,6 +265,11 @@ those of window mode and of DEBUG mode for as long as you are in them, and those
 given the focus, until the next key. `F1` hides them, or tells them again. Dialogs tell their
 keys on their bottom line.
 
+A message that has a key to go on with tells it the same way: "Recording @a" with `q` to stop,
+"Move the window to a workspace" with `1-9`, "DEBUG mode is read-only" with `Esc` and `x`. The
+popup lasts until the next key, and `F1` hides it at once. Only the jump hints of `f` are told in
+the status bar, where they cover none of their labels.
+
 ### Your own shortcuts
 
 Every key can be given another, or taken away, in `~/.config/charm-ide/keys.json` (beside

@@ -356,7 +356,8 @@ func (a *App) tryExit(force bool) bool {
 				}
 				names = append(names, path.Base(fp))
 			}
-			a.StatusMsg = fmt.Sprintf("Unsaved: %s — :wqa saves all, :qa! discards", strings.Join(names, ", "))
+			a.StatusMsg = "Unsaved: " + strings.Join(names, ", ")
+			a.tip("UNSAVED", ":wqa", "Save All and Quit", ":qa!", "Quit, Losing the Changes")
 			return false
 		}
 		for _, fp := range dirty {
@@ -384,13 +385,15 @@ func (a *App) CloseCurrentTab() { a.closeTab(false) }
 
 func (a *App) closeTab(force bool) {
 	if len(a.OpenTabs) <= 1 {
-		a.StatusMsg = "Only 1 buffer open (use :q to quit)"
+		a.StatusMsg = "Only 1 buffer is open"
+		a.tip("QUIT", ":q", "Quit")
 		return
 	}
 	idx := a.ActiveTabIndex()
 	closedPath := a.OpenTabs[idx]
 	if b := a.Buffers[closedPath]; b != nil && b.Dirty && b.LoadErr == "" && !force {
-		a.StatusMsg = fmt.Sprintf("%s has unsaved changes — :w saves, add ! to discard", path.Base(closedPath))
+		a.StatusMsg = path.Base(closedPath) + " has unsaved changes"
+		a.tip("UNSAVED", ":w", "Save", ":bd!", "Close, Losing Them")
 		return
 	}
 	// The panes of the file close with it, but for the last one, which shows another file.
@@ -480,7 +483,8 @@ func (a *App) pollDiskChanges() bool {
 		}
 		changed = true
 		if buf.Dirty {
-			a.StatusMsg = fmt.Sprintf("WARNING: %s changed on disk while you have unsaved edits (:w! keeps yours, :e! takes theirs)", path.Base(fp))
+			a.StatusMsg = fmt.Sprintf("WARNING: %s changed on disk while you have unsaved edits", path.Base(fp))
+			a.tip("CHANGED ON DISK", ":w!", "Keep Yours", ":e!", "Take Theirs")
 			continue
 		}
 		buf.Reload(raw)

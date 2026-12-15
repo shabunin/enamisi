@@ -27,7 +27,8 @@ func (a *App) loadKeys(say bool) {
 	if err != nil {
 		a.Keys = nil
 		if say {
-			a.StatusMsg = "No shortcuts of your own: :keys makes " + a.keysPath()
+			a.StatusMsg = "No shortcuts of your own"
+			a.tip("KEYS", ":keys", "Make "+tildeHome(a.keysPath()))
 		}
 		return
 	}

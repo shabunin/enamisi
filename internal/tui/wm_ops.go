@@ -105,7 +105,8 @@ func (a *App) WMMinimize(n *ui.WMNode) bool {
 	a.MaximizedPanel = ""
 	a.settlePanelFlags()
 	a.syncFocusFromWM()
-	a.StatusMsg = fmt.Sprintf("Minimized %s — click it in the header, or Space w u, to bring it back", a.nodeLabel(n))
+	a.StatusMsg = fmt.Sprintf("Minimized %s — click it in the header to bring it back", a.nodeLabel(n))
+	a.tip("MINIMIZED", "Space w u", "Bring It Back")
 	return true
 }
 
@@ -223,7 +224,8 @@ func (a *App) WMToggleMark(n *ui.WMNode) {
 		a.wmMarked = append(a.wmMarked, n.ID)
 	}
 	a.wmSelected = 0
-	a.StatusMsg = fmt.Sprintf("%d marked — g unites them in a tabbed group (Space w g), x unmarks", len(a.wmMarked))
+	a.StatusMsg = fmt.Sprintf("%d marked", len(a.wmMarked))
+	a.tip("MARKED", a.windowKey("g"), "Unite Them in Tabs", a.windowKey("x"), "Mark / Unmark")
 }
 
 // pruneMarks forgets the marks of nodes that are gone.
@@ -261,7 +263,8 @@ func (a *App) WMUnite(l ui.WMLayout) bool {
 	}
 	c := a.WM.Unite(ns, l)
 	if c == nil {
-		a.StatusMsg = "Mark two windows or more to unite them: x in window mode, or Alt+click on their titles"
+		a.StatusMsg = "Mark two windows or more to unite them"
+		a.tip("UNITE", a.windowKey("x"), "Mark", "Alt+click", "Mark by Its Title")
 		return false
 	}
 	a.wmMarked = nil

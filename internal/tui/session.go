@@ -59,11 +59,13 @@ func (a *App) openSessionsMenu() {
 		}})
 	}
 	if len(list) < 2 {
-		a.StatusMsg = "This is the only session: :session <folder> starts another and goes to it"
+		a.StatusMsg = "This is the only session"
+		a.tip("SESSIONS", ":session <folder>", "Start Another, and Go to It")
 		return
 	}
 	a.openMenu("sessions", items)
-	a.StatusMsg = "Sessions — Enter goes to one, and this one runs on · :session <folder> starts another"
+	a.StatusMsg = "Sessions: the one you leave runs on"
+	a.tip("SESSIONS", "Enter", "Go to It", ":session <folder>", "Start Another")
 }
 
 // switchSession implements `:session <name or folder>`.

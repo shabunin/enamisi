@@ -708,7 +708,7 @@ func (a *App) runRefactoring(kind, arg string) {
 		return
 	}
 	if a.isDebugMode() {
-		a.StatusMsg = "DEBUG mode is read-only — Hold q / Esc for NORMAL mode"
+		a.readOnlyInDebug()
 		return
 	}
 	sem, fp, src, at, sel := a.sem(), buf.FilePath, buf.Content(), buf.Cursor, a.selectionOf(buf)
@@ -824,7 +824,8 @@ func (a *App) finishRefactoring(buf *editor.Buffer, kind string, sel analysis.Se
 		var used *analysis.StillUsedError
 		if errors.As(err, &used) && len(used.Refs) > 0 {
 			a.showReferences(used.Name, used.Refs)
-			a.StatusMsg = fmt.Sprintf("Not deleted: %s is still used in %d place(s) — Enter to jump", used.Name, len(used.Refs))
+			a.StatusMsg = fmt.Sprintf("Not deleted: %s is still used in %d place(s)", used.Name, len(used.Refs))
+			a.tip("STILL USED", "Enter", "Go There")
 			return
 		}
 		a.StatusMsg = "Refused: " + err.Error()

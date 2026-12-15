@@ -160,7 +160,8 @@ func workspacesCount(n int) string {
 func (a *App) LoadLayout(say bool) bool {
 	if a.ProjectRoot == "" || a.FS == nil || !a.FS.IsOS() || !a.FS.Exists(a.layoutPath()) {
 		if say {
-			a.StatusMsg = "No layout is saved in this project (:ws save saves one)"
+			a.StatusMsg = "No layout is saved in this project"
+			a.tip("LAYOUT", ":ws save", "Save This One")
 		}
 		return false
 	}

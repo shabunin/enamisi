@@ -381,7 +381,8 @@ func (a *App) ExtendSelection() {
 		a.SelectionHistory = append(a.SelectionHistory, cur) // what - goes back to
 	}
 	a.selectSpan(buf, nextSpan)
-	a.StatusMsg = fmt.Sprintf("Extended AST selection -> %s (+ extend · - shrink · Enter actions)", nextSpan.Label)
+	a.StatusMsg = "Selected " + nextSpan.Label
+	a.tip("SELECTION", "+", "Extend", "-", "Shrink", "Enter", "Actions")
 }
 
 // selectSpan selects a piece of syntax in VISUAL mode, where the cursor is on the last character
@@ -489,7 +490,7 @@ func (a *App) OpenCallHierarchy(targetSymbol string) {
 		a.CallHierarchyOutgoing = len(res.Callers) == 0 && len(res.Callees) > 0
 		a.CallHierarchyIdx = 0
 		a.Overlay = OverlayCallHierarchy
-		a.StatusMsg = fmt.Sprintf("Call Hierarchy: %s() — %d callers · %d callees (Tab switch · → drill · Enter jump)", res.TargetName, len(res.Callers), len(res.Callees))
+		a.StatusMsg = fmt.Sprintf("Call Hierarchy: %s() — %d callers · %d callees", res.TargetName, len(res.Callers), len(res.Callees))
 	}
 	a.findCalls(buf.FilePath, buf.Content(), buf.Cursor.Line, buf.Cursor.Col, func(res analysis.CallHierarchyResult) {
 		if targetSymbol != "" && targetSymbol != res.TargetName && a.Index != nil {
@@ -688,7 +689,7 @@ func (a *App) showImplementations(targetSymbol, target string, matches []analysi
 	a.ImplMatches = matches
 	a.ImplIdx = 0
 	a.Overlay = OverlayImplementations
-	a.StatusMsg = fmt.Sprintf("Implementations of `%s` (%d found) — Enter to jump", target, len(matches))
+	a.StatusMsg = fmt.Sprintf("Implementations of `%s` (%d found)", target, len(matches))
 }
 
 func (a *App) handleImplementationsKey(raw string) {
@@ -816,7 +817,8 @@ func (a *App) ToggleGitBlame() {
 		return
 	}
 	a.GitBlame[a.ActiveFile] = blame
-	a.StatusMsg = fmt.Sprintf("Git Blame inline annotations ON (%d lines blamed · :blame to hide)", len(blame))
+	a.StatusMsg = fmt.Sprintf("Git Blame shown (%d lines)", len(blame))
+	a.tip("BLAME", ":blame", "Hide It")
 }
 
 // ShowGitDiff runs real `git diff HEAD` on the active file (or workspace) and displays it in the Output drawer.
@@ -856,7 +858,7 @@ func (a *App) OpenLocalHistory() {
 	a.HistoryScroll = 0
 	a.recomputeLocalHistoryDiff()
 	a.Overlay = OverlayLocalHistory
-	a.StatusMsg = fmt.Sprintf("Local History: %s (%d snapshots) — j/k select · d/u scroll diff · Enter/r restore", path.Base(buf.FilePath), len(snaps))
+	a.StatusMsg = fmt.Sprintf("Local History: %s (%d snapshots)", path.Base(buf.FilePath), len(snaps))
 }
 
 func (a *App) recomputeLocalHistoryDiff() {
@@ -914,7 +916,8 @@ func (a *App) handleLocalHistoryKey(raw string) {
 		a.reanalyzeActive()
 		a.refreshGitSigns(buf.FilePath)
 		a.syncActiveWindowFromBuffer()
-		a.StatusMsg = fmt.Sprintf("Restored Local History snapshot #%s (%s · %s) — press u to undo", snap.ID, snap.Action, snap.Timestamp.Format("15:04:05"))
+		a.StatusMsg = fmt.Sprintf("Restored Local History snapshot #%s (%s · %s)", snap.ID, snap.Action, snap.Timestamp.Format("15:04:05"))
+		a.tip("RESTORED", "u", "Undo")
 	}
 }
 
@@ -1356,7 +1359,8 @@ func (a *App) OpenScratchFile(kind string) {
 	}
 	a.rememberDisk(fp)
 	a.OpenFile(fp)
-	a.StatusMsg = fmt.Sprintf("Opened Scratch File %s (outside git repo — press Space r or :run to execute!)", path.Base(fp))
+	a.StatusMsg = fmt.Sprintf("Opened Scratch File %s (outside the Git repo)", path.Base(fp))
+	a.tip("SCRATCH", "Space r", "Run It", ":run", "The Same")
 }
 
 // RunHTTPRequestAtCursor executes the HTTP request block at or around the cursor in a .http / .rest file
@@ -1439,7 +1443,8 @@ func (a *App) ToggleBookmark(label string) {
 		return a.Bookmarks[i].Line < a.Bookmarks[j].Line
 	})
 	_ = analysis.SaveBookmarks(a.Bookmarks)
-	a.StatusMsg = fmt.Sprintf("Added bookmark ◆ at %s:%d (Space M or :bookmarks to view all)", path.Base(buf.FilePath), lineNum)
+	a.StatusMsg = fmt.Sprintf("Added bookmark ◆ at %s:%d", path.Base(buf.FilePath), lineNum)
+	a.tip("BOOKMARKS", "Space M", "All Bookmarks", ":bookmarks", "The Same")
 }
 
 func (a *App) hasBookmarkAt(filePath string, line1Based int) bool {
@@ -1472,7 +1477,7 @@ func (a *App) OpenTodosOverlay() {
 	a.TodosShowBookmarks = false
 	a.OverlayIdx = 0
 	a.Overlay = OverlayTodosBookmarks
-	a.StatusMsg = fmt.Sprintf("Workspace TODOs (%d) & Bookmarks (%d) — Tab switch · j/k move · Enter jump", len(a.TodoItems), len(a.Bookmarks))
+	a.StatusMsg = fmt.Sprintf("Workspace TODOs (%d) & Bookmarks (%d)", len(a.TodoItems), len(a.Bookmarks))
 }
 
 func (a *App) handleTodosBookmarksKey(raw string) {

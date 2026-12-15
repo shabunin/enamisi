@@ -389,13 +389,15 @@ func (a *App) openFound(idx int) {
 	}
 	a.executePaletteItem(a.found[idx])
 	a.Focus = "editor"
-	a.StatusMsg = fmt.Sprintf("%d of %d  (g] next · g[ previous)", idx+1, len(a.found))
+	a.StatusMsg = fmt.Sprintf("%d of %d", idx+1, len(a.found))
+	a.tip("FOUND", "g]", "Next", "g[", "Previous")
 }
 
 // nextFound goes to a place after, or before, the one that was gone to last.
 func (a *App) nextFound(by int) {
 	if len(a.found) == 0 {
-		a.StatusMsg = "Nothing was searched for yet (Space / or gr)"
+		a.StatusMsg = "Nothing was searched for yet"
+		a.tip("FIND", "Space /", "Find in Files", "gr", "Find References")
 		return
 	}
 	next := a.foundIdx + by

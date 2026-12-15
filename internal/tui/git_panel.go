@@ -196,7 +196,8 @@ func (a *App) OpenGitPanel(initialTab int) {
 	if !a.Git.Status.GitInstalled {
 		a.StatusMsg = "git binary not found in PATH — install git (e.g. apk add git)"
 	} else if !a.Git.Status.InRepo {
-		a.StatusMsg = "Not a Git repo — click [git init] or press I in the Git panel"
+		a.StatusMsg = "Not a Git repo — click [git init] to make one"
+		a.tip("GIT", "I", "Make One, in the Git Panel")
 	} else {
 		a.StatusMsg = fmt.Sprintf("Git Panel (%s · +%d staged · ~%d unstaged) ",
 			a.Git.Status.Branch, a.Git.Status.StagedCount(), a.Git.Status.UnstagedCount())
@@ -744,7 +745,8 @@ func (a *App) handleGitHitbox(hb Hitbox) bool {
 			a.Git.HunkMode = true
 			a.Git.HunkIdx = hb.Line
 			a.Git.DiffScroll = a.Git.Hunks[hb.Line].StartLine
-			a.Git.LastNotice = fmt.Sprintf("Selected hunk %d/%d — click [+Hunk] or press H", hb.Line+1, len(a.Git.Hunks))
+			a.Git.LastNotice = fmt.Sprintf("Selected hunk %d/%d — click [+Hunk] to apply it", hb.Line+1, len(a.Git.Hunks))
+			a.tip("HUNK", "H", "Apply It")
 			a.Git.LastError = ""
 		}
 		return true

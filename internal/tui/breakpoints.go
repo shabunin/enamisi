@@ -445,7 +445,8 @@ func (a *App) SetRunArgs(line string) {
 	switch line = strings.TrimSpace(line); line {
 	case "":
 		if len(a.RunArgs) == 0 {
-			a.StatusMsg = "The program is started with nothing — :args <words> sets what it is started with, :args - nothing again"
+			a.StatusMsg = "The program is started with nothing"
+			a.tip("ARGS", ":args <words>", "Start It With Them", ":args -", "With Nothing Again")
 		} else {
 			a.StatusMsg = "The program is started with: " + quoteWords(a.RunArgs)
 		}
@@ -479,7 +480,8 @@ func (a *App) SetRunEnv(line string) {
 	}
 	if len(a.RunEnv) == 0 {
 		a.RunEnv = nil
-		a.StatusMsg = "The program has the environment of the IDE — :env NAME=value adds to it, :env NAME takes out, :env - all"
+		a.StatusMsg = "The program has the environment of the IDE"
+		a.tip("ENV", ":env NAME=value", "Add to It", ":env NAME", "Take Out", ":env -", "Take Out All")
 		return
 	}
 	a.StatusMsg = "The program's environment has: " + quoteWords(a.RunEnv)
