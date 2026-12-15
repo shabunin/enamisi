@@ -337,6 +337,19 @@ func (a *App) toggleKeys() {
 	}
 }
 
+// keysOfOpenedDialog tells the keys of a dialog that opened by itself, as one does whose
+// search took a while: one that a key or a click opened is told by keysAfterKey.
+func (a *App) keysOfOpenedDialog() {
+	if a.Overlay == OverlayNone && a.dialogSeen == "" {
+		return
+	}
+	place := a.dialogPlace()
+	if place != "" && place != a.dialogSeen {
+		a.placeKeysFor = place
+	}
+	a.dialogSeen = place
+}
+
 // keysAfterKey shows the keys of a panel that a key gave the focus to, and hides those of one
 // that the focus was in before: they are told until the next key. So is a tip: tips is how
 // many were given before the key.

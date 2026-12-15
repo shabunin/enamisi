@@ -409,3 +409,26 @@ func TestDialogsTellTheirKeysInAPopup(t *testing.T) {
 		t.Fatalf("the list of Find is at %q", place)
 	}
 }
+
+// A dialog that opens by itself, after a search that took a while, tells its keys too.
+func TestADialogThatOpensLateTellsItsKeys(t *testing.T) {
+	app, _ := fileProject(t, map[string]string{"a.txt": "abc\n"}, "a.txt")
+	wholeScreen(app)
+	app.Overlay = OverlayCallHierarchy // as the answer of the search opens it
+	if s := wholeScreen(app); !strings.Contains(s, "CALL HIERARCHY · F1 hides") {
+		t.Fatalf("no keys of a dialog that opened late:\n%s", s)
+	}
+	pressKeys(app, "j")
+	if strings.Contains(wholeScreen(app), "CALL HIERARCHY · F1 hides") {
+		t.Fatal("the keys stay after a key")
+	}
+	if strings.Contains(wholeScreen(app), "CALL HIERARCHY · F1 hides") {
+		t.Fatal("drawn again, the keys come back")
+	}
+	app.Overlay = OverlayNone
+	wholeScreen(app)
+	app.Overlay = OverlayImplementations
+	if !strings.Contains(wholeScreen(app), "IMPLEMENTATIONS · F1 hides") {
+		t.Fatal("no keys of the next dialog that opened late")
+	}
+}

@@ -216,6 +216,7 @@ type App struct {
 	keymapFeeding   int           // keys being done for a shortcut, which no shortcut takes again
 	placeKeysFor    string        // the panel whose keys are shown, till the next key (keyhelp.go)
 	placeKeysHidden bool          // F1 hid the keys of window and DEBUG mode
+	dialogSeen      string        // the dialog drawn last, whose keys were told when it opened
 	tipTitle        string        // what the keys of a tip go on from (keyhelp.go)
 	tipKeys         hintList      // the keys a message tells, in a popup till the next key
 	tipSeq          int           // how many tips were given: a key hides those given before it

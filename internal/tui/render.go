@@ -186,6 +186,7 @@ func (a *App) RenderFrame() string {
 // so rapid async progress ticks never tear or flicker.
 // In standard tiled view without overlays, it emits only changed rows via framebuffer diffing.
 func (a *App) Render() {
+	a.keysOfOpenedDialog()
 	a.keepFolds()
 	a.keepBreakpoints()
 	hasOverlay := a.Overlay != OverlayNone || a.HelixLeader != "" || (a.Vim != nil && a.Vim.PendingReg) || a.gitPromptWindowed() ||
