@@ -129,8 +129,6 @@ var dialogKeys = map[OverlayMode]dialogKeyList{
 		{Key: "C-w", Label: "Delete a Word"}, {Key: "C-u", Label: "Clear"}, {Key: "Esc", Label: "Close"}}},
 	OverlayFind: {"SEARCH", hintList{{Key: "Enter", Label: "Search"}, {Key: "⌫", Label: "Delete"},
 		{Key: "Esc", Label: "Cancel"}, {Key: "n/N", Label: "Next / Previous, After"}}},
-	OverlayGotoLine: {"GO TO LINE", hintList{{Key: "0-9", Label: "The Line Number"}, {Key: "Enter", Label: "Go There"},
-		{Key: "⌫", Label: "Delete"}, {Key: "Esc", Label: "Cancel"}}},
 	OverlayGotoFile:         {"GO TO FILE", pickerKeys("Open")},
 	OverlayGotoSymbol:       {"GO TO SYMBOL", pickerKeys("Go There")},
 	OverlayRefs:             {"REFERENCES", pickerKeys("Go There")},

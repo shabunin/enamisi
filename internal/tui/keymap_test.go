@@ -465,9 +465,4 @@ func TestTheSearchPromptTellsItsKeys(t *testing.T) {
 	if strings.Contains(wholeScreen(app), "SEARCH · F1 hides") {
 		t.Fatal("the keys stay while the text is typed")
 	}
-	pressKeys(app, "\x1b")
-	app.Overlay = OverlayGotoLine
-	if !strings.Contains(wholeScreen(app), "GO TO LINE · F1 hides") {
-		t.Fatal("no keys of Go to Line")
-	}
 }

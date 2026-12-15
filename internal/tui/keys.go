@@ -297,28 +297,6 @@ func (a *App) handleOverlayKey(raw string) {
 		}
 		return
 
-	case OverlayGotoLine:
-		switch raw {
-		case "\r", "\n":
-			if ln, err := strconv.Atoi(strings.TrimSpace(a.OverlayQuery)); err == nil && ln > 0 {
-				if buf := a.ActiveBuffer(); buf != nil {
-					buf.Cursor = editor.Pos{Line: ln - 1, Col: 0}
-					buf.Clamp()
-					buf.EnsureVisible(a.editorViewportHeight())
-				}
-			}
-			a.Overlay = OverlayNone
-		case "\x7f", "\b":
-			if len(a.OverlayQuery) > 0 {
-				a.OverlayQuery = dropLastRune(a.OverlayQuery)
-			}
-		default:
-			if len(raw) == 1 && raw[0] >= '0' && raw[0] <= '9' {
-				a.OverlayQuery += raw
-			}
-		}
-		return
-
 	case OverlayRegs:
 		// Esc, Enter, or q dismisses registers viewer
 		if raw == "\r" || raw == "\n" || raw == "q" || raw == "\x1b" {

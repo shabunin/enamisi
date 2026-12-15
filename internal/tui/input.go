@@ -76,13 +76,6 @@ func (a *App) paste(text string) {
 		a.OverlayQuery += oneLine(text)
 		a.OverlayIdx = 0
 		return
-	case OverlayGotoLine:
-		for _, r := range text {
-			if r >= '0' && r <= '9' {
-				a.OverlayQuery += string(r)
-			}
-		}
-		return
 	case OverlaySettings:
 		if a.SettingsFiltering {
 			a.SettingsFilter += oneLine(text)

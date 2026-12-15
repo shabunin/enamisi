@@ -54,7 +54,6 @@ const (
 	OverlayNone             OverlayMode = ""
 	OverlayGotoFile         OverlayMode = "goto-file"
 	OverlayGotoSymbol       OverlayMode = "goto-symbol"
-	OverlayGotoLine         OverlayMode = "goto-line"
 	OverlayFind             OverlayMode = "find"
 	OverlayComplete         OverlayMode = "complete"
 	OverlayHover            OverlayMode = "hover"

@@ -1816,14 +1816,6 @@ func (a *App) renderOverlay() string {
 		})
 		return out.String()
 
-	case OverlayGotoLine:
-		w := minInt(42, a.Cols-6)
-		x := (a.Cols - w) / 2
-		a.renderModal(&out, x, 3, w, 4, " Go to Line ", func(innerW, innerH int) []string {
-			return []string{ui.PromptInput("\x1b[38;5;81mLine #:\x1b[0m", a.OverlayQuery, "\x1b[48;5;81m")}
-		})
-		return out.String()
-
 	case OverlayHover:
 		if a.HoverDoc == nil {
 			return ""
