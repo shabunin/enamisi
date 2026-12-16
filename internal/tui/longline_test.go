@@ -69,6 +69,10 @@ func TestLongLineShowsWhatTheWholeLineWould(t *testing.T) {
 // A line of megabytes is drawn in the time of a short one, wherever in it the pane is.
 func TestLongLineIsColoredQuickly(t *testing.T) {
 	line := strings.Repeat(`{"key":"value","n":12345},`, 2<<20/26)
+	limit := 15 * time.Millisecond
+	if raceDetector {
+		limit = 60 * time.Millisecond // the machines of CI have taken 16
+	}
 	for _, scroll := range []int{0, len(line) / 2, len(line) - 40} {
 		per := time.Hour // of the fastest: on a busy machine others are held up
 		for range 20 {
@@ -78,7 +82,7 @@ func TestLongLineIsColoredQuickly(t *testing.T) {
 			per = min(per, time.Since(start))
 		}
 		t.Logf("at column %d: %v", scroll, per)
-		if per > 15*time.Millisecond {
+		if per > limit {
 			t.Errorf("at column %d a line of %d bytes takes %v to color", scroll, len(line), per)
 		}
 	}
