@@ -225,6 +225,32 @@ var themePalettes = map[string]ThemePalette{
 		Preproc:        "\x1b[38;5;109m",
 		StatusBg:       "\x1b[48;5;235m",
 	},
+	// Weight and slant stand for colours here. Each ends those of the one before it, as the text of a
+	// line is drawn with one after the other. What names its colours itself goes through InkANSI.
+	inkTheme: {
+		Name:           inkTheme,
+		BrandBadge:     "\x1b[1;48;5;16;38;5;231m",
+		Accent:         "\x1b[38;5;16m",
+		BorderActive:   "\x1b[38;5;16m",
+		BorderInactive: "\x1b[38;5;247m",
+		TabActive:      "\x1b[1;48;5;16;38;5;231m",
+		TabInactive:    "\x1b[48;5;254;38;5;16m",
+		LineNumActive:  "\x1b[1;38;5;16m",
+		LineNumDim:     "\x1b[38;5;242m",
+		CurLineBg:      "", // a whole line drawn again for each step of the cursor is slow there
+		CursorBgFg:     "\x1b[1;48;5;16;38;5;231m",
+		SelBg:          "\x1b[48;5;250m",
+		Ident:          "\x1b[22;23;38;5;16m",
+		Keyword:        "\x1b[22;23;1;38;5;16m",
+		Type:           "\x1b[22;23;3;38;5;16m",
+		Func:           "\x1b[22;23;38;5;16m",
+		Upper:          "\x1b[22;23;38;5;16m",
+		String:         "\x1b[22;23;38;5;240m",
+		Number:         "\x1b[22;23;38;5;16m",
+		Comment:        "\x1b[22;23;3;38;5;242m",
+		Preproc:        "\x1b[22;23;38;5;16m",
+		StatusBg:       "\x1b[48;5;254m",
+	},
 }
 
 var (

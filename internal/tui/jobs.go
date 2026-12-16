@@ -164,8 +164,12 @@ func (a *App) ensureBgJobTicker() {
 	}
 	stopCh := make(chan struct{})
 	a.bgTickerStop = stopCh
+	every := 150 * time.Millisecond
+	if ui.Ink() {
+		every = time.Second // such a screen takes a third of that for each step
+	}
 	go func() {
-		tk := time.NewTicker(150 * time.Millisecond)
+		tk := time.NewTicker(every)
 		defer tk.Stop()
 		for {
 			select {
@@ -217,8 +221,7 @@ func (a *App) StartStatusTicker() {
 					if !a.InIDE {
 						return
 					}
-					a.sysStats = platform.ReadSysStats(a.StartedAt)
-					a.sysStatsAt = time.Now()
+					a.currentSysStats()
 					a.WriteRecoverySoon()
 					if a.pollDiskChanges() {
 						a.Render()
@@ -245,8 +248,14 @@ func (a *App) StopStatusTicker() {
 	a.watcher, a.watchedRoot = nil, ""
 }
 
+// currentSysStats are the uptime and the memory in use, at most a moment old. On electronic ink they
+// are told less often, as each change draws the status bar again.
 func (a *App) currentSysStats() platform.SysStats {
-	if a.sysStatsAt.IsZero() || time.Since(a.sysStatsAt) >= 1500*time.Millisecond {
+	fresh := 1500 * time.Millisecond
+	if ui.Ink() {
+		fresh = 30 * time.Second
+	}
+	if a.sysStatsAt.IsZero() || time.Since(a.sysStatsAt) >= fresh {
 		if a.StartedAt.IsZero() {
 			a.StartedAt = time.Now()
 		}

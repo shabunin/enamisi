@@ -167,6 +167,11 @@ Konsole, Windows Terminal, and tmux) and straight in any other; `problem_underli
 `catppuccin`, `monokai` and `nord`, have its colours as they are when the terminal says that it
 draws 24-bit colour, and the nearest of the 256 otherwise (`true_color`).
 
+**On electronic ink** use the theme `eink` (`:theme eink`): black on white with a few grays, where
+keywords are bold, types and comments slanted. It covers everything, dialogs and the programs in
+the terminal too, and the spinner and the memory in the status bar move less often, as each change
+has the screen draw again.
+
 **Errors that nothing looks at** are suggestions (`unhandled_errors`, on at first): a call whose
 error is dropped, as `errcheck` finds them, with a fix that says it is left alone on purpose,
 `_ = …`. What is ignored by custom is not told of: closing, `fmt.Fprint` to a writer, removing a

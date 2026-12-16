@@ -359,6 +359,7 @@ type App struct {
 	canvas          *ui.Canvas
 	prevCanvas      *ui.Canvas
 	prevCanvasValid bool
+	prevInk         bool // prevCanvas was written for electronic ink
 	prevHadOverlay  bool
 }
 

@@ -80,7 +80,7 @@ const (
 )
 
 // ValidThemes lists all built-in 256-color terminal palettes.
-var ValidThemes = []string{"charm", "tokyo-night", "gruvbox", "catppuccin", "monokai", "nord"}
+var ValidThemes = []string{"charm", "tokyo-night", "gruvbox", "catppuccin", "monokai", "nord", "eink"}
 
 // ValidLineNumberModes lists supported gutter line numbering styles.
 var ValidLineNumberModes = []string{"absolute", "relative", "hybrid", "off"}
@@ -479,7 +479,7 @@ var windowsShells = sync.OnceValue(func() []string {
 func Specs() []SettingSpec {
 	return []SettingSpec{
 		// Appearance
-		{Key: "theme", Label: "Color Theme", Category: "Appearance", Type: "enum", Options: ValidThemes, Description: "Live 256-color terminal theme palette"},
+		{Key: "theme", Label: "Color Theme", Category: "Appearance", Type: "enum", Options: ValidThemes, Description: "Live 256-color palette; eink: black on white, for electronic ink"},
 		{Key: "true_color", Label: "True Color", Category: "Appearance", Type: "enum", Options: ValidTrueColor, Description: "The exact colours of the tokyo-night, gruvbox, catppuccin, monokai and nord palettes: auto (if the terminal says it draws 24-bit colour), on, off (the nearest of 256)"},
 		{Key: "problem_underline", Label: "Underline Problems", Category: "Appearance", Type: "enum", Options: ValidUnderlines, Description: "Underline where an error or a warning is: auto (wavy if the terminal draws it, else straight), wavy, straight, off"},
 		{Key: "line_numbers", Label: "Line Numbers", Category: "Appearance", Type: "enum", Options: ValidLineNumberModes, Description: "absolute, relative, hybrid, or off"},

@@ -201,7 +201,7 @@ func (a *App) Render() {
 		// prompt any more: the frame is then drawn again below, with the prompt in a window.
 		if !a.gitPromptWindowed() {
 			var payload string
-			if !a.prevHadOverlay && a.prevCanvasValid && a.prevCanvas != nil && a.prevCanvas.Cols == a.Cols && a.prevCanvas.Rows == a.Rows {
+			if !a.prevHadOverlay && a.prevCanvasValid && a.prevInk == ui.Ink() && a.prevCanvas != nil && a.prevCanvas.Cols == a.Cols && a.prevCanvas.Rows == a.Rows {
 				payload = cur.RenderDiffANSI(a.prevCanvas)
 			} else {
 				payload = cur.RenderANSI()
@@ -211,9 +211,9 @@ func (a *App) Render() {
 				a.prevCanvas = ui.NewCanvas(a.Cols, a.Rows)
 			}
 			a.canvas, a.prevCanvas = a.prevCanvas, a.canvas
-			a.prevCanvasValid = true
+			a.prevCanvasValid, a.prevInk = true, ui.Ink()
 			if payload != "" {
-				a.write("\x1b[?2026h" + payload + "\x1b[?2026l")
+				a.write("\x1b[?2026h" + inked(payload) + "\x1b[?2026l")
 			}
 			return
 		}
@@ -222,7 +222,15 @@ func (a *App) Render() {
 
 	a.prevCanvasValid = false
 	a.prevHadOverlay = hasOverlay
-	a.write("\x1b[?2026h" + a.RenderFrame() + "\x1b[?2026l")
+	a.write("\x1b[?2026h" + inked(a.RenderFrame()) + "\x1b[?2026l")
+}
+
+// inked is a drawn frame in the colours of the theme for electronic ink, if that is the one in use.
+func inked(frame string) string {
+	if ui.Ink() {
+		return ui.InkANSI(frame)
+	}
+	return frame
 }
 
 func (a *App) renderHeaderBar() string {
