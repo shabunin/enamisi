@@ -227,9 +227,20 @@ or change what it does is refused; for C the files are compiled before and after
 exit status of a C program, `ctest`, `make test`.
 
 **Profiles** (`:flame`, or the Profiler panel) measure CPU time, allocated memory, the waits for locks
-or where goroutines wait: the tests and benchmarks of a Go package, or a C or Python program. One
-measurement is shown in several ways, `v` goes to the next, and the function that is selected stays
-selected:
+or where goroutines wait. For Go there are three things to measure:
+
+- *the program* (`:flame run`, `R`): it runs in Output as ever, with its arguments, and is measured
+  in all four ways at once. `r` shows what there is so far while it goes on; the rest comes when it
+  ends, is stopped (`x`) or gets Ctrl+C. Nothing has to be added to its source: the file that measures
+  is given to `go build` only, with `-overlay`. Before Go 1.23 the last second of a program that ends
+  by itself is missing. Measuring slows it down, by a quarter for one that allocates all the time;
+- *the tests and benchmarks* of a package (`:flame tests`);
+- *a service that runs already* and serves `net/http/pprof`: `:flame :6060`, or
+  `:flame https://host/debug/pprof 30s` for another time than 10 seconds.
+
+`:flame` alone takes the benchmarks, or the program if its package has none. C and Python programs are
+run without a terminal. One measurement is shown in several ways, `v` goes to the next, and the
+function that is selected stays selected:
 
 - *Top*: a table of the functions, by what they take themselves or with all they call (`s`);
 - *Graph*: each function once, with arrows to what it calls, as `go tool pprof` chooses them; nothing

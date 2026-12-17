@@ -1,0 +1,111 @@
+// Put into a Go program by Enamisi while it is built to be profiled: go build takes this file as
+// one of its package, and nothing is written into the project.
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/pprof"
+	"strconv"
+	"sync"
+	"time"
+	_ "unsafe"
+)
+
+var enamisi struct {
+	sync.Mutex
+	dir     string
+	parts   int
+	cpu     *os.File
+	started time.Time
+	written time.Time
+}
+
+//hook:begin
+const enamisiEvery = 5 * time.Second
+
+type enamisiHook struct {
+	F            func()
+	RunOnFailure bool
+}
+
+//go:linkname enamisiAtExit internal/runtime/exithook.Add
+func enamisiAtExit(h enamisiHook)
+
+func enamisiWriteAtExit() {
+	enamisiAtExit(enamisiHook{F: func() { enamisiWrite(true) }, RunOnFailure: true})
+}
+
+//hook:end
+
+func init() {
+	dir := os.Getenv("ENAMISI_PROFILE")
+	if dir == "" {
+		return
+	}
+	os.Unsetenv("ENAMISI_PROFILE") // what it starts is not profiled
+	enamisi.dir, enamisi.started, enamisi.written = dir, time.Now(), time.Now()
+	runtime.SetMutexProfileFraction(10)
+	runtime.SetBlockProfileRate(100000) // of what waits for less than 0.1 ms, a part
+	enamisiStart()
+	enamisiWriteAtExit()
+	go enamisiWatch()
+}
+
+// enamisiWatch writes what was measured when it is asked to, and now and then, for a program that
+// is killed. The longer it runs, the less often.
+func enamisiWatch() {
+	ask := filepath.Join(enamisi.dir, "ask")
+	for {
+		time.Sleep(100 * time.Millisecond)
+		_, err := os.Stat(ask)
+		every := enamisiEvery
+		if ran := time.Since(enamisi.started) / 10; ran > every {
+			every = ran
+		}
+		if err == nil || time.Since(enamisi.written) > every {
+			enamisiWrite(err == nil)
+			os.Remove(ask)
+		}
+	}
+}
+
+func enamisiStart() {
+	f, err := os.Create(filepath.Join(enamisi.dir, "cpu.part"))
+	if err != nil {
+		return
+	}
+	if pprof.StartCPUProfile(f) != nil { // the program profiles itself
+		f.Close()
+		return
+	}
+	enamisi.cpu = f
+}
+
+// enamisiWrite ends a part of the CPU profile and writes the others, which count from the start.
+func enamisiWrite(exactly bool) {
+	enamisi.Lock()
+	defer enamisi.Unlock()
+	if enamisi.cpu != nil {
+		pprof.StopCPUProfile()
+		enamisi.cpu.Close()
+		enamisi.parts++
+		os.Rename(enamisi.cpu.Name(), filepath.Join(enamisi.dir, "cpu-"+strconv.Itoa(enamisi.parts)))
+		enamisi.cpu = nil
+	}
+	if exactly {
+		runtime.GC() // what was allocated since the last one is not in the profile yet
+	}
+	for _, name := range []string{"allocs", "mutex", "block"} {
+		if f, err := os.Create(filepath.Join(enamisi.dir, name+".part")); err == nil {
+			err = pprof.Lookup(name).WriteTo(f, 0)
+			f.Close()
+			if err == nil {
+				os.Rename(f.Name(), filepath.Join(enamisi.dir, name))
+			}
+		}
+	}
+	enamisi.written = time.Now()
+	enamisiStart()
+}

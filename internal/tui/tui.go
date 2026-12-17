@@ -200,14 +200,18 @@ type App struct {
 	profileGraph    testrunner.GraphOptions
 	FlameProfiles   map[testrunner.ProfileMode]*testrunner.FlameProfile
 	profileStates   map[testrunner.ProfileMode]*profileState
-	profileBody     Rect      // where the rows of the profile were drawn last
-	profileQuery    string    // the name that is looked for in it
-	profileTyping   bool      // it is being typed
-	shellPane       *termPane // the Terminal tab
-	runPane         *termPane // what runs in the Output tab
-	debugPane       *termPane // the terminal of the program being debugged, also in the Output tab
-	runProgram      string    // the target of the C project that the user runs and debugs
-	runKind         string    // the kind of its background job
+	profiled        *profiledRun  // the program that runs to be profiled, or nil
+	profileFrom     profileSource // what was measured last
+	profileAddr     string        // of the service, if it was one
+	profileTime     time.Duration // and for how long
+	profileBody     Rect          // where the rows of the profile were drawn last
+	profileQuery    string        // the name that is looked for in it
+	profileTyping   bool          // it is being typed
+	shellPane       *termPane     // the Terminal tab
+	runPane         *termPane     // what runs in the Output tab
+	debugPane       *termPane     // the terminal of the program being debugged, also in the Output tab
+	runProgram      string        // the target of the C project that the user runs and debugs
+	runKind         string        // the kind of its background job
 	leftTerminalAt  time.Time
 	leftTerminalTab string        // the tab of the bottom panel that Ctrl+\ left: terminal or output
 	drawing         *ui.WMNode    // the pane that is being drawn, whose title may be the tabs of its group

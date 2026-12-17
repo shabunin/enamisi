@@ -289,6 +289,10 @@ func (a *App) handlePaneKey(raw string) {
 		a.scrollPane(p, step)
 	default:
 		p.off, p.sel = 0, nil
+		if raw == "\x03" && p == a.runPane && a.profiled != nil {
+			a.interruptProfiled(p)
+			return
+		}
 		p.sess.Key(raw)
 	}
 }

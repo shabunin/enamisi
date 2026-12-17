@@ -302,18 +302,26 @@ func firstFuzzTarget(dir string) string {
 	return names[0]
 }
 
-func profileGo(ctx context.Context, req Request, mode ProfileMode) *FlameProfile {
-	flag, title, unit, pprofUnit := "-cpuprofile", "CPU time", "ms", "ms"
-	var extra []string
+// goProfileKind says how Go measures something, and how pprof is asked for it.
+type goProfileKind struct {
+	flag, title, unit, pprofUnit string
+	extra                        []string
+}
+
+func goKind(mode ProfileMode) goProfileKind {
 	switch mode {
 	case ProfHeap:
-		flag, title, unit, pprofUnit = "-memprofile", "Memory allocated", "KB", "kb"
-		extra = []string{"-sample_index=alloc_space"}
+		return goProfileKind{"-memprofile", "Memory allocated", "KB", "kb", []string{"-sample_index=alloc_space"}}
 	case ProfMutex:
-		flag, title = "-mutexprofile", "Waiting for locks"
+		return goProfileKind{"-mutexprofile", "Waiting for locks", "ms", "ms", nil}
 	case ProfGoroutine:
-		flag, title = "-blockprofile", "Goroutines blocked"
+		return goProfileKind{"-blockprofile", "Goroutines blocked", "ms", "ms", nil}
 	}
+	return goProfileKind{"-cpuprofile", "CPU time", "ms", "ms", nil}
+}
+
+func profileGo(ctx context.Context, req Request, mode ProfileMode) *FlameProfile {
+	kind := goKind(mode)
 	goBin := platform.ResolveTool("go")
 	if goBin == "" {
 		return noProfile("go is not installed — "+platform.InstallHint(), nil)
@@ -330,26 +338,21 @@ func profileGo(ctx context.Context, req Request, mode ProfileMode) *FlameProfile
 		dir = filepath.Dir(req.File)
 	}
 	what := "go test -bench=. " + filepath.Base(dir)
-	out, testErr := run(ctx, dir, nil, goBin, "test", "-bench=.", "-o", bin, flag+"="+prof, ".")
+	out, testErr := run(ctx, dir, nil, goBin, "test", "-bench=.", "-o", bin, kind.flag+"="+prof, ".")
 	if st, err := os.Stat(prof); err != nil || st.Size() == 0 {
 		if testErr == nil {
 			return noProfile("Nothing to profile: "+filepath.Base(dir)+" has no tests or benchmarks", nil)
 		}
 		return noProfile(what+" failed", out)
 	}
-	args := append([]string{goBin, "tool", "pprof", "-traces", "-lines", "-unit=" + pprofUnit}, extra...)
-	traces, err := run(ctx, dir, nil, append(args, bin, prof)...)
-	if err != nil {
-		return noProfile("pprof failed", traces)
-	}
-	return ProfileFromTraces(title, unit, what, traces)
+	return readGoProfile(ctx, dir, mode, what, "The tests ended before a sample was taken; a Benchmark runs long enough", bin, prof)
 }
 
 // ProfileFromTraces makes a profile of what `go tool pprof -traces -lines` printed for what.
 func ProfileFromTraces(title, unit, what string, traces []string) *FlameProfile {
 	root, samples := parsePprofTraces(traces, what)
 	if samples == 0 {
-		return noProfile("The tests ended before a sample was taken; a Benchmark runs long enough", nil)
+		return noProfile("Nothing was measured", nil)
 	}
 	return newProfile(title, unit, fmt.Sprintf("%d stacks · %s", samples, what), root)
 }

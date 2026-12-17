@@ -1454,6 +1454,8 @@ func isInlineUIHintPayload(payload string) bool {
 		strings.HasPrefix(payload, "prof-view|") ||
 		strings.HasPrefix(payload, "prof-size|") ||
 		strings.HasPrefix(payload, "prof-stop|") ||
+		strings.HasPrefix(payload, "prof-program|") ||
+		strings.HasPrefix(payload, "prof-now|") ||
 		strings.HasPrefix(payload, "dbg-action|") ||
 		strings.HasPrefix(payload, "dbg-view|")
 }

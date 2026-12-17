@@ -19,6 +19,19 @@ import (
 // runInOutput runs a command in the Output tab. It gets a terminal of its own there, so it can draw,
 // ask for input, and run as long as it likes. Compiler errors in its output become problems.
 func (a *App) runInOutput(kind, label string, cmd debugger.Command) {
+	a.runWatched(kind, label, cmd, nil)
+}
+
+// runWatch is what else is done about a program that runs in Output.
+type runWatch struct {
+	header   string                // what to show as its command
+	tab      string                // where its result is
+	stopping func(context.Context) // before it is stopped; in the background
+	ended    func()                // when it has ended, however it did; in the background
+	failed   func()                // when it could not be started
+}
+
+func (a *App) runWatched(kind, label string, cmd debugger.Command, watch *runWatch) {
 	a.closePane(a.runPane)
 	a.runPane = nil
 	a.BottomVisible = true
@@ -30,7 +43,16 @@ func (a *App) runInOutput(kind, label string, cmd debugger.Command) {
 	if len(cmd.Steps) == 1 && kind == "shell" {
 		header = "$ " + label
 	}
+	tab := "output"
+	if watch != nil {
+		header, tab = watch.header, watch.tab
+	}
 	a.OutputLines = []string{header}
+	if watch != nil && !term.Supported() {
+		a.StatusMsg = "Cannot profile a program here: there are no pseudo-terminals"
+		watch.failed()
+		return
+	}
 	if !term.Supported() {
 		a.runPiped(kind, label, header, cmd)
 		return
@@ -41,14 +63,22 @@ func (a *App) runInOutput(kind, label string, cmd debugger.Command) {
 	if p.sess == nil {
 		a.OutputLines = append(a.OutputLines, p.err.Error())
 		a.StatusMsg = "Cannot start: " + p.err.Error()
+		if watch != nil {
+			watch.failed()
+		}
 		return
 	}
 	a.runPane, a.runKind = p, kind
 	cancelled := false
-	a.startBgJob(kind, label, "output", func(ctx context.Context) func() {
+	a.startBgJob(kind, label, tab, func(ctx context.Context) func() {
 		select {
 		case <-p.sess.Done():
 		case <-ctx.Done():
+			if watch != nil {
+				living, end := context.WithCancel(context.Background())
+				go func() { <-p.sess.Done(); end() }()
+				watch.stopping(living)
+			}
 			p.sess.Close()
 		}
 		<-p.sess.Done()
@@ -57,6 +87,9 @@ func (a *App) runInOutput(kind, label string, cmd debugger.Command) {
 			cancelled = stopped
 			a.finishRun(p, header, label, cmd, activeFile, cancelled, time.Since(started))
 		})
+		if watch != nil {
+			watch.ended()
+		}
 		return nil
 	})
 	a.StatusMsg = fmt.Sprintf("%s — click Output to type into it", label)

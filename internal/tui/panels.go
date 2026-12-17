@@ -1235,14 +1235,14 @@ func (a *App) handleBottomPanelKey(raw string) {
 		case "tests":
 			a.RunTestMode(a.TestMode, "")
 		case "profiler":
-			a.ShowFlameProfile(a.ProfileMode)
+			a.profileAgain(a.ProfileMode)
 		}
 	case "r":
 		switch a.BottomTab {
 		case "tests":
 			a.RunTestMode(a.TestMode, "")
 		case "profiler":
-			a.ShowFlameProfile(a.ProfileMode)
+			a.profileAgain(a.ProfileMode)
 		}
 	case "1", "2", "3", "4", "5":
 		idx := int(raw[0] - '1')
@@ -1353,7 +1353,7 @@ func (a *App) dispatchSpaceLeader(raw string) {
 	case "v":
 		a.RunTestMode(testrunner.ModeCover, "")
 	case "p":
-		a.ShowFlameProfile(testrunner.ProfCPU)
+		a.profileWhatThereIs(testrunner.ProfCPU)
 	case "F":
 		a.RunGofmt()
 	case "i":

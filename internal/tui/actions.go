@@ -492,23 +492,20 @@ func (a *App) testRequest(filter string) testrunner.Request {
 	}
 }
 
-// ShowFlameProfile measures and shows the result in the view that is chosen.
+// ShowFlameProfile measures the tests of a Go package, or a program in another language, and shows the result in the view that is chosen.
 func (a *App) ShowFlameProfile(mode testrunner.ProfileMode) {
 	if !a.autoSave() {
 		return
 	}
 	a.ProfileMode = mode
+	a.profileFrom, a.profiled = sourceTests, nil
 	a.BottomVisible = true
 	a.BottomTab = "profiler"
 	req := a.testRequest("")
 	a.startBgJob("flame", "Profile "+profileModeLabel(mode), "profiler", func(ctx context.Context) func() {
 		prof := testrunner.Profile(ctx, req, mode)
 		return func() {
-			if a.FlameProfiles == nil {
-				a.FlameProfiles = make(map[testrunner.ProfileMode]*testrunner.FlameProfile)
-			}
-			a.FlameProfiles[mode] = prof
-			a.setBottomScrollOffset("profiler", 0)
+			a.setProfile(mode, prof)
 			a.StatusMsg = prof.Title
 		}
 	})

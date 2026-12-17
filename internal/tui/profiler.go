@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/shabunin/enamisi/internal/analysis"
 	"github.com/shabunin/enamisi/internal/editor"
@@ -185,8 +186,11 @@ func (a *App) cycleProfileView(delta int) {
 func (a *App) profileCommand(arg string) {
 	mode, measure, parts := testrunner.ProfCPU, true, 0
 	view := ProfileView("")
+	var measureThis func() // what it names to measure, if it names that
+	length := defaultServiceTime
 	viewOnly := true // it names nothing to measure
-	for _, word := range strings.Fields(strings.ToLower(arg)) {
+	for _, given := range strings.Fields(arg) {
+		word := strings.ToLower(given)
 		switch word {
 		case "cpu":
 			mode, viewOnly = testrunner.ProfCPU, false
@@ -196,7 +200,22 @@ func (a *App) profileCommand(arg string) {
 			mode, viewOnly = testrunner.ProfMutex, false
 		case "goroutine", "goroutines", "blocking":
 			mode, viewOnly = testrunner.ProfGoroutine, false
+		case "run", "program":
+			measureThis = a.ProfileProgram
+		case "test", "tests", "bench":
+			measureThis = func() { a.ShowFlameProfile(mode) }
+		case "now":
+			a.profileSoFar()
+			return
 		default:
+			if d, err := time.ParseDuration(word); err == nil && d > 0 {
+				length = d
+				continue
+			}
+			if strings.Contains(word, ":") {
+				measureThis = func() { a.profileService(given, length) }
+				continue
+			}
 			i := slices.IndexFunc(profileViews, func(v profileViewInfo) bool { return string(v.view) == word })
 			if i < 0 && view == ViewGraph && a.graphOption(word, &parts) {
 				continue
@@ -208,14 +227,20 @@ func (a *App) profileCommand(arg string) {
 			view = profileViews[i].view
 		}
 	}
+	if viewOnly && (view != "" || measureThis != nil) {
+		mode = a.ProfileMode
+	}
 	if view != "" {
-		if viewOnly {
-			mode, measure = a.ProfileMode, a.profileState() == nil
-		}
+		measure = !viewOnly || a.profileState() == nil
 		a.SelectProfileView(view)
 	}
-	if measure {
-		a.ShowFlameProfile(mode)
+	switch {
+	case measureThis != nil:
+		a.ProfileMode = mode
+		measureThis()
+	case measure:
+		a.ProfileMode = mode
+		a.profileWhatThereIs(mode)
 	}
 }
 
@@ -388,6 +413,19 @@ func (s *profileState) place(view ProfileView) (row, rows int) {
 	return max(row, 0), len(s.topRows)
 }
 
+// profiling reports whether something is measured now, or is built to be.
+func (a *App) profiling() bool {
+	return a.activeBgJob("flame") != nil || a.activeBgJob("flame-build") != nil
+}
+
+// stopProfiling ends what is measured. Of a program that ran for it, the profile is shown.
+func (a *App) stopProfiling() {
+	a.cancelBgJobKind("flame-build")
+	if a.cancelBgJobKind("flame") && a.profiled != nil {
+		a.StatusMsg = "Stopped " + a.profiled.program.Name + ", reading its profile…"
+	}
+}
+
 // handleProfilerKey handles a key in the Profiler and reports whether it had a meaning there.
 func (a *App) handleProfilerKey(raw string) bool {
 	if a.profileTyping {
@@ -400,6 +438,16 @@ func (a *App) handleProfilerKey(raw string) bool {
 		return true
 	case "V":
 		a.cycleProfileView(-1)
+		return true
+	case "R":
+		if !a.profiling() {
+			a.ProfileProgram()
+		}
+		return true
+	case "x":
+		if a.profiling() {
+			a.stopProfiling()
+		}
 		return true
 	}
 	s := a.profileState()
@@ -776,6 +824,9 @@ func (a *App) renderProfilerBody(startRow, startCol, width, height int) (out []s
 	a.profileBody = Rect{}
 	out = a.profilerToolbar(startRow, startCol, width)
 	p, job := a.profile(), a.activeBgJob("flame")
+	if job == nil {
+		job = a.activeBgJob("flame-build")
+	}
 	if job != nil {
 		out = append(out, a.renderBgJobPanelBanner(job))
 	}
@@ -846,10 +897,18 @@ func (a *App) profilerToolbar(startRow, startCol, width int) []string {
 		}
 	}
 	// Choosing what to measure measures nothing: Run does.
-	if a.activeBgJob("flame") != nil {
+	const run = "\x1b[1;48;5;28;38;5;231m"
+	switch {
+	case a.profiling():
 		button("prof-stop", "", "■ Stop", "\x1b[1;48;5;124;38;5;231m", "", 196)
-	} else {
-		button("prof-run", string(a.ProfileMode), "▶ Run", "\x1b[1;48;5;28;38;5;231m", "", 40)
+		if a.profiled != nil {
+			button("prof-now", "", "● So Far", run, "", 40)
+		}
+	case analysis.DetectLang(a.ActiveFile) == analysis.LangGo:
+		button("prof-program", "", "▶ Run", run, "", 40)
+		button("prof-run", string(a.ProfileMode), "▶ Tests", run, "", 40)
+	default:
+		button("prof-run", string(a.ProfileMode), "▶ Run", run, "", 40)
 	}
 	views := 0
 	for _, v := range profileViews {

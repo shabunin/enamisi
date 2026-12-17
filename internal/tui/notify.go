@@ -32,6 +32,7 @@ type jobOutcome struct {
 	label    string
 	failed   bool
 	problems bool // the compiler's errors are in Problems
+	quiet    bool // something else goes on from it: there is nothing to tell
 }
 
 // notify shows a notice.
@@ -107,6 +108,9 @@ func (a *App) noticeOfJob(job *BgJob) {
 		}
 	}
 	a.jobOutcome = jobOutcome{}
+	if out.quiet {
+		return
+	}
 	n := notice{title: "✓ " + job.Label, text: a.StatusMsg, failed: out.failed}
 	if out.failed {
 		n.title = "✗ " + job.Label

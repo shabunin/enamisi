@@ -56,7 +56,7 @@ var gitKeys = hintList{
 var bottomKeys = map[string]hintList{
 	"problems": {{Key: "j/k", Label: "Move"}, {Key: "Enter", Label: "Go There"}, {Key: "o", Label: "Show, Stay Here"}},
 	"tests":    {{Key: "Enter", Label: "Run"}, {Key: "1-5", Label: "Unit Bench Race Fuzz Cover"}, {Key: "j/k", Label: "Scroll"}},
-	"profiler": {{Key: "Enter", Label: "Profile"}, {Key: "1-4", Label: "CPU Heap Mutex Blocking"}, {Key: "v", Label: "Next View"},
+	"profiler": {{Key: "Enter", Label: "Profile"}, {Key: "R", Label: "Run the Program"}, {Key: "1-4", Label: "CPU Heap Mutex Blocking"}, {Key: "v", Label: "Next View"},
 		{Key: ":flame <kind>", Label: "Profile heap, mutex, goroutine"}},
 	"output":   {{Key: "j/k", Label: "Scroll"}, {Key: "d/u", Label: "Page Down / Up"}, {Key: ":doctor", Label: "Check the Toolchains"}},
 	"terminal": {{Key: "Enter", Label: "Start the Shell"}},
@@ -78,7 +78,8 @@ var profileKeys = map[ProfileView]hintList{
 
 var profileCommonKeys = hintList{
 	{Key: "Enter", Label: "Go to the Source"}, {Key: "o", Label: "Show It, Stay Here"}, {Key: "/", Label: "Find (n/N Next, Previous)"},
-	{Key: "v/V", Label: "Next / Previous View"}, {Key: "1-4", Label: "CPU Heap Mutex Blocking"}, {Key: "r", Label: "Profile Again"},
+	{Key: "v/V", Label: "Next / Previous View"}, {Key: "1-4", Label: "CPU Heap Mutex Blocking"}, {Key: "r", Label: "Profile Again / So Far"},
+	{Key: "R", Label: "Run the Program"}, {Key: "x", Label: "Stop"},
 }
 
 var bottomCommonKeys = hintList{

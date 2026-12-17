@@ -701,7 +701,7 @@ func (a *App) executeHitbox(hb Hitbox) {
 	case "btn-fuzz":
 		a.RunTestMode(testrunner.ModeFuzz, hb.Payload)
 	case "btn-flame":
-		a.ShowFlameProfile(a.ProfileMode)
+		a.profileWhatThereIs(a.ProfileMode)
 	case "btn-gofmt":
 		a.RunGofmt()
 	case "btn-cmd":
@@ -780,8 +780,12 @@ func (a *App) executeHitbox(hb Hitbox) {
 			mode = testrunner.ProfileMode(hb.Payload)
 		}
 		a.ShowFlameProfile(mode)
+	case "prof-program":
+		a.ProfileProgram()
+	case "prof-now":
+		a.profileSoFar()
 	case "prof-stop":
-		a.cancelBgJobKind("flame")
+		a.stopProfiling()
 	case "dbg-action":
 		a.handleDebugAction(hb.Payload)
 	case "dbg-view":
