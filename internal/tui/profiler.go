@@ -995,7 +995,7 @@ func (a *App) renderProfile(s *profileState, width, height int) []string {
 	for r := off; r < min(rows, off+height); r++ {
 		switch view {
 		case ViewFlame:
-			out = append(out, a.flameLine(s, s.flame[r], shown))
+			out = append(out, a.flameLine(s, r, shown))
 		case ViewTree:
 			t := s.rows()[r]
 			mark := "  "
@@ -1040,20 +1040,27 @@ func (a *App) profileLine(s *profileState, width int, before string, n *testrunn
 }
 
 // flameLine is a row of the flame graph.
-func (a *App) flameLine(s *profileState, spans []flameSpan, shown *testrunner.FlameNode) string {
+func (a *App) flameLine(s *profileState, row int, shown *testrunner.FlameNode) string {
 	palette := flamePalette(s.prof.Mode)
 	var line strings.Builder
 	at := 0
-	for _, sp := range spans {
+	for i, sp := range s.flame[row] {
 		line.WriteString(strings.Repeat(" ", sp.col-at))
 		at = sp.end
 		w := sp.end - sp.col
-		style := palette[clampInt(sp.node.Hotness, 0, len(palette)-1)]
+		style := palette[clampInt(sp.node.Hotness, 0, 4)]
+		gap := "\x1b[0m\x1b[38;5;236m│\x1b[0m"
+		if ui.Ink() { // boxes of one gray that touch would be one box
+			if (row+i)%2 == 1 {
+				style = palette[5+clampInt(sp.node.Hotness, 0, 4)]
+			}
+			gap = "\x1b[0m "
+		}
 		switch {
 		case sp.node == shown:
-			style = "\x1b[1;48;5;231;38;5;16m"
+			style = "\x1b[1m" + profileSelected()
 		case a.profileMatches(sp.node.Name):
-			style = "\x1b[48;5;220;38;5;16m"
+			style = profileFound()
 		}
 		if w >= 4 {
 			name := testrunner.ShortName(sp.node.Name)
@@ -1064,7 +1071,9 @@ func (a *App) flameLine(s *profileState, spans []flameSpan, shown *testrunner.Fl
 			if VisibleWidth(label) > w-1 {
 				label = ui.TruncateANSI(label, w-2) + "…"
 			}
-			line.WriteString(style + ui.FitANSI(label, w-1) + "\x1b[0m\x1b[38;5;236m│\x1b[0m")
+			line.WriteString(style + ui.FitANSI(label, w-1) + gap)
+		} else if ui.Ink() && w > 1 {
+			line.WriteString(style + strings.Repeat(" ", w-1) + gap)
 		} else {
 			line.WriteString(style + strings.Repeat(" ", w) + "\x1b[0m")
 		}
@@ -1072,8 +1081,27 @@ func (a *App) flameLine(s *profileState, spans []flameSpan, shown *testrunner.Fl
 	return line.String()
 }
 
-// flamePalette are the colors of a profile, by how much a function takes.
+// profileSelected is how the selected function is drawn, and profileFound those that were looked for.
+func profileSelected() string {
+	if ui.Ink() {
+		return ui.InkFill(0) + ui.InkGray(255)
+	}
+	return "\x1b[48;5;231;38;5;16m"
+}
+
+func profileFound() string {
+	if ui.Ink() {
+		return "\x1b[1;4m" + ui.InkFill(255) + ui.InkGray(0)
+	}
+	return "\x1b[48;5;220;38;5;16m"
+}
+
+// flamePalette are the colors of a profile, by how much a function takes. On electronic ink each
+// has a second one, a little darker.
 func flamePalette(mode testrunner.ProfileMode) []string {
+	if ui.Ink() {
+		return inkFlame
+	}
 	bg, fg := [5]int{58, 94, 130, 166, 160}, 230
 	switch mode {
 	case testrunner.ProfHeap:
@@ -1089,6 +1117,17 @@ func flamePalette(mode testrunner.ProfileMode) []string {
 	}
 	return out
 }
+
+var inkFlame = func() (out []string) {
+	for _, v := range []int{238, 212, 180, 110, 80, 222, 194, 162, 94, 62} {
+		fg := 0
+		if v < 130 {
+			fg = 255
+		}
+		out = append(out, ui.InkFill(v)+ui.InkGray(fg))
+	}
+	return out
+}()
 
 // profileFooter tells all about what is selected, or takes the name that is looked for.
 func (a *App) profileFooter(s *profileState) string {

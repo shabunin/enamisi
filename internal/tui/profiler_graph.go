@@ -376,9 +376,11 @@ func (a *App) renderGraph(s *profileState, width, height int) []string {
 		name := style
 		switch {
 		case i == cur:
-			style, name = "\x1b[48;5;231;38;5;16m", "\x1b[1;48;5;231;38;5;16m"
+			style = profileSelected()
+			name = "\x1b[1m" + style
 		case a.profileMatches(n.Node.Name):
-			style, name = "\x1b[48;5;220;38;5;16m", "\x1b[48;5;220;38;5;16m"
+			style = profileFound()
+			name = style
 		}
 		for y := b.Y; y < b.Y+b.H; y++ {
 			for x := b.X; x < b.X+b.W; x++ {

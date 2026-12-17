@@ -1,34 +1,89 @@
 package ui
 
 import (
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-func TestInkANSI(t *testing.T) {
-	const black, white = "\x1b[38;5;16;48;5;231m", "\x1b[38;5;231;48;5;16m"
-	for _, c := range []struct{ what, in, want string }{
-		{"plain text", "ab", black + "ab"},
-		{"a colour", "\x1b[38;5;81mab", black + "ab"},
-		{"a gray that says that it matters less", "\x1b[38;5;244mab", "\x1b[38;5;242;48;5;231mab"},
-		{"faint", "\x1b[2mab", "\x1b[38;5;242;48;5;231mab"},
-		{"what is wrong", "\x1b[38;5;203mab", "\x1b[1;38;5;16;48;5;231mab"},
-		{"a button", "\x1b[48;5;62;38;5;231mab", white + "ab"},
-		{"a button, its text in a colour", "\x1b[48;5;52;38;5;203mab", white + "ab"},
-		{"a quiet button", "\x1b[48;5;236;38;5;248mab", "\x1b[38;5;16;48;5;254mab"},
-		{"chosen where the focus is not", "\x1b[48;5;24;38;5;231mab", "\x1b[38;5;16;48;5;250mab"},
-		{"a cursor without text", "\x1b[48;5;81m ", white + " "},
-		{"code that is marked", "\x1b[48;5;52m\x1b[38;5;16mab", "\x1b[38;5;16;48;5;250mab"},
-		{"selected code", "\x1b[48;5;250m\x1b[38;5;255mab", "\x1b[38;5;16;48;5;250mab"},
-		{"inside a dialog", "\x1b[48;5;234mab", black + "ab"},
-		{"a program that paints its screen", "\x1b[48;2;26;27;38;38;2;192;202;245mab", black + "ab"},
-		{"reversed", "\x1b[7mab", white + "ab"},
-		{"reversed on black", "\x1b[7;48;5;62;38;5;231mab", black + "ab"},
-	} {
-		if got, want := InkANSI(c.in), "\x1b[0m"+c.want+"\x1b[0m"; got != want {
-			t.Errorf("%s: %q, want %q", c.what, got, want)
+// inkOf is what a text with a style before it is sent as: how light it is and what is behind it.
+func inkOf(t *testing.T, style string) (fg, bg int, bold bool) {
+	t.Helper()
+	m := regexp.MustCompile(`^\x1b\[0m\x1b\[([\d;]*?)38;5;(\d+);48;5;(\d+)mab\x1b\[0m$`).FindStringSubmatch(InkANSI(style + "ab"))
+	if m == nil {
+		t.Fatalf("%q is drawn as %q", style, InkANSI(style+"ab"))
+	}
+	light := func(s string) int {
+		n, _ := strconv.Atoi(s)
+		if n != 16 && n < 231 {
+			t.Errorf("%q: %d is not a gray", style, n)
 		}
+		v, _, _ := rgbOf(colorSpec{mode: color256, r: uint8(n)})
+		return v
+	}
+	return light(m[2]), light(m[3]), strings.Contains(m[1], "1;")
+}
+
+func TestInkANSI(t *testing.T) {
+	// Text, from dark to light.
+	last := -1
+	for _, c := range []struct{ what, in string }{
+		{"plain text", ""},
+		{"bright yellow", "\x1b[38;5;220m"},
+		{"violet", "\x1b[38;5;141m"},
+		{"gray that says that it matters less", "\x1b[38;5;244m"},
+		{"gray of a hint", "\x1b[38;5;240m"},
+	} {
+		fg, bg, bold := inkOf(t, c.in)
+		if fg <= last || bg != 255 || bold {
+			t.Errorf("%s: %d on %d, after %d", c.what, fg, bg, last)
+		}
+		last = fg
+	}
+	// What is behind it, from light to dark.
+	last = 256
+	for _, c := range []struct{ what, in string }{
+		{"the inside of a dialog", "\x1b[48;5;234m"},
+		{"a quiet button", "\x1b[48;5;236;38;5;248m"},
+		{"a line that was removed", "\x1b[48;5;52m"},
+		{"a line that was added", "\x1b[48;5;22m"},
+		{"a green button", "\x1b[48;5;28;38;5;231m"},
+		{"an orange one", "\x1b[48;5;130;38;5;231m"},
+		{"a violet one", "\x1b[48;5;62;38;5;231m"},
+		{"a bright one", "\x1b[48;5;81;38;5;16m"},
+	} {
+		fg, bg, _ := inkOf(t, c.in)
+		if bg >= last || (fg < 128) != (bg >= inkLightBg) {
+			t.Errorf("%s: %d on %d, after %d", c.what, fg, bg, last)
+		}
+		last = bg
+	}
+	for _, c := range []struct {
+		what, in string
+		fg, bg   int
+		bold     bool
+	}{
+		{"what is wrong", "\x1b[38;5;203m", 38, 255, true},
+		{"a program that paints its screen dark", "\x1b[48;2;26;27;38m", 0, 255, false},
+		{"a program that paints it white", "\x1b[48;5;231;38;5;16m", 0, 255, false},
+		{"reversed", "\x1b[7m", 255, 0, false},
+		{"a gray of the theme", InkFill(208) + InkGray(8), 8, 208, false},
+	} {
+		if fg, bg, bold := inkOf(t, c.in); fg != c.fg || bg != c.bg || bold != c.bold {
+			t.Errorf("%s: %d on %d, bold %v", c.what, fg, bg, bold)
+		}
+	}
+	// The colours of a terminal are different grays, as text and behind it.
+	text, fill := map[int]int{}, map[int]int{}
+	for n := 1; n <= 6; n++ {
+		fg, _, _ := inkOf(t, fmt.Sprintf("\x1b[%dm", 30+n))
+		_, bg, _ := inkOf(t, fmt.Sprintf("\x1b[%dm", 40+n))
+		if was := text[fg] + fill[bg]; was != 0 {
+			t.Errorf("the colours %d and %d are one gray", was, n)
+		}
+		text[fg], fill[bg] = n, n
 	}
 	// What is not a colour stays as it is, and where it is.
 	in := "\x1b[?2026h\x1b[3;1Hé⚡\x1b[0m\x1b[4;1H\x1b]0;title\a"
@@ -39,7 +94,7 @@ func TestInkANSI(t *testing.T) {
 
 // Whatever is drawn, the text stands out from what is behind it.
 func TestInkIsReadable(t *testing.T) {
-	colors := []colorSpec{{}, {mode: colorRGB, r: 40, g: 42, b: 54}, {mode: colorRGB, r: 120, g: 120, b: 120}, {mode: colorRGB, r: 250, g: 240, b: 230}}
+	colors := []colorSpec{{}, {mode: colorBasic, r: 34}, {mode: colorBasic, r: 93}, {mode: colorRGB, r: 40, g: 42, b: 54}, {mode: colorRGB, r: 120, g: 120, b: 120}, {mode: colorRGB, r: 250, g: 240, b: 230}}
 	for i := range 256 {
 		colors = append(colors, colorSpec{mode: color256, r: uint8(i)})
 	}

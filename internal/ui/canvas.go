@@ -14,6 +14,7 @@ const (
 	colorBasic colorMode = 1 // basic SGR code stored in r (30..37, 90..97, 40..47, 100..107)
 	color256   colorMode = 2 // 256-color palette index stored in r
 	colorRGB   colorMode = 3 // 24-bit RGB stored in r, g, b
+	colorPaper colorMode = 4 // a gray of the theme for electronic ink, stored in r: see InkGray
 )
 
 // colorSpec is a pointer-free 4-byte color representation so canvas cells contain zero GC pointers.
@@ -219,6 +220,17 @@ func (s *sgrStyle) applyParams(params string) {
 						s.ul = cs
 					}
 				}
+			} else if modeNum == 9 && nextMode < len(params) && n != 58 {
+				v, okV, nextV := parseSGRInt(params, nextMode)
+				pos = nextV
+				if okV {
+					cs := colorSpec{mode: colorPaper, r: uint8(clampByteUI(v))}
+					if n == 38 {
+						s.fg = cs
+					} else {
+						s.bg = cs
+					}
+				}
 			} else if modeNum == 2 && nextMode < len(params) {
 				rv, okR, p1 := parseSGRInt(params, nextMode)
 				gv, okG, p2 := parseSGRInt(params, p1)
@@ -264,6 +276,13 @@ func writeColorParam(b *strings.Builder, c colorSpec, isBg bool, scratch *[24]by
 			b.WriteString("48;5;")
 		} else {
 			b.WriteString("38;5;")
+		}
+		b.Write(strconv.AppendInt(scratch[:0], int64(c.r), 10))
+	case colorPaper:
+		if isBg {
+			b.WriteString("48;9;")
+		} else {
+			b.WriteString("38;9;")
 		}
 		b.Write(strconv.AppendInt(scratch[:0], int64(c.r), 10))
 	case colorRGB:

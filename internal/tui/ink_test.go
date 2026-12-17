@@ -2,12 +2,14 @@ package tui
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/shabunin/enamisi/internal/ui"
 )
 
-// Whatever is on the screen, a terminal on electronic ink is sent black, white and the grays of the
-// theme only, and all of the screen is drawn again when the theme changes.
+// Whatever is on the screen, a terminal on electronic ink is sent black, white and grays only, and all of the screen is drawn again when the theme changes.
 func TestInkThemeCoversEverything(t *testing.T) {
 	app, _ := fileProject(t, map[string]string{"a.go": "package a\n\n// F is here.\nfunc F() string { return \"x\" }\n"}, "a.go")
 	defer setRenderSettings("charm", 4)
@@ -39,11 +41,40 @@ func TestInkThemeCoversEverything(t *testing.T) {
 			t.Errorf("%s: nothing is drawn", what)
 		}
 		for _, m := range found {
-			switch m[1] {
-			case "16", "231", "232", "233", "234", "235", "236", "237", "238", "239", "240", "241", "242", "247", "250", "254":
-			default:
-				t.Fatalf("%s: the colour %s is not one of the theme", what, m[0])
+			if n, _ := strconv.Atoi(m[1]); n != 16 && n < 231 {
+				t.Fatalf("%s: the colour %s is not a gray", what, m[0])
 			}
 		}
+	}
+}
+
+// On electronic ink the boxes of a flame graph are of several grays, two that touch are not of one,
+// and what is selected stands out.
+func TestFlameGraphOnInk(t *testing.T) {
+	app, s := profiledApp(t, ViewFlame)
+	app.Settings.Theme = "eink"
+	setRenderSettings("eink", 4)
+	defer setRenderSettings("charm", 4)
+	s.sel = nil
+	reFill := regexp.MustCompile(`48;5;(\d+)`)
+	seen := map[string]bool{}
+	if len(s.flame) < 3 {
+		t.Fatalf("%d rows", len(s.flame))
+	}
+	for row := range s.flame {
+		last := ""
+		for _, m := range reFill.FindAllStringSubmatch(ui.InkANSI(app.flameLine(s, row, nil)), -1) {
+			if m[1] == last && m[1] != "231" {
+				t.Errorf("row %d: two boxes that touch are both %s", row, last)
+			}
+			last = m[1]
+			seen[last] = true
+		}
+	}
+	if len(seen) < 4 {
+		t.Errorf("only these grays: %v", seen)
+	}
+	if at := app.flameLine(s, 0, s.flame[0][0].node); !strings.Contains(ui.InkANSI(at), "48;5;16m") {
+		t.Errorf("what is selected is not black: %q", ui.InkANSI(at))
 	}
 }

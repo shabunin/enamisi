@@ -1,33 +1,28 @@
 package ui
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
-// inkTheme is the theme for a screen of electronic ink: black on white, with a few grays. Such a
-// screen has no colours, shows a dark surface slowly and leaves traces of it, and turns colours
-// that are far apart into grays that are not.
+// inkTheme is the theme for a screen of electronic ink: black on white, and the grays between them.
+// Such a screen has no colours, shows a dark surface slowly and leaves traces of it, and draws
+// sixteen steps of gray.
 const inkTheme = "eink"
 
 // Ink reports whether the theme for electronic ink is in use.
 func Ink() bool { return activeThemeName == inkTheme }
 
-// What is drawn with: the colours of the theme itself, which inkStyle leaves as they are.
-var (
-	inkBlack   = colorSpec{mode: color256, r: 16}
-	inkWhite   = colorSpec{mode: color256, r: 231}
-	inkSurface = colorSpec{mode: color256, r: 254} // behind bars and buttons
-	inkMark    = colorSpec{mode: color256, r: 250} // behind what is selected or found
-	inkDim     = colorSpec{mode: color256, r: 242} // what matters less, still easy to read
-	inkFaint   = colorSpec{mode: color256, r: 247} // lines that are not to be read
-)
+// InkGray is the colour of text, and InkFill of what is behind it, for the theme for electronic ink:
+// from 0, black, to 255, white. InkANSI leaves them as they are. No terminal is sent them.
+func InkGray(v int) string { return fmt.Sprintf("\x1b[38;9;%dm", v) }
+func InkFill(v int) string { return fmt.Sprintf("\x1b[48;9;%dm", v) }
 
 const (
 	attrBold    = 1 << 0
 	attrDim     = 1 << 1
 	attrReverse = 1 << 4
 )
-
-// brightFrom is how light a colour is, of 255, that stands out from a dark screen.
-const brightFrom = 110
 
 // InkANSI gives a drawn frame the colours of the theme for electronic ink. Most of what the editor
 // draws names its colours itself, for a dark screen, and so do the programs in its terminal: all of
@@ -72,73 +67,122 @@ func InkANSI(s string) string {
 	return out.String()
 }
 
+// On paper the grays are from 0, black, to 255, white.
+const (
+	inkPaper   = 255
+	inkDimmest = 135 // the lightest text that is still easy to read
+	inkApart   = 100 // how far text is from what is behind it, at least
+	inkLightBg = 130 // from here on the text on it is dark
+)
+
+// The eight colours that most programs in a terminal keep to are told apart by grays chosen for it:
+// black, red, green, yellow, blue, magenta, cyan and white. The second eight are the bright ones.
+var (
+	inkBasicText = [16]int{130, 30, 85, 55, 115, 70, 100, 0, 125, 15, 70, 40, 100, 55, 85, 0}
+	inkBasicFill = [16]int{inkPaper, 60, 170, 215, 100, 140, 195, inkPaper, 180, 45, 155, 200, 80, 150, 185, inkPaper}
+)
+
+// basicColor is which of the sixteen basic colours it is, or -1.
+func basicColor(c colorSpec) int {
+	switch {
+	case c.mode == color256 && c.r < 16:
+		return int(c.r)
+	case c.mode == colorBasic && c.r >= 90:
+		return int(c.r)%10 + 8
+	case c.mode == colorBasic:
+		return int(c.r) % 10
+	}
+	return -1
+}
+
 // inkStyle is a style for a dark screen as it is on paper. The underline has the colour of the text.
 func inkStyle(s sgrStyle) sgrStyle {
-	out := sgrStyle{attrs: s.attrs &^ (attrDim | attrReverse), bg: inkBehind(s.bg, s.fg)}
-	if s.attrs&attrReverse != 0 {
-		if out.bg == inkBlack {
-			out.bg = inkWhite
-		} else {
-			out.bg = inkBlack
+	bg := inkBehind(s.bg)
+	out := sgrStyle{attrs: s.attrs &^ (attrDim | attrReverse)}
+	fg := inkPaper
+	if bg >= inkLightBg {
+		fg = inkText(s.fg, s.bg)
+		if s.attrs&attrDim != 0 {
+			fg = max(fg, 110)
 		}
-	}
-	switch out.bg {
-	case inkBlack:
-		out.fg = inkWhite
-	case inkMark:
-		out.fg = inkBlack
-	default:
-		out.fg = inkText(s.fg)
-		if s.attrs&attrDim != 0 && out.fg == inkBlack || out.fg == inkFaint && out.bg == inkSurface {
-			out.fg = inkDim
-		}
-		if r, g, b := rgbOf(s.fg); s.fg.mode != colorNone && r >= 180 && g <= 110 && b <= 110 {
+		if r, g, b := rgbOf(s.fg); s.fg.mode != colorNone && s.fg.mode != colorPaper && r >= 180 && g <= 110 && b <= 110 {
 			out.attrs |= attrBold // red: what is wrong
+			fg = min(fg, 40)
 		}
+		fg = min(fg, bg-inkApart)
+	} else if s.fg.mode == colorPaper {
+		fg = max(int(s.fg.r), bg+inkApart)
 	}
+	if s.attrs&attrReverse != 0 {
+		fg, bg = bg, fg
+	}
+	out.fg, out.bg = grayOf(fg), grayOf(bg)
 	return out
 }
 
-// inkBehind is what a background becomes, by the text on it: a button has light text on a dark
-// colour, and a stretch of code that is marked has the text that it had.
-func inkBehind(bg, fg colorSpec) colorSpec {
+// inkBehind is how light a background is on paper. What stands out from a dark screen by being
+// bright stands out from paper by being dark, as much as it did there; the screen itself is paper.
+func inkBehind(bg colorSpec) int {
+	if bg.mode == colorNone {
+		return inkPaper
+	}
+	if bg.mode == colorPaper {
+		return int(bg.r)
+	}
+	if n := basicColor(bg); n >= 0 {
+		return inkBasicFill[n]
+	}
 	r, g, b := rgbOf(bg)
-	light := lightness(r, g, b)
+	light, high := lightness(r, g, b), max(r, g, b)
 	switch {
-	case bg.mode == colorNone:
-		return inkWhite
-	case bg == inkBlack || bg == inkMark || bg == inkSurface || bg == inkWhite:
-		return bg
-	case bg == colorSpec{mode: color256, r: 24}:
-		return inkMark // what is chosen where the focus is not
-	case light < 35 && max(r, g, b) < 60: // the screen itself, for a program that paints it, and the inside of a dialog
-		return inkWhite
-	case max(r, g, b)-min(r, g, b) < 24:
+	case light < 35 && high < 60, bg.mode == colorRGB && light < 60 && high < 75:
+		return inkPaper // a program that paints its screen, and the inside of a dialog
+	case high-min(r, g, b) < 24:
 		if light >= 200 {
-			return inkWhite
+			return inkPaper // a program that paints its screen white
 		}
-		return inkSurface
-	case light >= brightFrom:
-		return inkBlack
+		return 268 - light*4/5
+	case bg == colorSpec{mode: color256, r: 24}:
+		return 200 // what is chosen where the focus is not
 	}
-	if fr, fg2, fb := rgbOf(fg); fg.mode != colorNone && lightness(fr, fg2, fb) >= brightFrom {
-		return inkBlack
-	}
-	return inkMark
+	// Half by how light a colour looks, half by how strong it is: red looks dark, and is not quiet.
+	return clampInk(309-(light+high)*29/40, 0, 235)
 }
 
-// inkText is what the colour of text on paper becomes: black, but for the grays, which say that
-// something matters less.
-func inkText(fg colorSpec) colorSpec {
-	switch {
-	case fg == inkFaint:
-		return fg
-	case fg.mode == color256 && fg.r >= 232 && fg.r <= inkDim.r:
-		return fg
-	case fg.mode == color256 && fg.r > inkDim.r && fg.r < inkFaint.r, fg.mode == color256 && fg.r == 8, fg.mode == colorBasic && fg.r == 90:
-		return inkDim
+// inkText is how light text is on a light background. The grays say that something matters less, and
+// are lighter than the colours; of these, the brighter one is the darker.
+func inkText(fg, bg colorSpec) int {
+	if fg.mode == colorNone {
+		return 0
 	}
-	return inkBlack
+	if fg.mode == colorPaper {
+		return int(fg.r)
+	}
+	r, g, b := rgbOf(fg)
+	light := lightness(r, g, b)
+	if bg.mode != colorNone && bg.mode != colorPaper && lightness(rgbOf(bg)) >= 130 {
+		return min(light*3/5, inkDimmest) // it was dark on light already
+	}
+	if n := basicColor(fg); n >= 0 {
+		return inkBasicText[n]
+	}
+	if max(r, g, b)-min(r, g, b) < 24 {
+		return clampInk(228-light, 0, inkDimmest)
+	}
+	return clampInk((255-light)*4/5, 0, 115)
+}
+
+func clampInk(v, from, to int) int { return max(from, min(v, to)) }
+
+// grayOf is the colour of the 256 that is nearest to a gray.
+func grayOf(v int) colorSpec {
+	switch {
+	case v < 4:
+		return colorSpec{mode: color256, r: 16}
+	case v > 246:
+		return colorSpec{mode: color256, r: 231}
+	}
+	return colorSpec{mode: color256, r: uint8(232 + min(23, max(0, v-3)/10))}
 }
 
 // lightness is how light a colour looks, of 255.
@@ -154,6 +198,8 @@ var basicRGB = [16][3]int{
 func rgbOf(c colorSpec) (r, g, b int) {
 	n := int(c.r)
 	switch c.mode {
+	case colorPaper:
+		return n, n, n
 	case colorRGB:
 		return n, int(c.g), int(c.b)
 	case colorBasic: // 30..37, 40..47, 90..97, 100..107
