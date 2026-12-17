@@ -62,7 +62,10 @@ type Config struct {
 	ProblemUnderline string `json:"problem_underline"`
 	// TrueColor says whether the themes that are named after a palette have its colours of 24
 	// bits: "auto", if the terminal says it draws them; "on"; "off", the nearest of the 256.
-	TrueColor      string `json:"true_color"`
+	TrueColor string `json:"true_color"`
+	// ActiveFrame says how the frame of the window in focus is drawn: "thin", as the others;
+	// "thick"; "double"; "block", half a cell wide; "auto", thick on electronic ink, else thin.
+	ActiveFrame    string `json:"active_frame"`
 	AutoSaveOnRun  bool   `json:"auto_save_on_run"`
 	Sessions       bool   `json:"sessions"`
 	PreferDebugger string `json:"prefer_debugger"` // "auto", "dlv", "gdb", "lldb"
@@ -97,6 +100,9 @@ var ValidUnderlines = []string{"auto", "wavy", "straight", "off"}
 // ValidTrueColor lists whether colours of 24 bits are used.
 var ValidTrueColor = []string{"auto", "on", "off"}
 
+// ValidActiveFrames lists the ways the frame of the window in focus is drawn.
+var ValidActiveFrames = []string{"auto", "thin", "thick", "double", "block"}
+
 // Default returns the canonical out-of-the-box Enamisi configuration.
 func Default() Config {
 	return Config{
@@ -130,6 +136,7 @@ func Default() Config {
 		Vulnerabilities:        true,
 		Gopls:                  "save",
 		ProblemUnderline:       "auto",
+		ActiveFrame:            "auto",
 		TrueColor:              "auto",
 	}
 }
@@ -183,6 +190,9 @@ func (c *Config) Normalize() {
 	}
 	if !containsStr(ValidUnderlines, c.ProblemUnderline) {
 		c.ProblemUnderline = "auto"
+	}
+	if !containsStr(ValidActiveFrames, c.ActiveFrame) {
+		c.ActiveFrame = "auto"
 	}
 	if !containsStr(ValidTrueColor, c.TrueColor) {
 		c.TrueColor = "auto"
@@ -481,6 +491,7 @@ func Specs() []SettingSpec {
 		// Appearance
 		{Key: "theme", Label: "Color Theme", Category: "Appearance", Type: "enum", Options: ValidThemes, Description: "Live 256-color palette; eink: black, white and grays, for electronic ink"},
 		{Key: "true_color", Label: "True Color", Category: "Appearance", Type: "enum", Options: ValidTrueColor, Description: "The exact colours of the tokyo-night, gruvbox, catppuccin, monokai and nord palettes: auto (if the terminal says it draws 24-bit colour), on, off (the nearest of 256)"},
+		{Key: "active_frame", Label: "Active Window Frame", Category: "Appearance", Type: "enum", Options: ValidActiveFrames, Description: "Frame of the window in focus: auto (thick in the eink theme, else thin), thin, thick, double, block (the boldest)"},
 		{Key: "problem_underline", Label: "Underline Problems", Category: "Appearance", Type: "enum", Options: ValidUnderlines, Description: "Underline where an error or a warning is: auto (wavy if the terminal draws it, else straight), wavy, straight, off"},
 		{Key: "line_numbers", Label: "Line Numbers", Category: "Appearance", Type: "enum", Options: ValidLineNumberModes, Description: "absolute, relative, hybrid, or off"},
 		{Key: "show_code_lenses", Label: "Code Lenses", Category: "Appearance", Type: "bool", Description: "Inline Run / Debug / Bench badges"},
@@ -643,6 +654,8 @@ func (c *Config) GetString(key string) (string, bool) {
 		return c.Gopls, true
 	case "problem_underline":
 		return c.ProblemUnderline, true
+	case "active_frame":
+		return c.ActiveFrame, true
 	case "true_color":
 		return c.TrueColor, true
 	case "prefer_debugger":
@@ -879,6 +892,11 @@ func (c *Config) SetByKey(rawKey, rawVal string) (string, string, error) {
 			return key, "", fmt.Errorf("problem_underline must be one of %s", strings.Join(ValidUnderlines, ", "))
 		}
 		c.ProblemUnderline = val
+	case "active_frame":
+		if !containsStr(ValidActiveFrames, val) {
+			return key, "", fmt.Errorf("active_frame must be one of %s", strings.Join(ValidActiveFrames, ", "))
+		}
+		c.ActiveFrame = val
 	case "true_color":
 		if !containsStr(ValidTrueColor, val) {
 			return key, "", fmt.Errorf("true_color must be one of %s", strings.Join(ValidTrueColor, ", "))

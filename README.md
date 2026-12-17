@@ -174,6 +174,10 @@ the programs in the terminal, whose eight colours are eight different grays. The
 the 256 colours. The spinner and the memory in the status bar move less often, as each change has
 the screen draw again.
 
+**The window in focus** has a frame in the colour of the theme, and a thick one with `eink`.
+`active_frame` says `thin`, `thick`, `double` or `block`, the boldest, for any theme
+(`:set active_frame=thick`, or Settings).
+
 **Errors that nothing looks at** are suggestions (`unhandled_errors`, on at first): a call whose
 error is dropped, as `errcheck` finds them, with a fix that says it is left alone on purpose,
 `_ = …`. What is ignored by custom is not told of: closing, `fmt.Fprint` to a writer, removing a

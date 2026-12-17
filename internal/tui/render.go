@@ -33,6 +33,31 @@ func (a *App) editorViewportHeight() int {
 	return h
 }
 
+// paneInFocus reports whether the keys go to a pane.
+func (a *App) paneInFocus(p *ui.WMPane) bool {
+	switch {
+	case p.Kind == "project":
+		return a.Focus == "explorer" || a.Focus == "outline"
+	case p.Kind == "editor":
+		win := a.findWindowByPaneID(p.ID)
+		return a.Focus == "editor" && win != nil && win.ID == a.ActiveWinID
+	case isToolKind(p.Kind):
+		return a.Focus == "bottom" && a.BottomTab == p.Kind
+	}
+	return a.Focus == p.Kind
+}
+
+// activeFrame is the style of the frame of the pane in focus.
+func (a *App) activeFrame() string {
+	if a.Settings.ActiveFrame != "auto" {
+		return a.Settings.ActiveFrame
+	}
+	if ui.Ink() {
+		return "thick"
+	}
+	return "thin"
+}
+
 func (a *App) composeTiledCanvas() *ui.Canvas {
 	a.syncWMLayout()
 	if a.canvas == nil {
@@ -91,6 +116,9 @@ func (a *App) composeTiledCanvas() *ui.Canvas {
 		}
 		a.drawing = nil
 		canvas.Blit(node.WinRect, lines, bg)
+		if a.paneInFocus(node.Pane) {
+			canvas.Reframe(node.WinRect, a.activeFrame())
+		}
 		if isFloat && node.WinRect.W >= 6 && node.WinRect.H >= 4 {
 			// Subtle mouse resize grip in bottom-right corner of floating windows
 			canvas.BlitRow(node.WinRect.X+node.WinRect.W-1, node.WinRect.Y+node.WinRect.H-1, 1, "\x1b[38;5;81m◢\x1b[0m", bg)
@@ -723,12 +751,13 @@ func (a *App) renderZenStatusBar() string {
 // renderToolPane draws the pane of a tool: Problems, Debugger, Profiler, Tests, Terminal or Output.
 func (a *App) renderToolPane(kind string, r Rect) []string {
 	focused := a.Focus == "bottom" && a.BottomTab == kind
-	border := "\x1b[38;5;240m"
+	th := currentTheme()
+	border := th.BorderInactive
 	if focused {
 		if a.isWindowMode() {
 			border = "\x1b[38;5;81m"
 		} else {
-			border = "\x1b[38;5;141m"
+			border = th.BorderActive
 		}
 	}
 	lines := make([]string, r.H)
