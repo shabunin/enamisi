@@ -410,7 +410,20 @@ func parsePprofTraces(lines []string, rootName string) (root *FlameNode, samples
 // parsePprofFrame reads a line of a stack: "pkg.fn /path/file.go:12 (inline)". The file may be missing.
 func parsePprofFrame(s string) (name, file string, line int, inline bool) {
 	s, inline = strings.CutSuffix(s, " (inline)")
-	name, file, _ = strings.Cut(s, " ")
+	name = s
+	depth := 0 // of brackets: a type parameter may have spaces, as in F[go.shape.interface { M() }]
+	for i, c := range s {
+		switch c {
+		case '[', '{', '(':
+			depth++
+		case ']', '}', ')':
+			depth--
+		}
+		if c == ' ' && depth <= 0 {
+			name, file = s[:i], s[i+1:]
+			break
+		}
+	}
 	if i := strings.LastIndexByte(file, ':'); i > 0 {
 		if n, err := strconv.Atoi(file[i+1:]); err == nil {
 			file, line = file[:i], n

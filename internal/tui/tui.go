@@ -197,6 +197,7 @@ type App struct {
 	TestReports     map[testrunner.TestMode]*testrunner.SuiteReport
 	ProfileMode     testrunner.ProfileMode
 	ProfileView     ProfileView
+	profileGraph    testrunner.GraphOptions
 	FlameProfiles   map[testrunner.ProfileMode]*testrunner.FlameProfile
 	profileStates   map[testrunner.ProfileMode]*profileState
 	profileBody     Rect      // where the rows of the profile were drawn last
@@ -375,7 +376,7 @@ type lastClick struct {
 
 type mouseDragState struct {
 	Active     bool
-	Mode       string     // "move-float", "resize-float", "resize-split", "select"
+	Mode       string     // "move-float", "resize-float", "resize-split", "select", "pan-profile"
 	Rect       Rect       // "select": the editor pane the mouse was pressed in
 	From       editor.Pos // "select": where in the text it was pressed
 	PaneID     string
@@ -454,6 +455,7 @@ func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath 
 		TestReports:         make(map[testrunner.TestMode]*testrunner.SuiteReport),
 		ProfileMode:         testrunner.ProfCPU,
 		ProfileView:         ViewFlame,
+		profileGraph:        defaultGraph,
 		FlameProfiles:       make(map[testrunner.ProfileMode]*testrunner.FlameProfile),
 		OutputLines:         []string{fmt.Sprintf("Enamisi ready (%s)", platform.HostSummary())},
 		Events:              make(chan func(), 256),

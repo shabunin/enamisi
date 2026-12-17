@@ -627,6 +627,10 @@ Type: cpu
 	if f := p.Root.Children[1]; f.Name != "runtime.futex" || f.File != "" || p.TotalVal != 110 {
 		t.Errorf("a function without a file: %+v", f)
 	}
+	name, file, line, inline := parsePprofFrame("go/ast.walkList[go.shape.interface { Pos() go/token.Pos }] /go/ast/walk.go:33 (inline)")
+	if name != "go/ast.walkList[go.shape.interface { Pos() go/token.Pos }]" || file != "/go/ast/walk.go" || line != 33 || !inline {
+		t.Errorf("a name with spaces: %q, %q, %d, %v", name, file, line, inline)
+	}
 	for name, want := range map[string]string{
 		"github.com/a/b.(*T[github.com/c/d.E]).M": "b.(*T[github.com/c/d.E]).M", "runtime.main": "runtime.main",
 		"a/b.F[...]": "b.F[...]", "fib": "fib",

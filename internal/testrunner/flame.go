@@ -142,13 +142,18 @@ func sumTree(n *FlameNode) float64 {
 	return n.CumVal
 }
 
-func finishTree(n *FlameNode, total float64) {
-	n.Hotness = 0
+// Hotness is how much a part of the total is, from 0 to 4.
+func Hotness(v, total float64) (hot int) {
 	for i, share := range []float64{0.05, 0.15, 0.30, 0.50} {
-		if n.CumVal >= share*total {
-			n.Hotness = i + 1
+		if v >= share*total {
+			hot = i + 1
 		}
 	}
+	return hot
+}
+
+func finishTree(n *FlameNode, total float64) {
+	n.Hotness = Hotness(n.CumVal, total)
 	sort.SliceStable(n.Children, func(i, j int) bool { return n.Children[i].CumVal > n.Children[j].CumVal })
 	n.index = nil
 	most := 0.0

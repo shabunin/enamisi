@@ -432,6 +432,10 @@ func parseSGRMouse(seq string) (button, col, row int, press, ok bool) {
 func mouseKind(button int, press bool) (kind string, shift, ok bool) {
 	shift = button&4 != 0
 	switch motion := button&32 != 0; {
+	case button&64 != 0 && button&3 == 2:
+		return "wheel-left", shift, true
+	case button&64 != 0 && button&3 == 3:
+		return "wheel-right", shift, true
 	case button&64 != 0 && button&1 == 0:
 		return "wheel-up", shift, true
 	case button&64 != 0:

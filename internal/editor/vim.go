@@ -1111,6 +1111,7 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "flame mutex", InsertText: "flame mutex", Description: "Profile the waits for locks", Category: "Profile"},
 		{Cmd: "flame goroutine", InsertText: "flame goroutine", Description: "Profile where goroutines wait", Category: "Profile"},
 		{Cmd: "flame top", InsertText: "flame top", Description: "The profile as a table of functions", Category: "Profile"},
+		{Cmd: "flame graph", InsertText: "flame graph", Description: "The profile as a graph of calls; a number: of so many functions", Category: "Profile"},
 		{Cmd: "flame tree", InsertText: "flame tree", Description: "The profile as a tree of calls", Category: "Profile"},
 
 		// Navigation & Workspace

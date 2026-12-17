@@ -21,16 +21,19 @@ type ProfileView string
 
 const (
 	ViewTop   ProfileView = "top"   // a table of the functions
+	ViewGraph ProfileView = "graph" // each function once, with arrows to what it calls
 	ViewFlame ProfileView = "flame" // callers above what they call, as wide as their share
 	ViewTree  ProfileView = "tree"  // who calls whom, to fold and unfold
 )
 
-var profileViews = []struct {
-	view  ProfileView
-	label string
-	about string
-}{
+type profileViewInfo struct {
+	view         ProfileView
+	label, about string
+}
+
+var profileViews = []profileViewInfo{
 	{ViewTop, "Top", "The functions that take the most."},
+	{ViewGraph, "Graph", "Each function once, with arrows to what it calls."},
 	{ViewFlame, "Flame", "Each function below its caller, as wide as its share."},
 	{ViewTree, "Tree", "Who calls whom, to fold and unfold."},
 }
@@ -54,6 +57,8 @@ type profileState struct {
 	flame      [][]flameSpan
 	flameWidth int
 	flameAt    map[*testrunner.FlameNode][2]int // the row of a function in it, and its index there
+
+	graph *profileGraph
 
 	byTotal bool // the table is sorted by the total, not by what the functions take themselves
 	topRows []testrunner.TopRow
@@ -178,34 +183,36 @@ func (a *App) cycleProfileView(delta int) {
 // profileCommand is :flame: what to measure, how to show it, or both. A view alone shows what was
 // measured already.
 func (a *App) profileCommand(arg string) {
-	mode, measure := testrunner.ProfCPU, true
+	mode, measure, parts := testrunner.ProfCPU, true, 0
+	view := ProfileView("")
+	viewOnly := true // it names nothing to measure
 	for _, word := range strings.Fields(strings.ToLower(arg)) {
 		switch word {
 		case "cpu":
-			mode, measure = testrunner.ProfCPU, true
+			mode, viewOnly = testrunner.ProfCPU, false
 		case "heap", "alloc":
-			mode, measure = testrunner.ProfHeap, true
+			mode, viewOnly = testrunner.ProfHeap, false
 		case "mutex", "block":
-			mode, measure = testrunner.ProfMutex, true
+			mode, viewOnly = testrunner.ProfMutex, false
 		case "goroutine", "goroutines", "blocking":
-			mode, measure = testrunner.ProfGoroutine, true
+			mode, viewOnly = testrunner.ProfGoroutine, false
 		default:
-			i := slices.IndexFunc(profileViews, func(v struct {
-				view  ProfileView
-				label string
-				about string
-			}) bool {
-				return string(v.view) == word
-			})
+			i := slices.IndexFunc(profileViews, func(v profileViewInfo) bool { return string(v.view) == word })
+			if i < 0 && view == ViewGraph && a.graphOption(word, &parts) {
+				continue
+			}
 			if i < 0 {
 				a.StatusMsg = fmt.Sprintf("Not something to profile or a way to show it: %s", word)
 				return
 			}
-			if strings.TrimSpace(strings.ToLower(arg)) == word { // nothing but a view
-				mode, measure = a.ProfileMode, a.profileState() == nil
-			}
-			a.SelectProfileView(profileViews[i].view)
+			view = profileViews[i].view
 		}
+	}
+	if view != "" {
+		if viewOnly {
+			mode, measure = a.ProfileMode, a.profileState() == nil
+		}
+		a.SelectProfileView(view)
 	}
 	if measure {
 		a.ShowFlameProfile(mode)
@@ -347,6 +354,13 @@ func (s *profileState) list(view ProfileView) (nodes []*testrunner.FlameNode, at
 		for _, r := range s.rows() {
 			add(r.node, r.node == s.sel)
 		}
+	case ViewGraph:
+		if s.graph != nil {
+			cur := s.graph.box(s.sel)
+			for _, i := range s.graph.inOrder() {
+				add(s.graph.calls.Nodes[i].Node, i == cur)
+			}
+		}
 	case ViewFlame:
 		row, i := s.flamePlace()
 		for r, spans := range s.flame {
@@ -428,6 +442,8 @@ func (a *App) handleProfilerKey(raw string) bool {
 		}
 	default:
 		switch a.ProfileView {
+		case ViewGraph:
+			return a.graphKey(s, raw)
 		case ViewFlame:
 			return a.flameKey(s, raw)
 		case ViewTree:
@@ -454,6 +470,10 @@ func (a *App) handleProfilerKey(raw string) bool {
 
 // moveInProfile selects what is delta rows further on.
 func (a *App) moveInProfile(s *profileState, delta int) {
+	if a.ProfileView == ViewGraph {
+		a.panProfile(s, 0, delta)
+		return
+	}
 	s.follow = true
 	if a.ProfileView == ViewFlame {
 		if len(s.flame) == 0 {
@@ -717,6 +737,10 @@ func (a *App) clickProfile(col, row int) {
 		return
 	}
 	col, row = col-a.profileBody.X, row-a.profileBody.Y+s.scroll[a.ProfileView]
+	if a.ProfileView == ViewGraph {
+		a.clickGraph(s, col, row)
+		return
+	}
 	if a.ProfileView == ViewFlame {
 		if row >= len(s.flame) {
 			return
@@ -775,12 +799,19 @@ func (a *App) renderProfilerBody(startRow, startCol, width, height int) (out []s
 		if a.ProfileView == ViewFlame && s.zoom != nil {
 			head += " · only " + testrunner.ShortName(s.zoom.Name)
 		}
+		if a.ProfileView == ViewGraph {
+			head = a.graphHead(s, startRow+len(out), startCol) + head
+		}
 		out = append(out, head+"\x1b[0m")
-		if a.ProfileView != ViewFlame {
+		if a.ProfileView == ViewTop || a.ProfileView == ViewTree {
 			out = append(out, profileColumns(width, a.ProfileView, s.byTotal))
 		}
 		a.profileBody = Rect{X: startCol, Y: startRow + len(out), W: width, H: max(0, height-len(out))}
-		out = append(out, a.renderProfile(s, a.profileBody.W, a.profileBody.H)...)
+		if a.ProfileView == ViewGraph {
+			out = append(out, a.renderGraph(s, a.profileBody.W, a.profileBody.H)...)
+		} else {
+			out = append(out, a.renderProfile(s, a.profileBody.W, a.profileBody.H)...)
+		}
 		footer = a.profileFooter(s)
 	}
 	return out[:min(len(out), height)], footer
@@ -958,11 +989,6 @@ func (a *App) flameLine(s *profileState, spans []flameSpan, shown *testrunner.Fl
 		line.WriteString(strings.Repeat(" ", sp.col-at))
 		at = sp.end
 		w := sp.end - sp.col
-		name := testrunner.ShortName(sp.node.Name)
-		label := fmt.Sprintf(" %s %.0f%%", name, 100*sp.node.CumVal/s.prof.TotalVal)
-		if VisibleWidth(label) > w-1 {
-			label = " " + name
-		}
 		style := palette[clampInt(sp.node.Hotness, 0, len(palette)-1)]
 		switch {
 		case sp.node == shown:
@@ -971,6 +997,11 @@ func (a *App) flameLine(s *profileState, spans []flameSpan, shown *testrunner.Fl
 			style = "\x1b[48;5;220;38;5;16m"
 		}
 		if w >= 4 {
+			name := testrunner.ShortName(sp.node.Name)
+			label := fmt.Sprintf(" %s %.0f%%", name, 100*sp.node.CumVal/s.prof.TotalVal)
+			if VisibleWidth(label) > w-1 {
+				label = " " + name
+			}
 			if VisibleWidth(label) > w-1 {
 				label = ui.TruncateANSI(label, w-2) + "…"
 			}
@@ -1010,7 +1041,8 @@ func (a *App) profileFooter(s *profileState) string {
 		return ""
 	}
 	self, total := n.SelfVal, n.CumVal
-	if a.ProfileView == ViewTop { // of the function, not of one way to it
+	whole := a.ProfileView == ViewTop || a.ProfileView == ViewGraph // of the function, not of one way to it
+	if whole {
 		if r, ok := s.byFunc[n.Func()]; ok {
 			self, total = r.FlatVal, r.CumVal
 		}
@@ -1019,7 +1051,7 @@ func (a *App) profileFooter(s *profileState) string {
 		return fmt.Sprintf("%s %.1f%%", profileValue(v, s.prof.Unit), 100*v/s.prof.TotalVal)
 	}
 	out := fmt.Sprintf(" \x1b[1;38;5;252m%s\x1b[0m \x1b[38;5;214m%s\x1b[38;5;245m", testrunner.ShortName(n.Name), val(total))
-	if a.ProfileView != ViewTop && n.Parent != nil {
+	if !whole && n.Parent != nil {
 		out += fmt.Sprintf(" · %.0f%% of its caller", 100*n.CumVal/n.Parent.CumVal)
 	}
 	out += " · itself " + val(self)

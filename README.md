@@ -232,6 +232,12 @@ measurement is shown in several ways, `v` goes to the next, and the function tha
 selected:
 
 - *Top*: a table of the functions, by what they take themselves or with all they call (`s`);
+- *Graph*: each function once, with arrows to what it calls, as `go tool pprof` chooses them; nothing
+  else has to be installed for it. An arrow is dashed where functions between the two are left out.
+  `j` follows the most expensive call and `k` goes back, `<` and `>` show fewer functions or more,
+  and the window moves with `H`/`L`, `d`/`u`, the wheel (with Shift: aside) or by dragging it.
+  `:flame graph 40 1% 0.5%` sets it all: 40 functions at most, each with 1% of the total or more,
+  and calls with 0.5%;
 - *Flame*: each function below its caller, as wide as its share. `z` gives one the whole width;
 - *Tree*: who calls whom, to fold and unfold (`h`/`l`). It is open along the most expensive calls.
 
@@ -477,6 +483,7 @@ make race    # tests with the race detector
 | `internal/platform` | Finding tools, processes, pseudo-terminals |
 | `internal/term` | Terminal emulation |
 | `internal/testrunner` | Tests, benchmarks, coverage, profiling |
+| `internal/diagram` | Layout of boxes and arrows, for the graph of calls |
 | `internal/vcs` | Git and local history |
 
 All UI state belongs to the main loop. Other goroutines change it only through `App.PostAsync`.

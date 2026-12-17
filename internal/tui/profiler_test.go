@@ -2,10 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/shabunin/enamisi/internal/fs"
 	"github.com/shabunin/enamisi/internal/testrunner"
 )
 
@@ -184,5 +186,142 @@ func TestProfilerFitsANarrowWindow(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestProfileGraph(t *testing.T) {
+	app, s := profiledApp(t, ViewGraph)
+	app.MaximizedPanel = "bottom"
+	app.Render()
+	screen := StripANSI(app.RenderFrame())
+	for _, want := range []string{"5 of 5 functions", "shop.batch", "0 of 90ms (90.0%)", "60ms (inline)", "40ms (40.0%)", "▼ 10ms"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("%q is not shown:\n%s", want, screen)
+		}
+	}
+	profilerKeys(app, "j", "j", "j")
+	if selected(s) != "shop.check" {
+		t.Fatalf("down the most expensive calls: %q", selected(s))
+	}
+	profilerKeys(app, "k", "k", "j")
+	if selected(s) != "shop.batch" {
+		t.Errorf("k, k, j: %q", selected(s))
+	}
+	// save is called by two: k goes back to where j came from.
+	worker := s.graph.calls.Nodes[s.graph.index["runtime.worker"]]
+	s.sel = worker.Node
+	profilerKeys(app, "j")
+	if selected(s) != "shop.save" {
+		t.Errorf("what the worker calls: %q", selected(s))
+	}
+	profilerKeys(app, "k")
+	if selected(s) != "runtime.worker" {
+		t.Errorf("k does not go back, but to %q", selected(s))
+	}
+
+	// A click selects a box and a second one goes to its source.
+	click := func(name string) {
+		t.Helper()
+		b := s.graph.drawing.Boxes[s.graph.index[name]]
+		app.HandleMouse("click", app.profileBody.X+b.X-s.graph.x+1, app.profileBody.Y+b.Y-s.scroll[ViewGraph], false)
+		app.HandleMouse("release", 0, 0, false)
+	}
+	click("example.com/shop.save")
+	if selected(s) != "shop.save" || app.Focus != "bottom" {
+		t.Fatalf("clicked: %q", selected(s))
+	}
+	click("example.com/shop.save")
+	if app.Focus != "editor" || app.ActiveBuffer().Cursor.Line != 13 {
+		t.Errorf("focus %s, line %d", app.Focus, app.ActiveBuffer().Cursor.Line+1)
+	}
+	app.FocusPanel("profiler")
+
+	// Fewer functions: those on the way are passed over.
+	app.executeExCommand("flame graph 3 2% 1%")
+	app.Render()
+	if o := app.profileGraph; o.Nodes != 3 || o.NodeFraction != 0.02 || o.EdgeFraction != 0.01 || len(s.graph.calls.Nodes) != 3 || len(app.BgJobs) != 0 {
+		t.Errorf("%+v, %d functions, %d jobs", o, len(s.graph.calls.Nodes), len(app.BgJobs))
+	}
+	profilerKeys(app, ">")
+	if app.profileGraph.Nodes != 5 || len(s.graph.calls.Nodes) != 5 {
+		t.Errorf("> shows %d functions", len(s.graph.calls.Nodes))
+	}
+}
+
+// The window goes over a graph that is larger than it, and not off it.
+func TestProfileGraphPans(t *testing.T) {
+	app, s := bigProfile(t)
+	g := s.graph
+	body := app.profileBody
+	if g.drawing.W <= body.W || g.drawing.H <= body.H {
+		t.Fatalf("the graph is %dx%d, the panel %dx%d", g.drawing.W, g.drawing.H, body.W, body.H)
+	}
+	profilerKeys(app, "G")
+	if s.scroll[ViewGraph] != g.drawing.H-body.H {
+		t.Errorf("G: row %d of %d", s.scroll[ViewGraph], g.drawing.H)
+	}
+	profilerKeys(app, "g", "g")
+	g.x = 0
+	for range 100 {
+		app.HandleMouse("wheel-right", body.X+5, body.Y+5, false)
+	}
+	if g.x != g.drawing.W-body.W || s.scroll[ViewGraph] != 0 {
+		t.Errorf("to the right: column %d of %d, row %d", g.x, g.drawing.W, s.scroll[ViewGraph])
+	}
+	x := g.x
+	app.HandleMouse("click", body.X+5, body.Y+5, false)
+	app.HandleMouse("drag", body.X+9, body.Y+3, false)
+	app.HandleMouse("release", body.X+9, body.Y+3, false)
+	if g.x != x-4 || s.scroll[ViewGraph] != 2 {
+		t.Errorf("dragged: column %d from %d, row %d", g.x, x, s.scroll[ViewGraph])
+	}
+	// Whatever is selected is shown.
+	for i, n := range g.calls.Nodes {
+		s.sel, s.follow = n.Node, true
+		app.Render()
+		b := g.drawing.Boxes[i]
+		if b.X < g.x || b.X+b.W > g.x+body.W || b.Y < s.scroll[ViewGraph] || b.Y+b.H > s.scroll[ViewGraph]+body.H {
+			t.Errorf("%s at %+v is out of the window at %d,%d", n.Node.Name, b, g.x, s.scroll[ViewGraph])
+		}
+	}
+}
+
+// bigProfile is a profile of many functions, shown as a graph of 80.
+func bigProfile(tb testing.TB) (*App, *profileState) {
+	tb.Helper()
+	app := NewApp(fs.NewOSFS(), 160, 50, OutputCallbacks{Write: func(string) {}}, tb.TempDir())
+	rng := rand.New(rand.NewPCG(1, 2))
+	var traces []string
+	for range 3000 {
+		traces = append(traces, "-----------+---")
+		fn, depth := rng.IntN(200), 3+rng.IntN(20)
+		for d := range depth {
+			lead := "             "
+			if d == 0 {
+				lead = "      10ms   "
+			}
+			traces = append(traces, fmt.Sprintf("%sexample.com/pkg%d.(*T).Function%d /src/a.go:%d", lead, fn%7, fn, fn+1))
+			fn = (fn*7 + rng.IntN(3)) % 200
+		}
+	}
+	app.FlameProfiles[testrunner.ProfCPU] = testrunner.ProfileFromTraces("CPU time", "ms", "go test", traces)
+	app.profileGraph.Nodes = 80
+	app.SelectProfileView(ViewGraph)
+	app.Render()
+	return app, app.profileState()
+}
+
+// BenchmarkProfilerFrame is what the Profiler adds to each frame while it is shown beside an editor.
+func BenchmarkProfilerFrame(b *testing.B) {
+	for _, v := range profileViews {
+		b.Run(string(v.view), func(b *testing.B) {
+			app, s := bigProfile(b)
+			app.ProfileView = v.view
+			s.unfoldAll(s.prof.Root)
+			s.sel = s.prof.TopRows[0].Node
+			for b.Loop() {
+				app.renderProfilerBody(1, 1, 158, 30)
+			}
+		})
 	}
 }

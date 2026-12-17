@@ -79,6 +79,8 @@ func TestMouseKind(t *testing.T) {
 		{"\x1b[<0;10;5m", "release", false, true},
 		{"\x1b[<64;10;5M", "wheel-up", false, true},
 		{"\x1b[<65;10;5M", "wheel-down", false, true},
+		{"\x1b[<66;10;5M", "wheel-left", false, true},
+		{"\x1b[<67;10;5M", "wheel-right", false, true},
 		{"\x1b[<2;10;5M", "menu", false, true},
 		{"\x1b[<2;10;5m", "", false, false},  // the right button let go
 		{"\x1b[<34;10;5M", "", false, false}, // moved with it held

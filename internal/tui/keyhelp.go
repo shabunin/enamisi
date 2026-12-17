@@ -68,6 +68,8 @@ var bottomKeys = map[string]hintList{
 // profileKeys are the keys of the Profiler once there is something to look at, for each view.
 var profileKeys = map[ProfileView]hintList{
 	ViewTop: {{Key: "j/k", Label: "Move"}, {Key: "s", Label: "Sort by SELF / TOTAL"}},
+	ViewGraph: {{Key: "j/k", Label: "What It Calls / Its Caller"}, {Key: "h/l", Label: "Beside"},
+		{Key: "</>", Label: "Fewer / More Functions"}, {Key: "d/u H/L", Label: "Scroll"}},
 	ViewFlame: {{Key: "j/k", Label: "What It Calls / Its Caller"}, {Key: "h/l", Label: "Beside"},
 		{Key: "z", Label: "Give It the Whole Width"}, {Key: "Z", Label: "The Whole Profile"}},
 	ViewTree: {{Key: "j/k", Label: "Move"}, {Key: "h/l", Label: "Fold / Unfold"}, {Key: "e", Label: "Unfold All Below"},

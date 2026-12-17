@@ -52,6 +52,12 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 			a.dragSelection(col, row)
 			return
 		}
+		if s := a.profileState(); a.mouseDrag.Active && a.mouseDrag.Mode == "pan-profile" && s != nil {
+			a.panProfile(s, a.mouseDrag.LastCol-col, a.mouseDrag.LastRow-row)
+			a.mouseDrag.LastCol, a.mouseDrag.LastRow = col, row
+			a.Render()
+			return
+		}
 		if !a.mouseDrag.Active || a.WM == nil {
 			return
 		}
@@ -94,6 +100,20 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 	if kind == "menu" {
 		a.menuAt(col, row)
 		return
+	}
+	if strings.HasPrefix(kind, "wheel-") && (shiftKey || kind == "wheel-left" || kind == "wheel-right") {
+		if s := a.profileState(); s != nil && a.ProfileView == ViewGraph && a.Overlay == OverlayNone && a.profileBody.Contains(col, row) {
+			delta := 6
+			if kind == "wheel-up" || kind == "wheel-left" {
+				delta = -6
+			}
+			a.panProfile(s, delta, 0)
+			a.Render()
+			return
+		}
+	}
+	if kind == "wheel-left" || kind == "wheel-right" {
+		return // nothing else goes aside
 	}
 	if kind == "wheel-up" || kind == "wheel-down" {
 		delta := -3
@@ -265,6 +285,9 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 			a.FocusPanel(topWMNode.Pane.Kind)
 			if topWMNode.Pane.Kind == "profiler" {
 				a.clickProfile(col, row)
+				if a.ProfileView == ViewGraph && a.profileBody.Contains(col, row) {
+					a.mouseDrag = mouseDragState{Active: true, Mode: "pan-profile", LastCol: col, LastRow: row}
+				}
 			}
 			a.Render()
 			return
@@ -745,6 +768,12 @@ func (a *App) executeHitbox(hb Hitbox) {
 		a.SelectProfileMode(testrunner.ProfileMode(hb.Payload))
 	case "prof-view":
 		a.SelectProfileView(ProfileView(hb.Payload))
+	case "prof-size":
+		if hb.Payload == "+" {
+			a.resizeGraph(1)
+		} else {
+			a.resizeGraph(-1)
+		}
 	case "prof-run":
 		mode := a.ProfileMode
 		if hb.Payload != "" {
