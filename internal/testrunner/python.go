@@ -144,11 +144,10 @@ func profilePython(ctx context.Context, req Request, mode ProfileMode) *FlamePro
 	root := &FlameNode{Name: filepath.Base(req.File)}
 	nodes := make([]*FlameNode, len(res.Nodes))
 	for i, n := range res.Nodes {
-		where := ""
-		if n.File != "" {
-			where = filepath.Base(n.File) + ":" + strconv.Itoa(n.Line)
+		nodes[i] = &FlameNode{
+			Name: n.Name, File: n.File, Line: n.Line, SelfVal: n.Value * scale,
+			fn: n.Name + "\x00" + n.File + ":" + strconv.Itoa(n.Line),
 		}
-		nodes[i] = &FlameNode{Name: n.Name, FileLine: where, SelfVal: n.Value * scale}
 		parent := root
 		if n.Parent >= 0 && n.Parent < i {
 			parent = nodes[n.Parent]

@@ -692,19 +692,8 @@ func (a *App) executeExCommand(rawCmd string) (known bool) {
 		} else {
 			a.RunTestMode(testrunner.ModeCover, arg)
 		}
-	case "flame", "pprof":
-		switch strings.ToLower(arg) {
-		case "heap", "alloc":
-			a.ShowFlameProfile(testrunner.ProfHeap)
-		case "mutex", "block":
-			a.ShowFlameProfile(testrunner.ProfMutex)
-		case "goroutine", "goroutines":
-			a.ShowFlameProfile(testrunner.ProfGoroutine)
-		case "top":
-			a.ShowFlameProfile(testrunner.ProfTop)
-		default:
-			a.ShowFlameProfile(testrunner.ProfCPU)
-		}
+	case "flame", "pprof", "profile":
+		a.profileCommand(arg)
 
 	// Navigation, Panels & Workspace
 	case "hints", "hints-def":

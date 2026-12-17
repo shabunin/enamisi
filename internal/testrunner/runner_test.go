@@ -2,6 +2,7 @@ package testrunner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -63,7 +64,19 @@ func unit(t *testing.T, rep *SuiteReport, name string) UnitResult {
 func profile(t *testing.T, req Request, mode ProfileMode) *FlameProfile {
 	t.Helper()
 	p := Profile(context.Background(), req, mode)
-	t.Logf("%s:\n%s", mode, strings.Join(RenderASCIIFlameDiagram(p, 100, 30), "\n"))
+	var tree strings.Builder
+	var walk func(n *FlameNode, depth int)
+	walk = func(n *FlameNode, depth int) {
+		if n != nil && depth < 30 && n.CumVal > 0.02*p.TotalVal {
+			fmt.Fprintf(&tree, "%*s%s %s:%d %s of %s\n", depth, "", n.Name, filepath.Base(n.File), n.Line,
+				FormatValue(n.SelfVal, p.Unit), FormatValue(n.CumVal, p.Unit))
+			for _, c := range n.Children {
+				walk(c, depth+1)
+			}
+		}
+	}
+	walk(p.Root, 0)
+	t.Logf("%s: %s %s\n%s%s", mode, p.Title, p.Note, &tree, strings.Join(p.Output, "\n"))
 	return p
 }
 
@@ -213,6 +226,8 @@ func inner() {
 `})
 	if p := profile(t, req, ProfCPU); !p.Root.path("demo.outer", "demo.inner") || top(t, p, "demo.outer").CumPct < 20 {
 		t.Error("the calls are missing from the CPU profile")
+	} else if n := top(t, p, "demo.inner").Node; n.File != filepath.Join(req.Root, "a_test.go") || n.Line < 19 || n.Line > 22 || n.Inline {
+		t.Errorf("demo.inner is at %s:%d, inline: %v", n.File, n.Line, n.Inline)
 	}
 	if p := profile(t, req, ProfHeap); top(t, p, "demo.inner").FlatPct < 90 {
 		t.Error("the allocations are missing from the heap profile")
@@ -574,4 +589,50 @@ func ran(rep *SuiteReport, base string) string {
 		}
 	}
 	return strings.Join(told, " ")
+}
+
+func TestPprofTraces(t *testing.T) {
+	p := ProfileFromTraces("CPU time", "ms", "go test", strings.Split(`File: x.test
+Type: cpu
+-----------+-------------------------------------------------------
+      30ms   demo/a.inner /src/my files/a.go:12 (inline)
+             demo/a.(*T).outer /src/my files/a.go:30
+             main.main /src/main.go:5
+-----------+-------------------------------------------------------
+                 key:  value
+      50ms   demo/a.inner /src/my files/a.go:14 (inline)
+             demo/a.(*T).outer /src/my files/a.go:31
+             main.main /src/main.go:5
+-----------+-------------------------------------------------------
+      20ms   demo/a.inner /src/my files/a.go:12
+             main.main /src/main.go:6
+-----------+-------------------------------------------------------
+      10ms   runtime.futex
+`, "\n"))
+	main := p.Root.Children[0]
+	outer, direct := main.Children[0], main.Children[1]
+	inlined := outer.Children[0]
+	if main.CumVal != 100 || main.Line != 5 || outer.Name != "demo/a.(*T).outer" || outer.CumVal != 80 || outer.Line != 31 {
+		t.Errorf("main %+v, outer %+v", main, outer)
+	}
+	if !inlined.Inline || inlined.SelfVal != 80 || inlined.Line != 14 || inlined.File != "/src/my files/a.go" || inlined.Parent != outer {
+		t.Errorf("inlined: %+v", inlined)
+	}
+	if direct.Inline || direct.SelfVal != 20 || direct.Func() != inlined.Func() {
+		t.Errorf("called: %+v", direct)
+	}
+	if r := top(t, p, "demo/a.inner"); r.FlatVal != 100 || r.Node != inlined {
+		t.Errorf("the table: %+v", r)
+	}
+	if f := p.Root.Children[1]; f.Name != "runtime.futex" || f.File != "" || p.TotalVal != 110 {
+		t.Errorf("a function without a file: %+v", f)
+	}
+	for name, want := range map[string]string{
+		"github.com/a/b.(*T[github.com/c/d.E]).M": "b.(*T[github.com/c/d.E]).M", "runtime.main": "runtime.main",
+		"a/b.F[...]": "b.F[...]", "fib": "fib",
+	} {
+		if got := ShortName(name); got != want {
+			t.Errorf("ShortName(%q) = %q, want %q", name, got, want)
+		}
+	}
 }

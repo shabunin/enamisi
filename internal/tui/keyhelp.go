@@ -56,13 +56,27 @@ var gitKeys = hintList{
 var bottomKeys = map[string]hintList{
 	"problems": {{Key: "j/k", Label: "Move"}, {Key: "Enter", Label: "Go There"}, {Key: "o", Label: "Show, Stay Here"}},
 	"tests":    {{Key: "Enter", Label: "Run"}, {Key: "1-5", Label: "Unit Bench Race Fuzz Cover"}, {Key: "j/k", Label: "Scroll"}},
-	"profiler": {{Key: "Enter", Label: "Profile"}, {Key: "1-5", Label: "What Is Profiled"}, {Key: "j/k", Label: "Scroll"},
-		{Key: ":flame <kind>", Label: "Profile heap, mutex, goroutine, top"}},
+	"profiler": {{Key: "Enter", Label: "Profile"}, {Key: "1-4", Label: "CPU Heap Mutex Blocking"}, {Key: "v", Label: "Next View"},
+		{Key: ":flame <kind>", Label: "Profile heap, mutex, goroutine"}},
 	"output":   {{Key: "j/k", Label: "Scroll"}, {Key: "d/u", Label: "Page Down / Up"}, {Key: ":doctor", Label: "Check the Toolchains"}},
 	"terminal": {{Key: "Enter", Label: "Start the Shell"}},
 	"debugger": {{Key: "j/k", Label: "Move"}, {Key: "h/l", Label: "Fold / Unfold"}, {Key: "Enter", Label: "Open"},
 		{Key: "m", Label: "Set"}, {Key: "w", Label: "Watch"}, {Key: "W", Label: "Watchpoint"}, {Key: "p", Label: "Print"},
 		{Key: "n/s/o", Label: "Step Over Into Out"}, {Key: "c", Label: "Continue"}, {Key: "1-5", Label: "Views"}, {Key: ">", Label: "Console"}},
+}
+
+// profileKeys are the keys of the Profiler once there is something to look at, for each view.
+var profileKeys = map[ProfileView]hintList{
+	ViewTop: {{Key: "j/k", Label: "Move"}, {Key: "s", Label: "Sort by SELF / TOTAL"}},
+	ViewFlame: {{Key: "j/k", Label: "What It Calls / Its Caller"}, {Key: "h/l", Label: "Beside"},
+		{Key: "z", Label: "Give It the Whole Width"}, {Key: "Z", Label: "The Whole Profile"}},
+	ViewTree: {{Key: "j/k", Label: "Move"}, {Key: "h/l", Label: "Fold / Unfold"}, {Key: "e", Label: "Unfold All Below"},
+		{Key: "c", Label: "Fold Everything"}},
+}
+
+var profileCommonKeys = hintList{
+	{Key: "Enter", Label: "Go to the Source"}, {Key: "o", Label: "Show It, Stay Here"}, {Key: "/", Label: "Find (n/N Next, Previous)"},
+	{Key: "v/V", Label: "Next / Previous View"}, {Key: "1-4", Label: "CPU Heap Mutex Blocking"}, {Key: "r", Label: "Profile Again"},
 }
 
 var bottomCommonKeys = hintList{
@@ -263,6 +277,9 @@ func (a *App) placeKeys(place string) (string, []keyHint) {
 		keys = bottomKeys[tab]
 		if tab == "debugger" && a.Debug == nil {
 			keys = noDebugKeys
+		}
+		if tab == "profiler" && a.profileState() != nil {
+			keys = append(append(hintList{}, profileKeys[a.ProfileView]...), profileCommonKeys...)
 		}
 		keys = append(append(hintList{}, keys...), bottomCommonKeys...)
 	}

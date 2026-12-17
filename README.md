@@ -226,6 +226,18 @@ or change what it does is refused; for C the files are compiled before and after
 **Tests** (`:test`, `:bench`, `:race`, `:cover`, `:fuzz`, `:flame`): `go test`, pytest or unittest, the
 exit status of a C program, `ctest`, `make test`.
 
+**Profiles** (`:flame`, or the Profiler panel) measure CPU time, allocated memory, the waits for locks
+or where goroutines wait: the tests and benchmarks of a Go package, or a C or Python program. One
+measurement is shown in several ways, `v` goes to the next, and the function that is selected stays
+selected:
+
+- *Top*: a table of the functions, by what they take themselves or with all they call (`s`);
+- *Flame*: each function below its caller, as wide as its share. `z` gives one the whole width;
+- *Tree*: who calls whom, to fold and unfold (`h`/`l`). It is open along the most expensive calls.
+
+`/` finds a function, and `Enter` goes to its source — in Go to the very line that took the most.
+`:flame heap tree` chooses both at once, and `:flame tree` shows what was measured already.
+
 **C** is read by `clangd` (Fedora: `dnf install clang-tools-extra`, Debian: `apt install clangd`).
 Definitions, references and the call hierarchy then follow what a name stands for, across the
 project; completion knows the members of the value before the dot or the arrow and adds the

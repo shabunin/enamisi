@@ -2612,12 +2612,12 @@ func TestProfilerAndTestsTabsSwitchWithoutAutoStartingTasks(t *testing.T) {
 		t.Fatalf("hitbox %s|%s not found", kind, payload)
 	}
 
-	// Switch to Profiler tab and click through all 5 sub-tabs — ZERO tasks may auto-start.
+	// Switch to Profiler tab and click through its sub-tabs — ZERO tasks may auto-start.
 	app.BottomVisible = true
 	app.BottomTab = "profiler"
 	app.Focus = "bottom"
 	for _, m := range []testrunner.ProfileMode{
-		testrunner.ProfHeap, testrunner.ProfMutex, testrunner.ProfGoroutine, testrunner.ProfTop, testrunner.ProfCPU,
+		testrunner.ProfHeap, testrunner.ProfMutex, testrunner.ProfGoroutine, testrunner.ProfCPU,
 	} {
 		clickHitbox("prof-mode", string(m))
 		if app.ProfileMode != m {

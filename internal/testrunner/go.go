@@ -337,11 +337,16 @@ func profileGo(ctx context.Context, req Request, mode ProfileMode) *FlameProfile
 		}
 		return noProfile(what+" failed", out)
 	}
-	args := append([]string{goBin, "tool", "pprof", "-traces", "-unit=" + pprofUnit}, extra...)
+	args := append([]string{goBin, "tool", "pprof", "-traces", "-lines", "-unit=" + pprofUnit}, extra...)
 	traces, err := run(ctx, dir, nil, append(args, bin, prof)...)
 	if err != nil {
 		return noProfile("pprof failed", traces)
 	}
+	return ProfileFromTraces(title, unit, what, traces)
+}
+
+// ProfileFromTraces makes a profile of what `go tool pprof -traces -lines` printed for what.
+func ProfileFromTraces(title, unit, what string, traces []string) *FlameProfile {
 	root, samples := parsePprofTraces(traces, what)
 	if samples == 0 {
 		return noProfile("The tests ended before a sample was taken; a Benchmark runs long enough", nil)
@@ -349,8 +354,8 @@ func profileGo(ctx context.Context, req Request, mode ProfileMode) *FlameProfile
 	return newProfile(title, unit, fmt.Sprintf("%d stacks · %s", samples, what), root)
 }
 
-// parsePprofTraces builds a call tree from `go tool pprof -traces`: blocks with a stack each, the
-// value next to its innermost function.
+// parsePprofTraces builds a call tree from `go tool pprof -traces -lines`: blocks with a stack each,
+// the value next to its innermost function.
 func parsePprofTraces(lines []string, rootName string) (root *FlameNode, samples int) {
 	root = &FlameNode{Name: rootName}
 	var stack []string
@@ -359,7 +364,18 @@ func parsePprofTraces(lines []string, rootName string) (root *FlameNode, samples
 		if len(stack) > 0 && value > 0 {
 			n := root
 			for i := len(stack) - 1; i >= 0; i-- {
-				n = n.child(stack[i], "")
+				name, file, line, inline := parsePprofFrame(stack[i])
+				known := len(n.Children)
+				c := n.child(name)
+				c.Inline = inline && (c.Inline || len(n.Children) > known)
+				if line > 0 {
+					if c.lines == nil {
+						c.lines = make(map[int]float64)
+					}
+					c.File = file
+					c.lines[line] += value
+				}
+				n = c
 			}
 			n.SelfVal += value
 			samples++
@@ -384,9 +400,21 @@ func parsePprofTraces(lines []string, rootName string) (root *FlameNode, samples
 			name = strings.TrimSpace(ln)
 		}
 		if name != "" { // the rest are labels
-			stack = append(stack, strings.TrimSuffix(name, " (inline)"))
+			stack = append(stack, name)
 		}
 	}
 	flush()
 	return root, samples
+}
+
+// parsePprofFrame reads a line of a stack: "pkg.fn /path/file.go:12 (inline)". The file may be missing.
+func parsePprofFrame(s string) (name, file string, line int, inline bool) {
+	s, inline = strings.CutSuffix(s, " (inline)")
+	name, file, _ = strings.Cut(s, " ")
+	if i := strings.LastIndexByte(file, ':'); i > 0 {
+		if n, err := strconv.Atoi(file[i+1:]); err == nil {
+			file, line = file[:i], n
+		}
+	}
+	return name, file, line, inline
 }

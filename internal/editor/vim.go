@@ -1106,11 +1106,12 @@ func DefaultExCommands() []ExCommandItem {
 		{Cmd: "vulncheck", InsertText: "vulncheck", Description: "Ask govulncheck now which known vulnerabilities the Go code reaches", Category: "Test"},
 		{Cmd: "cover", InsertText: "cover", Description: "Run coverage (Space v)", Category: "Test"},
 		{Cmd: "cover off", InsertText: "cover off", Description: "No longer colour the line numbers by coverage", Category: "Test"},
-		{Cmd: "flame", InsertText: "flame", Description: "CPU flame graph (Space p)", Category: "Profile"},
-		{Cmd: "flame heap", InsertText: "flame heap", Description: "Heap allocations profile", Category: "Profile"},
-		{Cmd: "flame mutex", InsertText: "flame mutex", Description: "Mutex/block profile", Category: "Profile"},
-		{Cmd: "flame goroutine", InsertText: "flame goroutine", Description: "Goroutines profile", Category: "Profile"},
-		{Cmd: "flame top", InsertText: "flame top", Description: "Top hotspots table", Category: "Profile"},
+		{Cmd: "flame", InsertText: "flame", Description: "Profile the CPU time (Space p)", Category: "Profile"},
+		{Cmd: "flame heap", InsertText: "flame heap", Description: "Profile what allocates memory", Category: "Profile"},
+		{Cmd: "flame mutex", InsertText: "flame mutex", Description: "Profile the waits for locks", Category: "Profile"},
+		{Cmd: "flame goroutine", InsertText: "flame goroutine", Description: "Profile where goroutines wait", Category: "Profile"},
+		{Cmd: "flame top", InsertText: "flame top", Description: "The profile as a table of functions", Category: "Profile"},
+		{Cmd: "flame tree", InsertText: "flame tree", Description: "The profile as a tree of calls", Category: "Profile"},
 
 		// Navigation & Workspace
 		{Cmd: "symbols", InsertText: "symbols", Description: "Go to symbol (Space s)", Category: "Nav"},

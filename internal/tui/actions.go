@@ -435,20 +435,6 @@ func (a *App) SelectTestMode(mode testrunner.TestMode) {
 	a.StatusMsg = fmt.Sprintf("Tests: %s", testModeLabel(mode))
 }
 
-func (a *App) SelectProfileMode(mode testrunner.ProfileMode) {
-	a.ProfileMode = mode
-	if a.FlameProfiles != nil {
-		a.FlameProfile = a.FlameProfiles[mode]
-	} else {
-		a.FlameProfile = nil
-	}
-	a.BottomVisible = true
-	a.BottomTab = "profiler"
-	a.Focus = "bottom"
-	a.setBottomScrollOffset("profiler", 0)
-	a.StatusMsg = fmt.Sprintf("Profiler: %s", profileModeLabel(mode))
-}
-
 func testModeLabel(mode testrunner.TestMode) string {
 	switch mode {
 	case testrunner.ModeBench:
@@ -461,36 +447,6 @@ func testModeLabel(mode testrunner.TestMode) string {
 		return "Cover %"
 	default:
 		return "Unit+Ex"
-	}
-}
-
-func profileModeLabel(mode testrunner.ProfileMode) string {
-	switch mode {
-	case testrunner.ProfHeap:
-		return "Heap Alloc"
-	case testrunner.ProfMutex:
-		return "Mutex"
-	case testrunner.ProfGoroutine:
-		return "Blocking"
-	case testrunner.ProfTop:
-		return "Top Table"
-	default:
-		return "CPU Flame"
-	}
-}
-
-func profileModeDesc(mode testrunner.ProfileMode) string {
-	switch mode {
-	case testrunner.ProfHeap:
-		return "Who allocates memory."
-	case testrunner.ProfMutex:
-		return "Where time is lost waiting for locks."
-	case testrunner.ProfGoroutine:
-		return "Where goroutines wait for channels and each other."
-	case testrunner.ProfTop:
-		return "The functions that take the most time."
-	default:
-		return "Where time goes: each function below its caller, as wide as its share."
 	}
 }
 
@@ -536,6 +492,7 @@ func (a *App) testRequest(filter string) testrunner.Request {
 	}
 }
 
+// ShowFlameProfile measures and shows the result in the view that is chosen.
 func (a *App) ShowFlameProfile(mode testrunner.ProfileMode) {
 	if !a.autoSave() {
 		return
@@ -544,17 +501,14 @@ func (a *App) ShowFlameProfile(mode testrunner.ProfileMode) {
 	a.BottomVisible = true
 	a.BottomTab = "profiler"
 	req := a.testRequest("")
-	label := "Flame " + strings.ToUpper(string(mode))
-	a.startBgJob("flame", label, "profiler", func(ctx context.Context) func() {
+	a.startBgJob("flame", "Profile "+profileModeLabel(mode), "profiler", func(ctx context.Context) func() {
 		prof := testrunner.Profile(ctx, req, mode)
 		return func() {
 			if a.FlameProfiles == nil {
 				a.FlameProfiles = make(map[testrunner.ProfileMode]*testrunner.FlameProfile)
 			}
 			a.FlameProfiles[mode] = prof
-			if a.ProfileMode == mode {
-				a.FlameProfile = prof
-			}
+			a.setBottomScrollOffset("profiler", 0)
 			a.StatusMsg = prof.Title
 		}
 	})

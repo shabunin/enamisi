@@ -309,7 +309,7 @@ func (a *App) FocusPanel(target string) {
 		a.BottomVisible = true
 		a.BottomTab = "profiler"
 		a.Focus = "bottom"
-		a.StatusMsg = fmt.Sprintf("Profiler: %s", profileModeLabel(a.ProfileMode))
+		a.StatusMsg = "Profiler: " + profileModeLabel(a.ProfileMode)
 	case "terminal", "term":
 		a.ZenMode = false
 		if a.MaximizedPanel != "" && a.MaximizedPanel != "bottom" {
@@ -556,6 +556,8 @@ func (a *App) scrollFocusedPanel(direction int) {
 			visRows := a.debugVarVisibleRows()
 			a.DebugVarIdx += direction * maxInt(1, visRows-1)
 			a.ensureDebugVarVisible()
+		} else if s := a.profileState(); a.BottomTab == "profiler" && s != nil {
+			a.moveInProfile(s, direction*maxInt(1, s.height-1))
 		} else {
 			cur := a.bottomScrollOffset(a.BottomTab)
 			a.setBottomScrollOffset(a.BottomTab, maxInt(0, cur+direction*step))
@@ -625,6 +627,10 @@ func (a *App) scrollPanelAt(col, row, delta int) bool {
 					maxScroll := maxInt(0, len(rows)-visRows)
 					a.DebugVarScroll = clampInt(a.DebugVarScroll+delta, 0, maxScroll)
 					a.DebugVarIdx = clampInt(a.DebugVarIdx+delta, 0, maxInt(0, len(rows)-1))
+					return true
+				}
+				if a.BottomTab == "profiler" && a.profileState() != nil {
+					a.scrollProfile(delta)
 					return true
 				}
 				cur := a.bottomScrollOffset(a.BottomTab)
@@ -1148,6 +1154,9 @@ func (a *App) handleBottomPanelKey(raw string) {
 			return
 		}
 	}
+	if a.BottomTab == "profiler" && a.PendingLeader == "" && a.handleProfilerKey(raw) {
+		return
+	}
 	if a.PendingLeader == "space" {
 		a.PendingLeader = ""
 		a.dispatchSpaceLeader(raw)
@@ -1246,11 +1255,8 @@ func (a *App) handleBottomPanelKey(raw string) {
 				a.SelectTestMode(modes[idx])
 			}
 		case "profiler":
-			modes := []testrunner.ProfileMode{
-				testrunner.ProfCPU, testrunner.ProfHeap, testrunner.ProfMutex, testrunner.ProfGoroutine, testrunner.ProfTop,
-			}
-			if idx >= 0 && idx < len(modes) {
-				a.SelectProfileMode(modes[idx])
+			if idx >= 0 && idx < len(profileModes) {
+				a.SelectProfileMode(profileModes[idx])
 			}
 		}
 	case "o":

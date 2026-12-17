@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"unicode/utf8"
 )
 
-// ProfileMode selects what the Profiler panel measures and shows.
+// ProfileMode selects what the Profiler panel measures.
 type ProfileMode string
 
 const (
@@ -15,32 +14,38 @@ const (
 	ProfHeap      ProfileMode = "flame-heap"
 	ProfMutex     ProfileMode = "flame-mutex"
 	ProfGoroutine ProfileMode = "flame-goroutine" // time goroutines spend blocked
-	ProfTop       ProfileMode = "top"
 )
 
 // FlameNode is a function in the tree of calls.
 type FlameNode struct {
 	Name     string
-	FileLine string
+	File     string // the source file, if the profiler knows it
+	Line     int    // where the function is, or the line of it that took the most
+	Inline   bool   // it was always compiled into its caller here
 	SelfVal  float64
 	CumVal   float64 // SelfVal and that of all children
 	Hotness  int     // 0..4
-	Children []*FlameNode
+	Parent   *FlameNode
+	Children []*FlameNode // the most expensive first
 
+	fn    string // the function: what nodes of one function have in common
 	index map[string]*FlameNode
+	lines map[int]float64 // what was measured at each line, where that is known
 }
 
-// child returns the child called name, made if needed.
-func (n *FlameNode) child(name, fileLine string) *FlameNode {
-	key := name + "\x00" + fileLine
-	if c := n.index[key]; c != nil {
+// Func identifies the function of a node, which may have many nodes in a tree.
+func (n *FlameNode) Func() string { return n.fn }
+
+// child returns the child for a function, made if needed.
+func (n *FlameNode) child(name string) *FlameNode {
+	if c := n.index[name]; c != nil {
 		return c
 	}
 	if n.index == nil {
 		n.index = make(map[string]*FlameNode)
 	}
-	c := &FlameNode{Name: name, FileLine: fileLine}
-	n.index[key] = c
+	c := &FlameNode{Name: name, fn: name}
+	n.index[name] = c
 	n.Children = append(n.Children, c)
 	return c
 }
@@ -48,14 +53,14 @@ func (n *FlameNode) child(name, fileLine string) *FlameNode {
 // TopRow is a function in the table of the most expensive ones.
 type TopRow struct {
 	FuncName string
-	FileLine string
 	FlatVal  float64
 	FlatPct  float64
 	CumVal   float64
 	CumPct   float64
+	Node     *FlameNode // the node of the function that takes the most
 }
 
-// FlameProfile is a finished measurement. Without samples, Root is nil and Note says why.
+// FlameProfile is a finished measurement. Without samples, Root is nil and Title says why.
 type FlameProfile struct {
 	Mode     ProfileMode
 	Title    string
@@ -79,34 +84,39 @@ func newProfile(title, unit, noteText string, root *FlameNode) *FlameProfile {
 	}
 	finishTree(root, total)
 
-	type fn struct{ flat, cum float64 }
-	funcs := make(map[[2]string]*fn)
-	onPath := make(map[[2]string]int)
+	type fn struct {
+		flat, cum float64
+		node      *FlameNode
+	}
+	funcs := make(map[string]*fn)
+	onPath := make(map[string]int)
 	var walk func(n *FlameNode)
 	walk = func(n *FlameNode) {
-		key := [2]string{n.Name, n.FileLine}
-		f := funcs[key]
+		f := funcs[n.fn]
 		if f == nil {
 			f = &fn{}
-			funcs[key] = f
+			funcs[n.fn] = f
 		}
 		f.flat += n.SelfVal
-		if onPath[key] == 0 { // recursion counts once
+		if onPath[n.fn] == 0 { // recursion counts once
 			f.cum += n.CumVal
 		}
-		onPath[key]++
+		if f.node == nil || n.CumVal > f.node.CumVal {
+			f.node = n
+		}
+		onPath[n.fn]++
 		for _, c := range n.Children {
 			walk(c)
 		}
-		onPath[key]--
+		onPath[n.fn]--
 	}
 	for _, c := range root.Children {
 		walk(c)
 	}
 	var rows []TopRow
-	for key, f := range funcs {
+	for _, f := range funcs {
 		rows = append(rows, TopRow{
-			FuncName: key[0], FileLine: key[1],
+			FuncName: f.node.Name, Node: f.node,
 			FlatVal: f.flat, FlatPct: 100 * f.flat / total,
 			CumVal: f.cum, CumPct: 100 * f.cum / total,
 		})
@@ -140,88 +150,27 @@ func finishTree(n *FlameNode, total float64) {
 		}
 	}
 	sort.SliceStable(n.Children, func(i, j int) bool { return n.Children[i].CumVal > n.Children[j].CumVal })
+	n.index = nil
+	most := 0.0
+	for line, v := range n.lines {
+		if v > most || v == most && line < n.Line {
+			n.Line, most = line, v
+		}
+	}
+	n.lines = nil
 	for _, c := range n.Children {
+		c.Parent = n
 		finishTree(c, total)
 	}
 }
 
-// RenderASCIIFlameDiagram draws a profile: callers above what they call, as wide as the share of the
-// total they and their callees take.
-func RenderASCIIFlameDiagram(p *FlameProfile, width, maxRows int) []string {
-	if p == nil || width < 20 || maxRows < 2 {
-		return nil
+// ShortName is the name of a function without the path of its package: tui.(*App).Render.
+func ShortName(name string) string {
+	head := len(name)
+	if i := strings.IndexAny(name, "([{< "); i >= 0 {
+		head = i // a path further on belongs to a parameter of a type
 	}
-	if p.Root == nil {
-		out := []string{"\x1b[38;5;214m" + p.Title + "\x1b[0m"}
-		for _, ln := range p.Output {
-			out = append(out, "  \x1b[38;5;250m"+ln+"\x1b[0m")
-		}
-		return out
-	}
-	hdr := fmt.Sprintf("\x1b[1;38;5;214m%s\x1b[0m  \x1b[38;5;245m%s", p.Title, FormatValue(p.TotalVal, p.Unit))
-	if p.Note != "" {
-		hdr += " · " + p.Note
-	}
-	out := []string{hdr + "\x1b[0m"}
-	if p.Mode == ProfTop {
-		return append(out, topTable(p, maxRows)...)
-	}
-
-	// The frames every sample goes through say nothing: start where the calls branch out.
-	root := p.Root
-	for len(root.Children) == 1 && root.Children[0].CumVal > 0.995*p.TotalVal && len(root.Children[0].Children) > 0 {
-		root = root.Children[0]
-	}
-	palette := flamePaletteForMode(p.Mode)
-	type span struct {
-		node     *FlameNode
-		col, end int
-	}
-	level := []span{{root, 0, width}}
-	for len(level) > 0 && len(out) < maxRows {
-		var line strings.Builder
-		var next []span
-		at := 0
-		for _, sp := range level {
-			line.WriteString(strings.Repeat(" ", sp.col-at))
-			at = sp.end
-			w := sp.end - sp.col
-			label := fmt.Sprintf(" %s %.0f%%", sp.node.Name, 100*sp.node.CumVal/p.TotalVal)
-			if utf8.RuneCountInString(label) > w {
-				label = " " + sp.node.Name
-			}
-			style := palette[min(max(sp.node.Hotness, 0), len(palette)-1)]
-			if w >= 4 {
-				line.WriteString(style + padOrClipRunes(label, w-1) + "\x1b[0m\x1b[38;5;236m│\x1b[0m")
-			} else {
-				line.WriteString(style + padOrClipRunes("", w) + "\x1b[0m")
-			}
-			col := float64(sp.col)
-			for _, c := range sp.node.Children {
-				share := float64(w) * c.CumVal / sp.node.CumVal
-				from, to := int(col+0.5), int(col+share+0.5)
-				col += share
-				if to > from {
-					next = append(next, span{c, from, to})
-				}
-			}
-		}
-		out = append(out, line.String())
-		level = next
-	}
-	return out
-}
-
-func topTable(p *FlameProfile, maxRows int) []string {
-	out := []string{fmt.Sprintf("\x1b[1;38;5;81m%-40s %10s %7s %10s %7s  %s\x1b[0m", "FUNCTION", "SELF", "SELF%", "TOTAL", "TOTAL%", "WHERE")}
-	for _, r := range p.TopRows {
-		if len(out) >= maxRows {
-			break
-		}
-		out = append(out, fmt.Sprintf("\x1b[38;5;252m%s\x1b[0m \x1b[38;5;214m%10s\x1b[0m \x1b[38;5;221m%6.1f%%\x1b[0m \x1b[38;5;81m%10s\x1b[0m \x1b[38;5;114m%6.1f%%\x1b[0m  \x1b[38;5;245m%s\x1b[0m",
-			padOrClipRunes(r.FuncName, 40), FormatValue(r.FlatVal, p.Unit), r.FlatPct, FormatValue(r.CumVal, p.Unit), r.CumPct, r.FileLine))
-	}
-	return out
+	return name[strings.LastIndexByte(name[:head], '/')+1:]
 }
 
 // FormatValue formats a measurement in a unit fit for its size.
@@ -239,35 +188,4 @@ func FormatValue(v float64, unit string) string {
 		return fmt.Sprintf("%.0f", v)
 	}
 	return fmt.Sprintf("%.1f%s", v, unit)
-}
-
-func flamePaletteForMode(mode ProfileMode) []string {
-	var bg [5]int
-	fg := 255
-	switch mode {
-	case ProfHeap:
-		bg = [5]int{54, 91, 127, 163, 199}
-	case ProfMutex:
-		bg = [5]int{52, 88, 124, 160, 196}
-	case ProfGoroutine:
-		bg = [5]int{23, 29, 30, 31, 32}
-	default:
-		bg, fg = [5]int{58, 94, 130, 166, 160}, 230
-	}
-	var out []string
-	for _, c := range bg {
-		out = append(out, fmt.Sprintf("\x1b[48;5;%d;38;5;%dm", c, fg))
-	}
-	return out
-}
-
-func padOrClipRunes(s string, width int) string {
-	r := []rune(s)
-	if len(r) > width {
-		if width <= 1 {
-			return string(r[:width])
-		}
-		return string(r[:width-1]) + "…"
-	}
-	return s + strings.Repeat(" ", width-len(r))
 }

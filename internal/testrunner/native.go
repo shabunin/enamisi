@@ -607,7 +607,7 @@ func parseCProfile(data string, symbols *symbolTable, name string, scale float64
 		if fn == "" {
 			fn = fmt.Sprintf("%#x", addr)
 		}
-		c := nodes[parent].child(fn, "")
+		c := nodes[parent].child(fn)
 		c.SelfVal += float64(value) * scale
 		nodes = append(nodes, c)
 	}
@@ -616,7 +616,7 @@ func parseCProfile(data string, symbols *symbolTable, name string, scale float64
 
 // profileAsm runs the program one instruction at a time and counts them by label.
 func profileAsm(ctx context.Context, req Request, mode ProfileMode) *FlameProfile {
-	if mode != ProfCPU && mode != ProfTop {
+	if mode != ProfCPU {
 		return noProfile(noAsm, nil)
 	}
 	tmp, bin, _, out, err := nativeBuild(ctx, req, func(_, bin string) ([][]string, error) { return debugger.AsmBuildSteps(req.File, bin) })
@@ -641,7 +641,7 @@ func profileAsm(ctx context.Context, req Request, mode ProfileMode) *FlameProfil
 		if name == "" {
 			name = "(libraries)"
 		}
-		root.child(name, "").SelfVal += float64(n)
+		root.child(name).SelfVal += float64(n)
 	}
 	return newProfile("Instructions executed", "instructions", exit, root)
 }

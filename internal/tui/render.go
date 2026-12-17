@@ -751,7 +751,7 @@ func (a *App) renderToolPane(kind string, r Rect) []string {
 	case "debugger":
 		body, bottomFooter = a.renderDebuggerBody(r.Y+1, r.X+1, innerW, innerH)
 	case "profiler":
-		body = a.renderProfilerBody(r.Y+1, r.X+1, innerW, innerH)
+		body, bottomFooter = a.renderProfilerBody(r.Y+1, r.X+1, innerW, innerH)
 	case "tests":
 		body = a.renderTestsBody(r.Y+1, r.X+1, innerW, innerH)
 	case "terminal":
@@ -1120,105 +1120,6 @@ func (a *App) renderDebuggerBody(startRow, startCol, width, height int) ([]strin
 	return out, ""
 }
 
-func (a *App) renderProfilerBody(startRow, startCol, width, height int) []string {
-	var out []string
-	// Toolbar Row for 5 Flame/Profiler modes
-	var tb strings.Builder
-	col := startCol
-	modes := []struct {
-		mode  testrunner.ProfileMode
-		label string
-	}{
-		{testrunner.ProfCPU, "CPU Flame"},
-		{testrunner.ProfHeap, "Heap Alloc"},
-		{testrunner.ProfMutex, "Mutex"},
-		{testrunner.ProfGoroutine, "Blocking"},
-		{testrunner.ProfTop, "Top Table"},
-	}
-	for _, m := range modes {
-		st := "\x1b[48;5;236;38;5;250m " + m.label + " \x1b[0m"
-		if a.ProfileMode == m.mode {
-			st = "\x1b[1;48;5;166;38;5;231m " + m.label + " \x1b[0m"
-		}
-		if hintLbl, ok := a.uiHintFor("prof-mode", string(m.mode)); ok {
-			if a.ProfileMode == m.mode {
-				st = a.formatColorBadge(hintLbl, 208, "") + st
-			} else {
-				st = a.formatHintBadge(hintLbl, false) + "\x1b[48;5;53;38;5;255m " + m.label + " \x1b[0m"
-			}
-		}
-		w := VisibleWidth(st)
-		a.addHitbox(startRow, col, col+w-1, "prof-mode", string(m.mode), 0)
-		tb.WriteString(st + " ")
-		col += w + 1
-	}
-	// Explicit Run (and Stop if active) buttons — switching mode tabs never auto-starts tasks.
-	runLbl := " ▶ Run "
-	runSt := "\x1b[1;48;5;28;38;5;231m" + runLbl + "\x1b[0m"
-	if hintLbl, ok := a.uiHintFor("prof-run", string(a.ProfileMode)); ok {
-		runSt = a.formatColorBadge(hintLbl, 40, "") + runSt
-	}
-	runW := VisibleWidth(runSt)
-	a.addHitbox(startRow, col, col+runW-1, "prof-run", string(a.ProfileMode), 0)
-	tb.WriteString(runSt + " ")
-	col += runW + 1
-
-	fj := a.activeBgJob("flame")
-	if fj != nil {
-		stopSt := "\x1b[1;48;5;124;38;5;231m ■ Stop \x1b[0m"
-		if hintLbl, ok := a.uiHintFor("prof-stop", ""); ok {
-			stopSt = a.formatColorBadge(hintLbl, 196, "") + stopSt
-		}
-		sw := VisibleWidth(stopSt)
-		a.addHitbox(startRow, col, col+sw-1, "prof-stop", "", 0)
-		tb.WriteString(stopSt + " ")
-	}
-
-	out = append(out, tb.String())
-	activeProf := a.FlameProfile
-	if activeProf != nil && activeProf.Mode != a.ProfileMode {
-		if a.FlameProfiles != nil {
-			activeProf = a.FlameProfiles[a.ProfileMode]
-		} else {
-			activeProf = nil
-		}
-	}
-	if fj != nil {
-		out = append(out, a.renderBgJobPanelBanner(fj))
-		if activeProf == nil {
-			return out
-		}
-	} else if activeProf == nil {
-		out = append(out, fmt.Sprintf(" \x1b[1;38;5;214m%s\x1b[0m \x1b[38;5;245m— %s\x1b[0m", profileModeLabel(a.ProfileMode), profileModeDesc(a.ProfileMode)))
-		if height <= 0 {
-			return nil
-		}
-		if len(out) > height {
-			return out[:height]
-		}
-		return out
-	}
-
-	flameLines := testrunner.RenderASCIIFlameDiagram(activeProf, maxInt(24, width-1), 200)
-	out = append(out, flameLines...)
-	if len(out) > 1 && height > 1 {
-		bodyRows := out[1:]
-		visBody := height - 1
-		maxOff := maxInt(0, len(bodyRows)-visBody)
-		off := clampInt(a.bottomScrollOffset("profiler"), 0, maxOff)
-		a.setBottomScrollOffset("profiler", off)
-		end := minInt(len(bodyRows), off+visBody)
-		return append([]string{out[0]}, bodyRows[off:end]...)
-	}
-	if height <= 0 {
-		return nil
-	}
-	if len(out) > height {
-		return out[:height]
-	}
-	return out
-}
-
 func (a *App) renderTestsBody(startRow, startCol, width, height int) []string {
 	var out []string
 	var tb strings.Builder
@@ -1550,6 +1451,7 @@ func isInlineUIHintPayload(payload string) bool {
 		strings.HasPrefix(payload, "test-stop|") ||
 		strings.HasPrefix(payload, "prof-mode|") ||
 		strings.HasPrefix(payload, "prof-run|") ||
+		strings.HasPrefix(payload, "prof-view|") ||
 		strings.HasPrefix(payload, "prof-stop|") ||
 		strings.HasPrefix(payload, "dbg-action|") ||
 		strings.HasPrefix(payload, "dbg-view|")

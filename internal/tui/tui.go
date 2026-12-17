@@ -196,8 +196,12 @@ type App struct {
 	TestReport      *testrunner.SuiteReport
 	TestReports     map[testrunner.TestMode]*testrunner.SuiteReport
 	ProfileMode     testrunner.ProfileMode
-	FlameProfile    *testrunner.FlameProfile
+	ProfileView     ProfileView
 	FlameProfiles   map[testrunner.ProfileMode]*testrunner.FlameProfile
+	profileStates   map[testrunner.ProfileMode]*profileState
+	profileBody     Rect      // where the rows of the profile were drawn last
+	profileQuery    string    // the name that is looked for in it
+	profileTyping   bool      // it is being typed
 	shellPane       *termPane // the Terminal tab
 	runPane         *termPane // what runs in the Output tab
 	debugPane       *termPane // the terminal of the program being debugged, also in the Output tab
@@ -449,6 +453,7 @@ func newApp(fsys fs.FileSystem, cols, rows int, cb OutputCallbacks, initialPath 
 		TestMode:            testrunner.ModeUnit,
 		TestReports:         make(map[testrunner.TestMode]*testrunner.SuiteReport),
 		ProfileMode:         testrunner.ProfCPU,
+		ProfileView:         ViewFlame,
 		FlameProfiles:       make(map[testrunner.ProfileMode]*testrunner.FlameProfile),
 		OutputLines:         []string{fmt.Sprintf("Enamisi ready (%s)", platform.HostSummary())},
 		Events:              make(chan func(), 256),
@@ -533,7 +538,6 @@ func (a *App) enterProject(projectRoot, initialFile string) {
 	}
 	// Do not block startup running slow native compilers/tests; run real go test & pprof on demand
 	a.TestReport = nil
-	a.FlameProfile = nil
 	a.BottomTab = "terminal"
 	// The symbols are read in the background: their number is told only if it is known already.
 	a.StatusMsg = fmt.Sprintf("Opened %s (%d files)", a.ProjectRoot, len(a.Files))

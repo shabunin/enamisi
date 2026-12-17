@@ -1008,7 +1008,7 @@ func LeaderHintMenu(leader string) (string, []LeaderHint) {
 			{"c", "Race Detector"},
 			{"z", "Fuzz Tests"},
 			{"v", "Coverage"},
-			{"p", "CPU Flame"},
+			{"p", "CPU Profile"},
 			{"S", "Save (:w)"},
 			{"F", "Format"},
 			{"i", "Organize Imports"},

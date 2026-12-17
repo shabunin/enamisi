@@ -263,6 +263,9 @@ func (a *App) HandleMouse(kind string, col, row int, shiftKey bool) {
 		case "problems", "debugger", "profiler", "tests", "terminal", "output":
 			a.WM.Focus(topWMNode)
 			a.FocusPanel(topWMNode.Pane.Kind)
+			if topWMNode.Pane.Kind == "profiler" {
+				a.clickProfile(col, row)
+			}
 			a.Render()
 			return
 		case "editor":
@@ -722,7 +725,7 @@ func (a *App) executeHitbox(hb Hitbox) {
 		}
 		switch hb.Payload {
 		case "profiler":
-			a.StatusMsg = fmt.Sprintf("Profiler: %s", profileModeLabel(a.ProfileMode))
+			a.StatusMsg = "Profiler: " + profileModeLabel(a.ProfileMode)
 		case "tests":
 			a.StatusMsg = fmt.Sprintf("Tests: %s", testModeLabel(a.TestMode))
 		default:
@@ -740,6 +743,8 @@ func (a *App) executeHitbox(hb Hitbox) {
 		a.cancelBgJobKind("test")
 	case "prof-mode":
 		a.SelectProfileMode(testrunner.ProfileMode(hb.Payload))
+	case "prof-view":
+		a.SelectProfileView(ProfileView(hb.Payload))
 	case "prof-run":
 		mode := a.ProfileMode
 		if hb.Payload != "" {
